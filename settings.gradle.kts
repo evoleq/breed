@@ -1,0 +1,2 @@
+rootProject.name = "breed"
+include(":core", ":workflow")

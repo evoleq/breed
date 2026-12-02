@@ -1,0 +1,147 @@
+package org.evoleq.breed.core
+
+/** Roles of the first reference protocol, not a closed list for future protocols. */
+enum class Role { HUMAN, REVIEWER, IMPLEMENTOR }
+
+enum class Phase(val actor: Role?) {
+    REVIEWER_PLAN(Role.REVIEWER), INITIAL_GATE(Role.HUMAN),
+    IMPLEMENTOR_PLAN(Role.IMPLEMENTOR), REVIEWER_DIALOGUE(Role.REVIEWER),
+    IMPLEMENTOR_DIALOGUE(Role.IMPLEMENTOR), PLAN_GATE(Role.HUMAN),
+    IMPLEMENT(Role.IMPLEMENTOR), REVIEW(Role.REVIEWER), FINAL_GATE(Role.HUMAN),
+    QUESTION(Role.HUMAN), DONE(null), HALTED(null)
+}
+
+data class Plan(val id: String, val author: Role, val text: String)
+data class Evidence(val commit: String, val references: List<String>) {
+    fun valid(): Boolean = commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}")) &&
+        references.isNotEmpty() && references.all { it.isNotBlank() }
+}
+data class Question(val phase: Phase, val from: Role, val text: String)
+data class Answer(val question: Question, val text: String)
+
+sealed interface Command {
+    data class Propose(val text: String) : Command
+    data class Agree(val proposalId: String) : Command
+    data class Approve(val targetId: String) : Command
+    data class Ask(val text: String) : Command
+    data class Resolve(val text: String) : Command
+    data class Handover(val evidence: Evidence) : Command
+    data class Review(val evidence: Evidence, val accepted: Boolean, val explanation: String) : Command
+    data class Stop(val reason: String) : Command
+}
+
+/** Identity is supplied by a trusted boundary, never inferred from untrusted message text. */
+data class Participant(val id: String, val role: Role)
+data class Event(val mission: String, val id: String, val revision: Long,
+                 val participant: Participant, val command: Command)
+data class ReviewRecord(val id: String, val command: Command.Review)
+
+/**
+ * State of one local cooperation, reconstructed from trusted inputs/events.
+ * Do not deserialize arbitrary external input directly into this type. The reducer is
+ * the mutation boundary. Kotlin read-only collections are not a security sandbox.
+ */
+data class Cooperation internal constructor(
+    val mission: String,
+    val participants: Map<Role, Participant>,
+    val turnLimit: Int,
+    val phase: Phase = Phase.REVIEWER_PLAN,
+    val revision: Long = 0,
+    val turns: Int = 0,
+    val reviewerPlan: Plan? = null,
+    val implementorPlan: Plan? = null,
+    val proposal: Plan? = null,
+    val approved: Plan? = null,
+    val handover: Evidence? = null,
+    val review: ReviewRecord? = null,
+    val question: Question? = null,
+    val answers: List<Answer> = emptyList(),
+    val journal: List<Event> = emptyList()
+) {
+    companion object {
+        fun start(mission: String, participants: List<Participant>, turnLimit: Int = 30): Cooperation {
+            require(mission.isNotBlank() && turnLimit > 0)
+            require(participants.size == Role.entries.size &&
+                participants.map { it.role }.toSet() == Role.entries.toSet())
+            require(participants.all { it.id.isNotBlank() } &&
+                participants.map { it.id }.distinct().size == participants.size)
+            return Cooperation(mission, participants.associateBy { it.role }, turnLimit)
+        }
+    }
+}
+
+sealed interface Transition {
+    data class Applied(val state: Cooperation) : Transition
+    data class Duplicate(val state: Cooperation) : Transition
+    data class Rejected(val reason: String) : Transition
+}
+
+private fun Event.snapshot(): Event = copy(command = when (val c = command) {
+    is Command.Handover -> c.copy(evidence = c.evidence.copy(references = c.evidence.references.toList()))
+    is Command.Review -> c.copy(evidence = c.evidence.copy(references = c.evidence.references.toList()))
+    else -> c
+})
+
+/** Pure local evolution of one cooperation. No network, clock, model, or global scheduler. */
+fun evolve(state: Cooperation, input: Event): Transition {
+    val event = input.snapshot()
+    fun reject(reason: String) = Transition.Rejected(reason)
+    val actor = event.participant
+    if (event.mission != state.mission) return reject("Wrong mission")
+    if (state.participants[actor.role] != actor) return reject("Unknown participant")
+    if (event.id.isBlank()) return reject("Missing event identity")
+    state.journal.firstOrNull { it.id == event.id }?.let {
+        return if (it == event) Transition.Duplicate(state) else reject("Conflicting event identity")
+    }
+    if (event.revision != state.revision) return reject("Stale revision")
+    if (state.phase.actor == null) return reject("Terminal cooperation")
+    val command = event.command
+    val isHumanStop = actor.role == Role.HUMAN && command is Command.Stop
+    if (!isHumanStop && state.phase.actor != actor.role) return reject("Wrong role")
+    if (actor.role != Role.HUMAN && state.turns >= state.turnLimit) return reject("Turn budget")
+    val next = when {
+        command is Command.Stop && command.reason.isNotBlank() ->
+            state.copy(phase = Phase.HALTED, question = null)
+        command is Command.Ask && actor.role != Role.HUMAN && command.text.isNotBlank() ->
+            state.copy(phase = Phase.QUESTION, question = Question(state.phase, actor.role, command.text))
+        state.phase == Phase.QUESTION && command is Command.Resolve && command.text.isNotBlank() -> {
+            val q = state.question ?: return reject("Missing question")
+            state.copy(phase = q.phase, question = null, answers = state.answers + Answer(q, command.text))
+        }
+        state.phase == Phase.REVIEWER_PLAN && command is Command.Propose && command.text.isNotBlank() ->
+            state.copy(phase = Phase.INITIAL_GATE, reviewerPlan = Plan(event.id, actor.role, command.text))
+        state.phase == Phase.INITIAL_GATE && command is Command.Approve &&
+            command.targetId == state.reviewerPlan?.id -> state.copy(phase = Phase.IMPLEMENTOR_PLAN)
+        state.phase == Phase.IMPLEMENTOR_PLAN && command is Command.Propose && command.text.isNotBlank() ->
+            state.copy(phase = Phase.REVIEWER_DIALOGUE, implementorPlan = Plan(event.id, actor.role, command.text))
+        state.phase in setOf(Phase.REVIEWER_DIALOGUE, Phase.IMPLEMENTOR_DIALOGUE) &&
+            command is Command.Propose && command.text.isNotBlank() ->
+            state.copy(phase = if (actor.role == Role.REVIEWER) Phase.IMPLEMENTOR_DIALOGUE else Phase.REVIEWER_DIALOGUE,
+                proposal = Plan(event.id, actor.role, command.text))
+        state.phase in setOf(Phase.REVIEWER_DIALOGUE, Phase.IMPLEMENTOR_DIALOGUE) &&
+            command is Command.Agree && state.proposal != null &&
+            state.proposal.author != actor.role && command.proposalId == state.proposal.id ->
+            state.copy(phase = Phase.PLAN_GATE)
+        state.phase == Phase.PLAN_GATE && command is Command.Approve &&
+            command.targetId == state.proposal?.id ->
+            state.copy(phase = Phase.IMPLEMENT, approved = state.proposal)
+        state.phase == Phase.IMPLEMENT && state.approved != null && command is Command.Handover &&
+            command.evidence.valid() -> state.copy(phase = Phase.REVIEW,
+                handover = command.evidence, review = null)
+        state.phase == Phase.REVIEW && command is Command.Review &&
+            command.evidence.valid() && command.evidence.commit == state.handover?.commit &&
+            command.explanation.isNotBlank() ->
+            state.copy(phase = if (command.accepted) Phase.FINAL_GATE else Phase.IMPLEMENT,
+                review = ReviewRecord(event.id, command))
+        state.phase == Phase.FINAL_GATE && command is Command.Approve &&
+            command.targetId == state.review?.id && state.review.command.accepted == true ->
+            state.copy(phase = Phase.DONE)
+        else -> return reject("Invalid transition or target")
+    }
+    val turns = state.turns + if (actor.role == Role.HUMAN) 0 else 1
+    val bounded = if (turns >= state.turnLimit && next.phase.actor != null &&
+        next.phase.actor != Role.HUMAN) next.copy(phase = Phase.HALTED) else next
+    return Transition.Applied(bounded.copy(
+        revision = state.revision + 1, turns = turns, journal = state.journal + event
+    ))
+}
