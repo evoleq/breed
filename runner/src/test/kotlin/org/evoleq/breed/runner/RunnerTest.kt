@@ -1,0 +1,99 @@
+package org.evoleq.breed.runner
+
+import org.evoleq.breed.core.*
+import org.evoleq.breed.workflow.*
+import java.nio.file.Files
+import java.nio.file.Path
+
+private val human = Participant("owner", Role.HUMAN)
+private val reviewer = Participant("reviewer", Role.REVIEWER)
+private val implementor = Participant("implementor", Role.IMPLEMENTOR)
+private fun initial() = Cooperation.start("demo", listOf(human, reviewer, implementor))
+private fun Runner.decide(command: Command) {
+    val s = status().state
+    check(human(Event(s.mission, "human-${s.revision}", s.revision, human, command)) is Transition.Applied)
+}
+private fun withStore(test: (Path) -> Unit) {
+    val dir = Files.createTempDirectory("breed-runner-test-")
+    try { test(dir) } finally { dir.toFile().deleteRecursively() }
+}
+
+private fun restartAndHandoffs() = withStore { dir ->
+    val evidence = Evidence("a".repeat(40), listOf("test:demo"))
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task -> when (task.phase) {
+        Phase.REVIEWER_PLAN -> Command.Propose("Review plan")
+        Phase.REVIEWER_DIALOGUE -> Command.Propose("Joint plan")
+        Phase.REVIEW -> Command.Review(evidence, true, "OK")
+        else -> error("unexpected phase")
+    } })), RunnerSpec("implement", implementor, local(Agent { task -> when (task.phase) {
+        Phase.IMPLEMENTOR_PLAN -> { check(task.reviewerPlan == null); Command.Propose("Implementation plan") }
+        Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(task.proposal!!.id)
+        Phase.IMPLEMENT -> if (task.answers.isEmpty()) Command.Ask("Unclear rule") else Command.Handover(evidence)
+        else -> error("unexpected phase")
+    } })))
+    fun reopen() = Runner(FileMissionStore(dir, initial()), herd)
+    var runner = reopen()
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+    runner = reopen(); runner.decide(Command.Approve(runner.status().state.reviewerPlan!!.id))
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.PLAN_GATE)
+    runner = reopen(); runner.decide(Command.Approve(runner.status().state.proposal!!.id))
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.QUESTION)
+    runner = reopen(); runner.decide(Command.Resolve("Use A"))
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.FINAL_GATE)
+    runner = reopen(); runner.decide(Command.Approve(runner.status().state.review!!.id))
+    check((reopen().untilGate() as Tick.Gate).state.phase == Phase.DONE)
+    println("PASS restartAndHandoffs")
+}
+
+private fun durableClaim() = withStore { dir ->
+    val store = FileMissionStore(dir, initial())
+    var executions = 0
+    lateinit var runner: Runner
+    val herd = Herd(RunnerSpec("review", reviewer, Environment {
+        executions++
+        check(Runner(FileMissionStore(dir, initial()), Herd()).next() is Tick.Pending)
+        error("uncertain external effect")
+    }))
+    runner = Runner(store, herd)
+    val failed = runner.next() as Tick.Blocked
+    val reopened = Runner(FileMissionStore(dir, initial()), herd)
+    check((reopened.next() as Tick.Pending).claim == failed.claim && executions == 1)
+    reopened.decide(Command.Stop("Withdraw"))
+    check(reopened.status().state.phase == Phase.HALTED)
+    println("PASS durableClaim")
+}
+
+private fun revokeDuringEffect() = withStore { dir ->
+    val store = FileMissionStore(dir, initial())
+    val herd = Herd(RunnerSpec("review", reviewer, Environment {
+        Runner(FileMissionStore(dir, initial()), Herd()).decide(Command.Stop("Withdraw"))
+        Command.Propose("Late result")
+    }))
+    val runner = Runner(store, herd)
+    check(runner.next() is Tick.Revoked)
+    check(runner.status().state.phase == Phase.HALTED && runner.status().claim == null)
+    println("PASS revokeDuringEffect")
+}
+
+private fun subprocess() = withStore { dir ->
+    val executable = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+    val cp = System.getProperty("java.class.path").split(java.io.File.pathSeparator)
+        .joinToString(java.io.File.pathSeparator) { Path.of(it).toAbsolutePath().toString() }
+    val codec = object : TaskCodec {
+        override fun encode(task: Task) = task.mission.toByteArray()
+        override fun decode(output: ByteArray) = Command.Propose(output.toString(Charsets.UTF_8))
+    }
+    val environment = ProcessEnvironment(listOf(executable, "-cp", cp, "org.evoleq.breed.runner.RunnerTestKt", "worker"),
+        dir, emptyMap(), codec, timeoutSeconds = 10)
+    val runner = Runner(FileMissionStore(dir, initial()), Herd(RunnerSpec("process", reviewer, environment)))
+    check((runner.next() as Tick.Advanced).state.reviewerPlan!!.text == "plan:demo")
+    println("PASS subprocess")
+}
+
+fun main(args: Array<String>) {
+    if (args.contentEquals(arrayOf("worker"))) {
+        print("plan:" + System.`in`.bufferedReader().readText()); return
+    }
+    restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess()
+    println("All 4 runner scenarios passed.")
+}

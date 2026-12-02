@@ -1,0 +1,110 @@
+package org.evoleq.breed.runner
+
+import org.evoleq.breed.core.*
+import java.io.*
+import java.nio.channels.FileChannel
+import java.nio.file.*
+
+/**
+ * Local-filesystem adapter. The directory is trusted, private project runtime data.
+ * Atomic rename + fsync of the file, with a separate lock file. Not a distributed
+ * lock, not a power-loss guarantee. On corruption or uncertain effect, fail closed.
+ */
+class FileMissionStore(directory: Path, private val genesis: Cooperation) : MissionStore {
+    private val dir = Files.createDirectories(directory).toRealPath()
+    private val file = dir.resolve("mission.bin")
+    private val lock = dir.resolve("mission.lock")
+    init { require(genesis.revision == 0L && genesis.journal.isEmpty()) }
+
+    override fun <T> transact(change: (Snapshot) -> Update<T>): T = synchronized(localLocks) {
+        FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                val before = if (Files.exists(file)) read() else Snapshot(genesis)
+                val update = change(before)
+                if (!Files.exists(file) || update.snapshot != before) write(update.snapshot)
+                update.result
+            }
+        }
+    }
+
+    private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
+        require(input.readUTF() == "breed-mission-1")
+        require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
+        Role.entries.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
+        var state = genesis
+        val count = input.readInt()
+        require(count in 0..100_000)
+        repeat(count) {
+            val event = Event(genesis.mission, input.readUTF(), input.readLong(),
+                genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command())
+            state = (evolve(state, event) as? Transition.Applied)?.state ?: error("Invalid journal")
+        }
+        val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
+            genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
+        require(input.read() == -1)
+        require(claim == null || (claim.revision == state.revision && state.phase.actor == claim.participant.role) ||
+            (state.phase == Phase.HALTED && claim.revision + 1 == state.revision))
+        Snapshot(state, claim)
+    }
+
+    private fun write(snapshot: Snapshot) {
+        val temp = Files.createTempFile(dir, "mission-", ".tmp")
+        try {
+            FileOutputStream(temp.toFile()).use { stream ->
+                val output = DataOutputStream(BufferedOutputStream(stream))
+                output.writeUTF("breed-mission-1")
+                output.writeUTF(genesis.mission)
+                output.writeInt(genesis.turnLimit)
+                Role.entries.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
+                require(snapshot.state.journal.size <= 100_000)
+                output.writeInt(snapshot.state.journal.size)
+                snapshot.state.journal.forEach {
+                    output.writeUTF(it.id); output.writeLong(it.revision)
+                    output.writeUTF(it.participant.role.name); output.command(it.command)
+                }
+                val claim = snapshot.claim
+                output.writeBoolean(claim != null)
+                if (claim != null) {
+                    output.writeUTF(claim.id); output.writeLong(claim.revision)
+                    output.writeUTF(claim.participant.role.name); output.writeUTF(claim.runnerId)
+                }
+                output.flush(); stream.fd.sync()
+            }
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally { Files.deleteIfExists(temp) }
+    }
+
+    private companion object { val localLocks = Any() }
+}
+
+private fun DataOutputStream.evidence(e: Evidence) {
+    writeUTF(e.commit); require(e.references.size <= 10_000); writeInt(e.references.size)
+    e.references.forEach(::writeUTF)
+}
+private fun DataInputStream.evidence(): Evidence {
+    val commit = readUTF(); val count = readInt(); require(count in 0..10_000)
+    return Evidence(commit, List(count) { readUTF() })
+}
+private fun DataOutputStream.command(c: Command) {
+    when (c) {
+        is Command.Propose -> { writeByte(0); writeUTF(c.text) }
+        is Command.Agree -> { writeByte(1); writeUTF(c.proposalId) }
+        is Command.Approve -> { writeByte(2); writeUTF(c.targetId) }
+        is Command.Ask -> { writeByte(3); writeUTF(c.text) }
+        is Command.Resolve -> { writeByte(4); writeUTF(c.text) }
+        is Command.Handover -> { writeByte(5); evidence(c.evidence) }
+        is Command.Review -> { writeByte(6); evidence(c.evidence); writeBoolean(c.accepted); writeUTF(c.explanation) }
+        is Command.Stop -> { writeByte(7); writeUTF(c.reason) }
+    }
+}
+private fun DataInputStream.command(): Command = when (readUnsignedByte()) {
+    0 -> Command.Propose(readUTF())
+    1 -> Command.Agree(readUTF())
+    2 -> Command.Approve(readUTF())
+    3 -> Command.Ask(readUTF())
+    4 -> Command.Resolve(readUTF())
+    5 -> Command.Handover(evidence())
+    6 -> Command.Review(evidence(), readBoolean(), readUTF())
+    7 -> Command.Stop(readUTF())
+    else -> error("Unknown command tag")
+}

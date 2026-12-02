@@ -14,10 +14,11 @@ And its build.gradle.kts can declare:
 dependencies {
     implementation("org.evoleq.breed:core:0.1.0-SNAPSHOT")
     implementation("org.evoleq.breed:workflow:0.1.0-SNAPSHOT")
+    implementation("org.evoleq.breed:runner:0.1.0-SNAPSHOT")
 }
 ```
 
-Gradle composite dependency substitution uses the current project group and names. This is a proposed integration example, not yet tested with Gradle in a consumer. The core requires no GitHub, Jira, model API, or Evoleq binary dependency. The current Agent interface is for pure simulation; do not connect live effectful adapters to it yet.
+Gradle composite dependency substitution uses the current project group and names. This is a proposed integration example, not yet tested with Gradle in a consumer. The core requires no GitHub, Jira, model API, or Evoleq binary dependency. The current Agent interface is for pure simulation. The runner module adds a local durable dispatch and subprocess boundary; see [runner integration](runner.md) for the actual API and remaining limits.
 
 ## Target library distribution
 
@@ -39,7 +40,7 @@ project/
   tests/
 ```
 
-A future CLI or embeddable adapter could start a mission, process a handover, or apply a human decision or verification receipt, persist state and exit. It could be invoked from local scripts, a container, a self-hosted runner or CI. The CLI, YAML schema, persistence and live adapters are not implemented. GitHub Actions is optional, not part of the protocol.
+A future CLI or embeddable adapter could start a mission, process a handover, or apply a human decision or verification receipt, persist state and exit. It could be invoked from local scripts, a container, a self-hosted runner or CI. The CLI, YAML schema and model-specific adapters are not implemented. Local file-backed mission persistence and subprocess execution are available in the runner module. GitHub Actions is optional, not part of the protocol.
 
 ## Coupling cooperation and verification
 

@@ -1,0 +1,104 @@
+package org.evoleq.breed.runner
+
+import org.evoleq.breed.core.*
+import org.evoleq.breed.workflow.*
+import java.util.UUID
+
+/** A project-supplied execution boundary; no provider or hosting assumptions. */
+fun interface Environment { fun execute(task: Task): Command }
+fun local(agent: Agent): Environment = Environment(agent::respond)
+
+data class RunnerSpec(val id: String, val participant: Participant, val environment: Environment) {
+    init { require(id.isNotBlank() && participant.role != Role.HUMAN) }
+}
+
+class Herd(vararg runners: RunnerSpec) {
+    private val byRole = runners.associateBy { it.participant.role }
+    init { require(byRole.size == runners.size && runners.map { it.id }.distinct().size == runners.size) }
+    fun runner(task: Task): RunnerSpec? = byRole[task.participant.role]?.takeIf { it.participant == task.participant }
+}
+
+data class Claim(val id: String, val revision: Long, val participant: Participant, val runnerId: String)
+data class Snapshot(val state: Cooperation, val claim: Claim? = null)
+data class Update<T>(val snapshot: Snapshot, val result: T)
+
+/** Atomic, durable transaction boundary. Never execute an agent inside a transaction. */
+interface MissionStore {
+    fun <T> transact(change: (Snapshot) -> Update<T>): T
+}
+
+sealed interface Tick {
+    data class Advanced(val state: Cooperation) : Tick
+    data class Gate(val state: Cooperation) : Tick
+    data class Pending(val claim: Claim) : Tick
+    data class Blocked(val reason: String, val claim: Claim? = null) : Tick
+    data class Revoked(val state: Cooperation) : Tick
+}
+
+private sealed interface Dispatch {
+    data class Ready(val claim: Claim, val task: Task, val runner: RunnerSpec) : Dispatch
+    data class Idle(val tick: Tick) : Dispatch
+}
+
+/** One mission, one persisted claim at a time. Multiple projects need no shared service. */
+class Runner(private val store: MissionStore, private val herd: Herd) {
+    fun next(): Tick {
+        val dispatch = store.transact<Dispatch> { snapshot ->
+            val state = snapshot.state
+            val task = state.task()
+            val active = snapshot.claim
+            val runner = task?.let(herd::runner)
+            when {
+                active != null -> Update(snapshot, Dispatch.Idle(Tick.Pending(active)))
+                task == null -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
+                runner == null -> Update(snapshot, Dispatch.Idle(Tick.Blocked("No configured runner for participant")))
+                else -> {
+                    val claim = Claim(UUID.randomUUID().toString(), task.revision, task.participant, runner.id)
+                    Update(snapshot.copy(claim = claim), Dispatch.Ready(claim, task, runner))
+                }
+            }
+        }
+        if (dispatch is Dispatch.Idle) return dispatch.tick
+        dispatch as Dispatch.Ready
+        val claim = dispatch.claim
+        // The claim is committed before the effect. Failure is ambiguous, not a retry signal.
+        val command = try { dispatch.runner.environment.execute(dispatch.task) }
+        catch (e: Exception) {
+            if (e is InterruptedException) Thread.currentThread().interrupt()
+            return Tick.Blocked("Execution outcome uncertain: ${e.javaClass.simpleName}", claim)
+        }
+        return store.transact { snapshot ->
+            val state = snapshot.state
+            when {
+                snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
+                state.phase == Phase.HALTED -> Update(snapshot.copy(claim = null), Tick.Revoked(state))
+                else -> when (val result = evolve(state, Event(state.mission, claim.id,
+                    claim.revision, claim.participant, command))) {
+                    is Transition.Applied -> Update(Snapshot(result.state), Tick.Advanced(result.state))
+                    is Transition.Rejected -> Update(snapshot, Tick.Blocked(result.reason, claim))
+                    is Transition.Duplicate -> Update(snapshot, Tick.Blocked("Unexpected duplicate completion", claim))
+                }
+            }
+        }
+    }
+
+    /** Ordinary handoffs need no user input. Return at a gate or uncertain effect. */
+    fun untilGate(): Tick {
+        while (true) {
+            val result = next()
+            if (result !is Tick.Advanced) return result
+        }
+    }
+
+    /** The caller must authenticate the human outside Breed. Never accept role claims from an agent. */
+    fun human(event: Event): Transition = store.transact { snapshot ->
+        val result = when {
+            event.participant.role != Role.HUMAN -> Transition.Rejected("Human boundary only")
+            snapshot.claim != null && event.command !is Command.Stop -> Transition.Rejected("Effect in flight")
+            else -> evolve(snapshot.state, event)
+        }
+        Update(if (result is Transition.Applied) snapshot.copy(state = result.state) else snapshot, result)
+    }
+
+    fun status(): Snapshot = store.transact { Update(it, it) }
+}
