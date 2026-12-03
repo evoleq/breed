@@ -237,9 +237,12 @@ private fun resumesAfterQuotaReset() = withStore { dir ->
 }
 
 private fun verificationBindsContractAndCandidate() = withStore { dir ->
-    val contract = VerificationContract("breed", "verify-v1", "local-verifier")
-    val first = Evidence("a".repeat(40), listOf("export"))
-    val corrected = Evidence("b".repeat(40), listOf("export corrected"))
+    val contract = VerificationContract("breed", "verify-v1", "local-verifier", requireCodeReview = true)
+    fun evidence(commit: String, description: String) = Evidence(commit, listOf(description),
+        CodeAspect.entries.map { aspect -> CodeExcerpt(
+            CodeSelection("example.kt", 1, 1, aspect, description), "val export = true") })
+    val first = evidence("a".repeat(40), "export")
+    val corrected = evidence("b".repeat(40), "export corrected")
     val genesis = Cooperation.start("verification", listOf(human, reviewer, implementor),
         verificationContract = contract)
     val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task -> when (task.phase) {
@@ -289,8 +292,17 @@ private fun verificationBindsContractAndCandidate() = withStore { dir ->
         passed = true, artifact = "artifacts/export-pass.xml")
     check(runner.verified(contract.verifier, "passed", verified) is Transition.Applied)
     check(reopen().verified(contract.verifier, "passed", verified) is Transition.Duplicate)
+    val awaitingReview = reopen().status().state
+    check(evolve(awaitingReview, Event(awaitingReview.mission, "review-without-code",
+        awaitingReview.revision, reviewer, Command.Review(corrected.copy(code = emptyList()),
+            true, "Missing source excerpts"))) is Transition.Rejected)
     val reviewed = (reopen().untilGate() as Tick.Gate).state
     check(reviewed.phase == Phase.FINAL_GATE)
+    val output = reopen().output(afterRevision = reviewed.revision)
+    check(output.codeReview.map { it.from }.toSet() == setOf(Role.IMPLEMENTOR, Role.REVIEWER))
+    val rendered = output.render()
+    check(rendered.contains("1  val export = true"))
+    check(rendered.indexOf("[CODE_REVIEW]") in 0 until rendered.indexOf("[APPROVAL_REQUIRED]"))
     runner.decide(Command.Approve(checkNotNull(reviewed.review).id))
     check(reopen().status().state.phase == Phase.DONE)
     println("PASS verificationBindsContractAndCandidate")

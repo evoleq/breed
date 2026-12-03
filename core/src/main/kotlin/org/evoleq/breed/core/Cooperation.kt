@@ -14,11 +14,33 @@ enum class Phase(val actor: Role?) {
 }
 
 data class Plan(val id: String, val author: Role, val text: String)
-data class Evidence(val commit: String, val references: List<String>) {
-    fun valid(): Boolean = commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}")) &&
-        references.isNotEmpty() && references.all { it.isNotBlank() }
+enum class CodeAspect { WORKFLOW, LOCAL_CONTRACT, BOUNDARY, TEST, TRADEOFF }
+
+data class CodeSelection(val path: String, val firstLine: Int, val lastLine: Int,
+                         val aspect: CodeAspect, val note: String) {
+    fun valid(): Boolean = path.length in 1..512 && !path.startsWith("-") &&
+        path.split('/').all { it.isNotBlank() && it !in setOf(".", "..") } &&
+        path.none { it.isISOControl() || it == ':' || it == '\\' } &&
+        firstLine > 0 && lastLine >= firstLine && lastLine - firstLine < 40 &&
+        note.isNotBlank() && note.length <= 2048
 }
-data class VerificationContract(val repository: String, val id: String, val verifierId: String) {
+
+/** Source, selected by an agent and read from the evidence commit by a trusted boundary. */
+data class CodeExcerpt(val selection: CodeSelection, val source: String) {
+    fun valid(): Boolean = selection.valid() && source.length <= 12_000 &&
+        source.lineSequence().count() == selection.lastLine - selection.firstLine + 1
+}
+
+data class Evidence(val commit: String, val references: List<String>,
+                    val code: List<CodeExcerpt> = emptyList()) {
+    fun valid(): Boolean = commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}")) &&
+        references.isNotEmpty() && references.all { it.isNotBlank() } &&
+        code.size <= 10 && code.all(CodeExcerpt::valid)
+
+    fun coversCodeReview(): Boolean = code.map { it.selection.aspect }.toSet() == CodeAspect.entries.toSet()
+}
+data class VerificationContract(val repository: String, val id: String, val verifierId: String,
+                                val requireCodeReview: Boolean = false) {
     init { require(listOf(repository, id, verifierId).all { it.isNotBlank() && it.length <= 2048 }) }
     val verifier: Participant get() = Participant(verifierId, Role.VERIFIER)
 }
@@ -142,8 +164,8 @@ sealed interface Transition {
 }
 
 private fun Event.snapshot(): Event = copy(command = when (val c = command) {
-    is Command.Handover -> c.copy(evidence = c.evidence.copy(references = c.evidence.references.toList()))
-    is Command.Review -> c.copy(evidence = c.evidence.copy(references = c.evidence.references.toList()))
+    is Command.Handover -> c.copy(evidence = c.evidence.copy(references = c.evidence.references.toList(), code = c.evidence.code.toList()))
+    is Command.Review -> c.copy(evidence = c.evidence.copy(references = c.evidence.references.toList(), code = c.evidence.code.toList()))
     else -> c
 }, messages = messages.toList())
 
@@ -249,12 +271,16 @@ fun evolve(state: Cooperation, input: Event): Transition {
             command.targetId == state.proposal?.id ->
             state.copy(phase = Phase.IMPLEMENT, approved = state.proposal)
         state.phase == Phase.IMPLEMENT && state.approved != null && command is Command.Handover &&
-            command.evidence.valid() -> state.copy(
+            command.evidence.valid() &&
+            (state.verificationContract?.requireCodeReview != true || command.evidence.coversCodeReview()) ->
+            state.copy(
                 phase = if (state.verificationContract == null) Phase.REVIEW else Phase.VERIFICATION,
                 handover = command.evidence, review = null, handoverId = event.id, verification = null)
         state.phase == Phase.REVIEW && command is Command.Review &&
             command.evidence.valid() && command.evidence.commit == state.handover?.commit &&
-            command.explanation.isNotBlank() ->
+            command.explanation.isNotBlank() &&
+            (!command.accepted || state.verificationContract?.requireCodeReview != true ||
+                command.evidence.coversCodeReview()) ->
             state.copy(phase = if (command.accepted) Phase.FINAL_GATE else Phase.IMPLEMENT,
                 review = ReviewRecord(event.id, command))
         state.phase == Phase.FINAL_GATE && command is Command.Approve &&

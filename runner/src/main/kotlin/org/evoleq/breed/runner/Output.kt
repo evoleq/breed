@@ -2,7 +2,7 @@ package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
 
-enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, WAITING_FOR_QUOTA, HANDOVER, VERIFICATION, REVIEW, HUMAN_FEEDBACK, STATUS, DONE, HALTED }
+enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, WAITING_FOR_QUOTA, HANDOVER, VERIFICATION, REVIEW, CODE_REVIEW, HUMAN_FEEDBACK, STATUS, DONE, HALTED }
 
 data class Notice(
     val kind: OutputKind,
@@ -20,7 +20,8 @@ data class RunOutput(
     val phase: Phase,
     val notices: List<Notice>,
     val next: Notice,
-    val usage: List<UsageRecord> = emptyList()
+    val usage: List<UsageRecord> = emptyList(),
+    val codeReview: List<Notice> = emptyList()
 ) {
     /** Plain text for trusted project-controlled consoles, not a wire format. */
     fun render(): String = buildString {
@@ -37,6 +38,7 @@ data class RunOutput(
             n.text.lineSequence().forEach { append("  | ${safe(it)}\n") }
         }
         append("Mission: ${safe(mission)} | Revision: $revision | Phase: $phase\n")
+        codeReview.forEach(::line)
         append("NEXT ACTION\n"); line(next)
         if (notices.isNotEmpty()) { append("EVENTS\n"); notices.forEach(::line) }
         if (usage.isNotEmpty()) {
@@ -117,5 +119,22 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
             else -> Notice(OutputKind.STATUS, null, s.phase.actor, "Next agent turn: ${s.phase}")
         }
     }
-    return RunOutput(s.mission, s.revision, s.phase, notices, next, usage)
+    val codeReview = s.journal.filter { it.id == s.handoverId || it.id == s.review?.id }
+        .flatMap { event ->
+            val evidence = when (val command = event.command) {
+                is Command.Handover -> command.evidence
+                is Command.Review -> command.evidence
+                else -> return@flatMap emptyList()
+            }
+            evidence.code.map { excerpt ->
+                val selection = excerpt.selection
+                val lines = excerpt.source.lineSequence().mapIndexed { index, text ->
+                    "${selection.firstLine + index}  $text"
+                }.joinToString("\n")
+                Notice(OutputKind.CODE_REVIEW, event.participant.role, Role.HUMAN,
+                    "${selection.aspect} · ${evidence.commit}:${selection.path}:" +
+                        "${selection.firstLine}–${selection.lastLine}\n${selection.note}\n$lines", event.id)
+            }
+        }
+    return RunOutput(s.mission, s.revision, s.phase, notices, next, usage, codeReview)
 }

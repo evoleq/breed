@@ -1,5 +1,6 @@
 package org.evoleq.breed.runner
 
+import org.evoleq.breed.core.*
 import org.evoleq.breed.workflow.Task
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -137,6 +138,20 @@ class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
         require(call("rev-parse", "--verify", "${commit}^{commit}").trim() == commit)
     }
 
+    fun readCode(commit: String, selection: CodeSelection): CodeExcerpt {
+        require(selection.valid()) { "Invalid code selection" }
+        verifyCommit(commit)
+        val entry = call("--literal-pathspecs", "ls-tree", "--full-tree", commit, "--", selection.path)
+            .substringBefore('	')
+        require(entry.startsWith("100644 blob ") || entry.startsWith("100755 blob ")) {
+            "Code excerpt must refer to a regular file in the candidate commit"
+        }
+        val lines = call("show", "$commit:${selection.path}").removeSuffix("\n").lines()
+        require(selection.lastLine <= lines.size) { "Code selection outside the candidate file" }
+        return CodeExcerpt(selection, lines.subList(selection.firstLine - 1, selection.lastLine)
+            .joinToString("\n")).also { require(it.valid()) }
+    }
+
     fun provision(key: WorkspaceKey, checkout: Checkout): WorkspaceInfo {
         val path = layout.path(key)
         require(!Files.exists(path, NOFOLLOW_LINKS)) { "Workspace path already exists; inspect instead of replacing" }
@@ -178,7 +193,24 @@ fun managedWorktree(
 ): Environment = reporting { task ->
     val key = WorkspaceKey(project, task.mission, task.participant.id)
     val workspace = workspaces.acquire(key, checkout(task))
-    environment(workspace.git.path).report(task)
+    val report = environment(workspace.git.path).report(task)
+    if (report.codeSelections.isEmpty()) report else {
+        try {
+            require(report.codeSelections.size <= 10)
+            val command = when (val input = report.command) {
+                is Command.Handover -> input.copy(evidence = input.evidence.copy(
+                    code = report.codeSelections.map { workspaces.readCode(input.evidence.commit, it) }))
+                is Command.Review -> input.copy(evidence = input.evidence.copy(
+                    code = report.codeSelections.map { workspaces.readCode(input.evidence.commit, it) }))
+                else -> error("Code selections require a handover or review")
+            }
+            report.copy(command = command, codeSelections = emptyList())
+        } catch (_: IllegalArgumentException) {
+            throw ProcessFailed(report.usage)
+        } catch (_: IllegalStateException) {
+            throw ProcessFailed(report.usage)
+        }
+    }
 }
 
 internal fun parseWorktrees(raw: String): List<WorktreeInfo> {

@@ -30,29 +30,31 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 
     private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
         val format = input.readUTF()
-        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6"))
+        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7"))
         require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
         cooperationRoles.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
-        val contract = if (format == "breed-mission-6" && input.readBoolean())
-            VerificationContract(input.readUTF(), input.readUTF(), input.readUTF()) else null
+        val hasCode = format == "breed-mission-7"
+        val contract = if ((format == "breed-mission-6" || hasCode) && input.readBoolean())
+            VerificationContract(input.readUTF(), input.readUTF(), input.readUTF(),
+                requireCodeReview = hasCode && input.readBoolean()) else null
         require(contract == genesis.verificationContract) { "Verification contract changed" }
         var state = genesis
         val count = input.readInt()
         require(count in 0..100_000)
         repeat(count) {
             val event = Event(genesis.mission, input.readUTF(), input.readLong(),
-                genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command(),
+                genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command(hasCode),
                 if (format != "breed-mission-1") input.messages() else emptyList())
             state = (evolve(state, event) as? Transition.Applied)?.state ?: error("Invalid journal")
         }
         val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
             genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
-        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6")) input.usageRecords() else
+        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7")) input.usageRecords() else
             state.journal.filter { it.participant.role != Role.HUMAN }.map {
                 UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
             } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
                 it.runnerId, DispatchOutcome.UNCERTAIN) })
-        val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6") && input.readBoolean())
+        val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6", "breed-mission-7") && input.readBoolean())
             QuotaWait(input.readUTF(), Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()))
         else null
         require(quotaWait == null || claim == null)
@@ -77,7 +79,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         try {
             FileOutputStream(temp.toFile()).use { stream ->
                 val output = DataOutputStream(BufferedOutputStream(stream))
-                output.writeUTF("breed-mission-6")
+                output.writeUTF("breed-mission-7")
                 output.writeUTF(genesis.mission)
                 output.writeInt(genesis.turnLimit)
                 cooperationRoles.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
@@ -87,6 +89,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
                     output.writeUTF(contract.repository)
                     output.writeUTF(contract.id)
                     output.writeUTF(contract.verifierId)
+                    output.writeBoolean(contract.requireCodeReview)
                 }
                 require(snapshot.state.journal.size <= 100_000)
                 output.writeInt(snapshot.state.journal.size)
@@ -120,10 +123,29 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 private fun DataOutputStream.evidence(e: Evidence) {
     writeUTF(e.commit); require(e.references.size <= 10_000); writeInt(e.references.size)
     e.references.forEach(::writeUTF)
+    writeInt(e.code.size)
+    for (excerpt in e.code) {
+        val selection = excerpt.selection
+        writeUTF(selection.path)
+        writeInt(selection.firstLine)
+        writeInt(selection.lastLine)
+        writeUTF(selection.aspect.name)
+        writeUTF(selection.note)
+        writeUTF(excerpt.source)
+    }
 }
-private fun DataInputStream.evidence(): Evidence {
+private fun DataInputStream.evidence(hasCode: Boolean): Evidence {
     val commit = readUTF(); val count = readInt(); require(count in 0..10_000)
-    return Evidence(commit, List(count) { readUTF() })
+    val references = List(count) { readUTF() }
+    val excerpts = if (hasCode) {
+        val excerptCount = readInt()
+        require(excerptCount in 0..10)
+        List(excerptCount) {
+            CodeExcerpt(CodeSelection(readUTF(), readInt(), readInt(),
+                CodeAspect.valueOf(readUTF()), readUTF()), readUTF())
+        }
+    } else emptyList()
+    return Evidence(commit, references, excerpts)
 }
 private fun DataOutputStream.command(c: Command) {
     when (c) {
@@ -164,14 +186,14 @@ private fun DataOutputStream.command(c: Command) {
         }
     }
 }
-private fun DataInputStream.command(): Command = when (readUnsignedByte()) {
+private fun DataInputStream.command(hasCode: Boolean): Command = when (readUnsignedByte()) {
     0 -> Command.Propose(readUTF())
     1 -> Command.Agree(readUTF())
     2 -> Command.Approve(readUTF())
     3 -> Command.Ask(readUTF())
     4 -> Command.Resolve(readUTF())
-    5 -> Command.Handover(evidence())
-    6 -> Command.Review(evidence(), readBoolean(), readUTF())
+    5 -> Command.Handover(evidence(hasCode))
+    6 -> Command.Review(evidence(hasCode), readBoolean(), readUTF())
     7 -> Command.Stop(readUTF())
     8 -> Command.SubmitFeedback(FeedbackKind.valueOf(readUTF()), Role.valueOf(readUTF()),
         Phase.valueOf(readUTF()), readUTF(), readUTF().ifEmpty { null }, readUTF().ifEmpty { null })

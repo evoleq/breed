@@ -8,7 +8,8 @@ import java.util.UUID
 
 /** A project-supplied execution boundary; no provider or hosting assumptions. */
 data class AgentOutput(val command: Command, val messages: List<Message> = emptyList(),
-                       val usage: UsageReport = UsageReport())
+                       val usage: UsageReport = UsageReport(),
+                       val codeSelections: List<CodeSelection> = emptyList())
 
 fun interface Environment {
     fun execute(task: Task): Command

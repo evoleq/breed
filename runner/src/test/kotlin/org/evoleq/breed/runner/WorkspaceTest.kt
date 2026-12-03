@@ -52,6 +52,12 @@ internal fun workspaceManagement() {
         check(runCatching { workspaces.acquire(reviewer, Checkout.Detached(commit)) }.isFailure)
         check(git("-C", b.git.path.toString(), "rev-parse", "HEAD") == next)
         check(Files.readString(b.git.path.resolve("local.txt")) == "keep this")
+        val selection = CodeSelection("example.txt", 1, 1, CodeAspect.WORKFLOW, "Main workflow")
+        Files.writeString(a.git.path.resolve("example.txt"), "uncommitted")
+        check(workspaces.readCode(next, selection).source == "second")
+        check(workspaces.readCode(commit, selection).source == "initial")
+        check(runCatching { workspaces.readCode(next, selection.copy(lastLine = 2)) }.isFailure)
+        check(runCatching { workspaces.readCode(next, selection.copy(path = "../example.txt")) }.isFailure)
         check(runCatching { workspaces.provision(implementor, Checkout.Detached(commit)) }.isFailure)
         check(runCatching { workspaces.provision(WorkspaceKey("demo", "T-2", "implementor"),
             Checkout.Branch("feature/ticket")) }.isFailure)
