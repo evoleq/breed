@@ -51,7 +51,7 @@ FileMissionStore is a local-filesystem adapter: lock file, versioned binary jour
 
 ## Planned boundaries
 
-Docker, GitHub-hosted and self-hosted runners, and other CI systems can implement Environment or wrap a project-owned runner process. Remote dispatch needs a durable shared per-mission store and authenticated receipt protocol, not the local file lock. No central Breed service is required. A first optional Codex adapter is available. Use managedWorktree to attach the project’s workspace policy. Host scheduling remains pending. CLI entry points, Docker images and separate CI-verification events are future slices. Passing review currently means only that the reference protocol accepted a structurally valid evidence reference; it does not prove CI passed. No automatic merge/deploy. The current Lean model does not yet formalize claims, persistence or runtime effect semantics.
+Docker, GitHub-hosted and self-hosted runners, and other CI systems can implement Environment or wrap a project-owned runner process. Remote dispatch needs a durable shared per-mission store and authenticated receipt protocol, not the local file lock. No central Breed service is required. A first optional Codex adapter is available. Use managedWorktree to attach the project’s workspace policy. Host scheduling remains pending. CLI entry points, Docker images and provider-specific CI receipt importers are future slices. Passing review currently means only that the reference protocol accepted a structurally valid evidence reference; it does not prove CI passed. No automatic merge/deploy. The current Lean model does not yet formalize claims, persistence or runtime effect semantics.
 
 ## Output contract
 
@@ -68,3 +68,9 @@ In addition to questions and status, require source-grounded code excerpts at ha
 ## Usage accounting
 
 The runner records consumption metadata separately from cooperation decisions, including unsuccessful dispatches. See [usage accounting](usage-accounting.md).
+
+## Verification receipts
+
+Pass an immutable `VerificationContract` to `Cooperation.start` to make handover wait for external verification. The project schedules its existing checks independently. Its authenticated verification boundary calls `runner.verified` with the verifier identity, stable delivery ID, repository, contract version, handover ID, full commit, outcome, execution environment and artifact reference. The caller establishes the receipt's authenticity. Breed checks scope and replay identity.
+
+A failed receipt returns to implementation with the failure available in the agent task. A passing receipt enables independent review. A new handover requires its own receipt, even if it uses the same commit. Final approval still belongs to the human. Missions started without a verification contract retain their existing flow.

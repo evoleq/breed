@@ -23,7 +23,7 @@ fun reporting(block: (Task) -> AgentOutput): Environment = object : Environment 
 fun local(agent: Agent): Environment = Environment(agent::respond)
 
 data class RunnerSpec(val id: String, val participant: Participant, val environment: Environment) {
-    init { require(id.isNotBlank() && participant.role != Role.HUMAN) }
+    init { require(id.isNotBlank() && participant.role in setOf(Role.REVIEWER, Role.IMPLEMENTOR)) }
 }
 
 class Herd(vararg runners: RunnerSpec) {
@@ -151,6 +151,18 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             quotaWait = snapshot.quotaWait.takeUnless { result.state.phase == Phase.HALTED })
         else snapshot, result)
     }
+
+    /** Import from the project's authenticated verification boundary. The caller verifies the artifact. */
+    fun verified(verifier: Participant, eventId: String, receipt: VerificationReceipt): Transition =
+        store.transact { snapshot ->
+            val state = snapshot.state
+            val previous = state.journal.firstOrNull { it.id == eventId }
+            val result = if (verifier.role != Role.VERIFIER || (snapshot.claim != null && previous == null))
+                Transition.Rejected("Verification boundary unavailable")
+            else evolve(state, Event(state.mission, eventId, previous?.revision ?: state.revision,
+                verifier, Command.Verify(receipt)))
+            Update(if (result is Transition.Applied) snapshot.copy(state = result.state) else snapshot, result)
+        }
 
     /** Structured output for the whole invocation, including intermediate handoffs. */
     fun runWithOutput(): RunOutput {

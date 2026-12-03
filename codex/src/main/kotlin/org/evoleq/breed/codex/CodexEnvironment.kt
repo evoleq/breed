@@ -62,6 +62,7 @@ internal class CodexCodec(private val model: String, private val instructions: S
         |Current proposal: ${task.proposal}
         |Approved plan: ${task.approved}
         |Candidate handover: ${task.handover}
+        |Verification receipt: ${task.verification}
         |Previous review: ${task.review}
         |Answers: ${task.answers}
         |Messages: ${task.messages}

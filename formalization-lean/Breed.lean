@@ -86,4 +86,36 @@ theorem implementation_requires_approval {s : State} (h : Reachable s)
   apply reachable_invariant h
   simp [p, requiresApproval, workRequiresApproval]
 
+/-- The project-defined verification boundary binds a receipt to the exact handover.
+    Numeric identifiers abstract repository, contract, handover and commit identity. -/
+namespace Verification
+structure Target where
+  repository : Nat
+  contract : Nat
+  handover : Nat
+  commit : Nat
+  deriving DecidableEq
+
+structure Receipt where
+  target : Target
+  passed : Bool
+
+inductive Outcome where
+  | correction | review
+  deriving DecidableEq
+
+def accept (pending : Target) (receipt : Receipt) : Option Outcome :=
+  if receipt.target = pending then
+    some (if receipt.passed then .review else .correction)
+  else none
+
+theorem review_requires_matching_pass (pending : Target) (receipt : Receipt)
+    (h : accept pending receipt = some .review) :
+    receipt.target = pending ∧ receipt.passed = true := by
+  by_cases same : receipt.target = pending
+  · cases hp : receipt.passed <;> simp_all [accept]
+  · simp [accept, same] at h
+
+end Verification
+
 end Breed

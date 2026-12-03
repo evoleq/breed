@@ -16,12 +16,13 @@ data class Task(
     val review: ReviewRecord?,
     val answers: List<Answer>,
     val messages: List<ReceivedMessage> = emptyList(),
-    val feedback: List<HumanFeedback> = emptyList()
+    val feedback: List<HumanFeedback> = emptyList(),
+    val verification: VerificationReceipt? = null
 )
 
 fun Cooperation.task(): Task? {
     val role = phase.actor ?: return null
-    if (role == Role.HUMAN) return null
+    if (role !in setOf(Role.REVIEWER, Role.IMPLEMENTOR)) return null
     if (turns >= turnLimit) return null
     val independent = phase == Phase.REVIEWER_PLAN || phase == Phase.IMPLEMENTOR_PLAN
     return Task(mission, revision, phase, participants.getValue(role),
@@ -30,7 +31,7 @@ fun Cooperation.task(): Task? {
         answers.filter { it.question.phase == phase && it.question.from == role },
         if (independent) emptyList() else journal.flatMap { event ->
             event.messages.filter { it.to == role }.map { ReceivedMessage(event.id, event.participant, it) }
-        }, feedback.values.filter { !independent || it.input.recipient == role })
+        }, feedback.values.filter { !independent || it.input.recipient == role }, verification)
 }
 
 /** Implementations may live locally or remotely; no dependency on a provider. */

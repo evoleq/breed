@@ -236,6 +236,66 @@ private fun resumesAfterQuotaReset() = withStore { dir ->
     println("PASS resumesAfterQuotaReset")
 }
 
+private fun verificationBindsContractAndCandidate() = withStore { dir ->
+    val contract = VerificationContract("breed", "verify-v1", "local-verifier")
+    val first = Evidence("a".repeat(40), listOf("export"))
+    val corrected = Evidence("b".repeat(40), listOf("export corrected"))
+    val genesis = Cooperation.start("verification", listOf(human, reviewer, implementor),
+        verificationContract = contract)
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task -> when (task.phase) {
+        Phase.REVIEWER_PLAN -> Command.Propose("Independently review export")
+        Phase.REVIEWER_DIALOGUE -> Command.Propose("Check export behavior on the tested commit")
+        Phase.REVIEW -> {
+            check(task.verification?.passed == true)
+            Command.Review(corrected, true, "Export behavior and code checked")
+        }
+        else -> error("unexpected reviewer phase")
+    } })), RunnerSpec("implement", implementor, local(Agent { task -> when (task.phase) {
+        Phase.IMPLEMENTOR_PLAN -> Command.Propose("Implement export")
+        Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(checkNotNull(task.proposal).id)
+        Phase.IMPLEMENT -> {
+            val receipt = task.verification
+            if (receipt == null) Command.Handover(first)
+            else {
+                check(!receipt.passed && receipt.commit == first.commit)
+                Command.Handover(corrected)
+            }
+        }
+        else -> error("unexpected implementor phase")
+    } })))
+    fun reopen() = Runner(FileMissionStore(dir, genesis), herd)
+    fun approvePlan() {
+        val runner = reopen()
+        check((runner.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+        runner.decide(Command.Approve(checkNotNull(runner.status().state.reviewerPlan).id))
+        check((runner.untilGate() as Tick.Gate).state.phase == Phase.PLAN_GATE)
+        runner.decide(Command.Approve(checkNotNull(runner.status().state.proposal).id))
+    }
+    approvePlan()
+    val pending = (reopen().untilGate() as Tick.Gate).state
+    check(pending.phase == Phase.VERIFICATION && pending.task() == null)
+    val runner = reopen()
+    check(runner.output().next.kind == OutputKind.VERIFICATION)
+    val failed = VerificationReceipt(contract.repository, contract.id, checkNotNull(pending.handoverId),
+        first.commit, false, "local test runner", "artifacts/export-failure.xml")
+    check(runner.verified(contract.verifier, "wrong-contract", failed.copy(contractId = "other")) is Transition.Rejected)
+    check(runner.verified(contract.verifier, "wrong-commit", failed.copy(commit = corrected.commit)) is Transition.Rejected)
+    check(runner.verified(human, "wrong-actor", failed) is Transition.Rejected)
+    check(runner.verified(contract.verifier, "failed", failed) is Transition.Applied)
+    val candidate = (reopen().untilGate() as Tick.Gate).state
+    check(candidate.phase == Phase.VERIFICATION && candidate.handover == corrected)
+    check(runner.verified(contract.verifier, "old-candidate", failed.copy(passed = true)) is Transition.Rejected)
+    val verified = failed.copy(handoverId = checkNotNull(candidate.handoverId), commit = corrected.commit,
+        passed = true, artifact = "artifacts/export-pass.xml")
+    check(runner.verified(contract.verifier, "passed", verified) is Transition.Applied)
+    check(reopen().verified(contract.verifier, "passed", verified) is Transition.Duplicate)
+    val reviewed = (reopen().untilGate() as Tick.Gate).state
+    check(reviewed.phase == Phase.FINAL_GATE)
+    runner.decide(Command.Approve(checkNotNull(reviewed.review).id))
+    check(reopen().status().state.phase == Phase.DONE)
+    println("PASS verificationBindsContractAndCandidate")
+}
+
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("worker"))) {
         print("plan:" + System.`in`.bufferedReader().readText()); return
@@ -244,5 +304,6 @@ fun main(args: Array<String>) {
     feedbackSurvivesHandoffAndBlocksApproval()
     feedbackDuringDispatchIsDurable()
     resumesAfterQuotaReset()
-    println("All 10 runner scenarios passed.")
+    verificationBindsContractAndCandidate()
+    println("All 11 runner scenarios passed.")
 }

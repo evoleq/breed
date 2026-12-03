@@ -1,13 +1,15 @@
 package org.evoleq.breed.core
 
 /** Roles of the first reference protocol, not a closed list for future protocols. */
-enum class Role { HUMAN, REVIEWER, IMPLEMENTOR }
+enum class Role { HUMAN, REVIEWER, IMPLEMENTOR, VERIFIER }
+
+val cooperationRoles: Set<Role> = setOf(Role.HUMAN, Role.REVIEWER, Role.IMPLEMENTOR)
 
 enum class Phase(val actor: Role?) {
     REVIEWER_PLAN(Role.REVIEWER), INITIAL_GATE(Role.HUMAN),
     IMPLEMENTOR_PLAN(Role.IMPLEMENTOR), REVIEWER_DIALOGUE(Role.REVIEWER),
     IMPLEMENTOR_DIALOGUE(Role.IMPLEMENTOR), PLAN_GATE(Role.HUMAN),
-    IMPLEMENT(Role.IMPLEMENTOR), REVIEW(Role.REVIEWER), FINAL_GATE(Role.HUMAN),
+    IMPLEMENT(Role.IMPLEMENTOR), VERIFICATION(Role.VERIFIER), REVIEW(Role.REVIEWER), FINAL_GATE(Role.HUMAN),
     QUESTION(Role.HUMAN), DONE(null), HALTED(null)
 }
 
@@ -16,6 +18,26 @@ data class Evidence(val commit: String, val references: List<String>) {
     fun valid(): Boolean = commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}")) &&
         references.isNotEmpty() && references.all { it.isNotBlank() }
 }
+data class VerificationContract(val repository: String, val id: String, val verifierId: String) {
+    init { require(listOf(repository, id, verifierId).all { it.isNotBlank() && it.length <= 2048 }) }
+    val verifier: Participant get() = Participant(verifierId, Role.VERIFIER)
+}
+
+data class VerificationReceipt(
+    val repository: String,
+    val contractId: String,
+    val handoverId: String,
+    val commit: String,
+    val passed: Boolean,
+    val environment: String,
+    val artifact: String
+) {
+    fun matches(contract: VerificationContract, candidate: Evidence, candidateId: String): Boolean =
+        repository == contract.repository && contractId == contract.id &&
+            handoverId == candidateId && commit == candidate.commit &&
+            listOf(environment, artifact).all { it.isNotBlank() && it.length <= 10_000 }
+}
+
 data class Question(val phase: Phase, val from: Role, val text: String)
 data class Answer(val question: Question, val text: String)
 
@@ -57,6 +79,7 @@ sealed interface Command {
     data class Resolve(val text: String) : Command
     data class Handover(val evidence: Evidence) : Command
     data class Review(val evidence: Evidence, val accepted: Boolean, val explanation: String) : Command
+    data class Verify(val receipt: VerificationReceipt) : Command
     data class Stop(val reason: String) : Command
 }
 
@@ -88,19 +111,26 @@ data class Cooperation internal constructor(
     val question: Question? = null,
     val answers: List<Answer> = emptyList(),
     val journal: List<Event> = emptyList(),
-    val feedback: Map<String, HumanFeedback> = emptyMap()
+    val feedback: Map<String, HumanFeedback> = emptyMap(),
+    val verificationContract: VerificationContract? = null,
+    val handoverId: String? = null,
+    val verification: VerificationReceipt? = null
 ) {
     fun feedbackBlockingApproval(): List<HumanFeedback> =
         feedback.values.filter { it.pending && (it.input.gate == phase || phase == Phase.FINAL_GATE) }
 
     companion object {
-        fun start(mission: String, participants: List<Participant>, turnLimit: Int = 30): Cooperation {
+        fun start(mission: String, participants: List<Participant>, turnLimit: Int = 30,
+                  verificationContract: VerificationContract? = null): Cooperation {
             require(mission.isNotBlank() && turnLimit > 0)
-            require(participants.size == Role.entries.size &&
-                participants.map { it.role }.toSet() == Role.entries.toSet())
+            require(participants.size == cooperationRoles.size &&
+                participants.map { it.role }.toSet() == cooperationRoles)
             require(participants.all { it.id.isNotBlank() } &&
                 participants.map { it.id }.distinct().size == participants.size)
-            return Cooperation(mission, participants.associateBy { it.role }, turnLimit)
+            val verifier = verificationContract?.verifier
+            require(verifier == null || participants.none { it.id == verifier.id })
+            return Cooperation(mission, (participants + listOfNotNull(verifier)).associateBy { it.role },
+                turnLimit, verificationContract = verificationContract)
         }
     }
 }
@@ -133,6 +163,22 @@ fun evolve(state: Cooperation, input: Event): Transition {
     if (event.revision != state.revision) return reject("Stale revision")
     if (state.phase.actor == null) return reject("Terminal cooperation")
     val command = event.command
+    if ((actor.role == Role.VERIFIER) != (command is Command.Verify))
+        return reject("Verification boundary only")
+    if (command is Command.Verify) {
+        val contract = state.verificationContract ?: return reject("No verification contract")
+        val candidate = state.handover ?: return reject("No candidate")
+        val candidateId = state.handoverId ?: return reject("No handover identity")
+        if (state.phase != Phase.VERIFICATION || !command.receipt.matches(contract, candidate, candidateId))
+            return reject("Verification receipt does not match pending candidate and contract")
+        val phase = when {
+            state.turns >= state.turnLimit -> Phase.HALTED
+            command.receipt.passed -> Phase.REVIEW
+            else -> Phase.IMPLEMENT
+        }
+        return Transition.Applied(state.copy(phase = phase, verification = command.receipt,
+            revision = state.revision + 1, journal = state.journal + event))
+    }
     val human = actor.role == Role.HUMAN
     fun feedbackApplied(records: Map<String, HumanFeedback>, agentTurn: Boolean): Transition {
         val turns = state.turns + if (agentTurn) 1 else 0
@@ -142,7 +188,7 @@ fun evolve(state: Cooperation, input: Event): Transition {
     }
     when (command) {
         is Command.SubmitFeedback -> {
-            if (!human || command.recipient == Role.HUMAN ||
+            if (!human || command.recipient !in setOf(Role.REVIEWER, Role.IMPLEMENTOR) ||
                 command.gate !in setOf(Phase.INITIAL_GATE, Phase.PLAN_GATE, Phase.FINAL_GATE) ||
                 !command.text.validFeedbackText() ||
                 command.source?.validFeedbackText() == false ||
@@ -203,21 +249,23 @@ fun evolve(state: Cooperation, input: Event): Transition {
             command.targetId == state.proposal?.id ->
             state.copy(phase = Phase.IMPLEMENT, approved = state.proposal)
         state.phase == Phase.IMPLEMENT && state.approved != null && command is Command.Handover &&
-            command.evidence.valid() -> state.copy(phase = Phase.REVIEW,
-                handover = command.evidence, review = null)
+            command.evidence.valid() -> state.copy(
+                phase = if (state.verificationContract == null) Phase.REVIEW else Phase.VERIFICATION,
+                handover = command.evidence, review = null, handoverId = event.id, verification = null)
         state.phase == Phase.REVIEW && command is Command.Review &&
             command.evidence.valid() && command.evidence.commit == state.handover?.commit &&
             command.explanation.isNotBlank() ->
             state.copy(phase = if (command.accepted) Phase.FINAL_GATE else Phase.IMPLEMENT,
                 review = ReviewRecord(event.id, command))
         state.phase == Phase.FINAL_GATE && command is Command.Approve &&
-            command.targetId == state.review?.id && state.review.command.accepted == true ->
+            command.targetId == state.review?.id && state.review.command.accepted == true &&
+            (state.verificationContract == null || state.verification?.passed == true) ->
             state.copy(phase = Phase.DONE)
         else -> return reject("Invalid transition or target")
     }
     val turns = state.turns + if (actor.role == Role.HUMAN) 0 else 1
     val bounded = if (turns >= state.turnLimit && next.phase.actor != null &&
-        next.phase.actor != Role.HUMAN) next.copy(phase = Phase.HALTED) else next
+        next.phase.actor in setOf(Role.REVIEWER, Role.IMPLEMENTOR)) next.copy(phase = Phase.HALTED) else next
     return Transition.Applied(bounded.copy(
         revision = state.revision + 1, turns = turns, journal = state.journal + event
     ))

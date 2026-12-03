@@ -30,9 +30,12 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 
     private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
         val format = input.readUTF()
-        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5"))
+        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6"))
         require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
-        Role.entries.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
+        cooperationRoles.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
+        val contract = if (format == "breed-mission-6" && input.readBoolean())
+            VerificationContract(input.readUTF(), input.readUTF(), input.readUTF()) else null
+        require(contract == genesis.verificationContract) { "Verification contract changed" }
         var state = genesis
         val count = input.readInt()
         require(count in 0..100_000)
@@ -44,12 +47,12 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         }
         val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
             genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
-        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5")) input.usageRecords() else
+        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6")) input.usageRecords() else
             state.journal.filter { it.participant.role != Role.HUMAN }.map {
                 UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
             } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
                 it.runnerId, DispatchOutcome.UNCERTAIN) })
-        val quotaWait = if (format == "breed-mission-5" && input.readBoolean())
+        val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6") && input.readBoolean())
             QuotaWait(input.readUTF(), Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()))
         else null
         require(quotaWait == null || claim == null)
@@ -74,10 +77,17 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         try {
             FileOutputStream(temp.toFile()).use { stream ->
                 val output = DataOutputStream(BufferedOutputStream(stream))
-                output.writeUTF("breed-mission-5")
+                output.writeUTF("breed-mission-6")
                 output.writeUTF(genesis.mission)
                 output.writeInt(genesis.turnLimit)
-                Role.entries.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
+                cooperationRoles.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
+                val contract = genesis.verificationContract
+                output.writeBoolean(contract != null)
+                if (contract != null) {
+                    output.writeUTF(contract.repository)
+                    output.writeUTF(contract.id)
+                    output.writeUTF(contract.verifierId)
+                }
                 require(snapshot.state.journal.size <= 100_000)
                 output.writeInt(snapshot.state.journal.size)
                 snapshot.state.journal.forEach {
@@ -125,6 +135,17 @@ private fun DataOutputStream.command(c: Command) {
         is Command.Handover -> { writeByte(5); evidence(c.evidence) }
         is Command.Review -> { writeByte(6); evidence(c.evidence); writeBoolean(c.accepted); writeUTF(c.explanation) }
         is Command.Stop -> { writeByte(7); writeUTF(c.reason) }
+        is Command.Verify -> {
+            writeByte(10)
+            val receipt = c.receipt
+            writeUTF(receipt.repository)
+            writeUTF(receipt.contractId)
+            writeUTF(receipt.handoverId)
+            writeUTF(receipt.commit)
+            writeBoolean(receipt.passed)
+            writeUTF(receipt.environment)
+            writeUTF(receipt.artifact)
+        }
         is Command.SubmitFeedback -> {
             writeByte(8)
             writeUTF(c.kind.name)
@@ -156,6 +177,8 @@ private fun DataInputStream.command(): Command = when (readUnsignedByte()) {
         Phase.valueOf(readUTF()), readUTF(), readUTF().ifEmpty { null }, readUTF().ifEmpty { null })
     9 -> Command.AddressFeedback(readUTF(), FeedbackStatus.valueOf(readUTF()),
         readUTF(), readUTF().ifEmpty { null })
+    10 -> Command.Verify(VerificationReceipt(readUTF(), readUTF(), readUTF(), readUTF(),
+        readBoolean(), readUTF(), readUTF()))
     else -> error("Unknown command tag")
 }
 

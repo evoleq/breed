@@ -2,7 +2,7 @@ package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
 
-enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, WAITING_FOR_QUOTA, HANDOVER, REVIEW, HUMAN_FEEDBACK, STATUS, DONE, HALTED }
+enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, WAITING_FOR_QUOTA, HANDOVER, VERIFICATION, REVIEW, HUMAN_FEEDBACK, STATUS, DONE, HALTED }
 
 data class Notice(
     val kind: OutputKind,
@@ -78,6 +78,10 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
                 "${c.kind}: ${c.text}", e.id)
             is Command.AddressFeedback -> Notice(OutputKind.HUMAN_FEEDBACK, from, Role.HUMAN,
                 "${c.status}: ${c.explanation}", e.id, c.feedbackId)
+            is Command.Verify -> Notice(OutputKind.VERIFICATION, from,
+                if (c.receipt.passed) Role.REVIEWER else Role.IMPLEMENTOR,
+                "${if (c.receipt.passed) "Passed" else "Failed"}: ${c.receipt.commit} · ${c.receipt.contractId} · ${c.receipt.artifact}",
+                e.id, c.receipt.handoverId)
             is Command.Stop -> Notice(OutputKind.HALTED, from, null, c.reason, e.id)
         }
         listOf(commandNotice) + e.messages.map { Notice(OutputKind.MESSAGE, from, it.to, it.text, e.id) }
@@ -105,6 +109,8 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
                 Notice(OutputKind.QUESTION, q.from, Role.HUMAN, q.text,
                     eventId = s.journal.lastOrNull()?.id, requiresResponse = true)
             }
+            Phase.VERIFICATION -> Notice(OutputKind.VERIFICATION, null, Role.VERIFIER,
+                "Waiting for ${s.verificationContract?.id} on ${s.handover?.commit}.", targetId = s.handoverId)
             Phase.INITIAL_GATE -> approval(s.reviewerPlan?.id, "Review the independent reviewer plan.\n${s.reviewerPlan?.text.orEmpty()}")
             Phase.PLAN_GATE -> approval(s.proposal?.id, "Review the shared cooperation plan.\n${s.proposal?.text.orEmpty()}")
             Phase.FINAL_GATE -> approval(s.review?.id, "Review the final evidence and approve completion.\n${s.review?.command?.explanation.orEmpty()}")

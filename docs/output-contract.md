@@ -7,6 +7,7 @@ Every integration must distinguish informational communication from action requi
 - APPROVAL_REQUIRED: generated from the current human gate, not inferred from free text. Exact target ID required for a decision.
 - BLOCKED / PENDING: distinguish an unavailable adapter or uncertain execution from an active or unresolved claim. No automatic retry of an uncertain external effect.
 - WAITING_FOR_QUOTA: a confirmed quota rejection with no task effects, original dispatch ID and earliest retry time. The runner exits and an external scheduler can invoke it again.
+- VERIFICATION: the pending handover and contract, or the result and artifact from the verifier.
 - HANDOVER / REVIEW: identify the revision/commit and evidence references. A review claim does not prove CI passed.
 - STATUS / DONE / HALTED: show current cooperation status without inventing success.
 
@@ -25,7 +26,7 @@ println(report.render()) // only in the project's trusted output channel
 
 The example shows the adapter contract and the separate runner output call. Existing Environment and TaskCodec implementations remain source-compatible via default report/decodeReport methods. Model adapters must decode structured commands and messages; Breed does not infer a blocking question from arbitrary prose. A future CLI must present the next action and preserve these typed records, not just echo a model's raw text.
 
-RunOutput.next is the current action and indicates requiresResponse; notices lists all accepted events during the run, including intermediate handoffs and messages. runner.output(afterRevision) reconstructs committed history and the current gate after restart; the latest unpersisted execution error is only available in runWithOutput's result. The report is a full mission-owner view, not an authorization filter: never forward it wholesale to an agent or public CI log. Project adapters must enforce recipient visibility and protect sensitive output. The renderer is not a machine protocol. No message is allowed to bypass a human approval or modify the phase. The file store reads v1–v4 journals and writes v5 when changed. The optional Codex CLI adapter is covered by a subprocess fixture. Authenticated pilot execution is pending.
+RunOutput.next is the current action and indicates requiresResponse; notices lists all accepted events during the run, including intermediate handoffs and messages. runner.output(afterRevision) reconstructs committed history and the current gate after restart; the latest unpersisted execution error is only available in runWithOutput's result. The report is a full mission-owner view, not an authorization filter: never forward it wholesale to an agent or public CI log. Project adapters must enforce recipient visibility and protect sensitive output. The renderer is not a machine protocol. No message is allowed to bypass a human approval or modify the phase. The file store reads v1–v5 journals and writes v6 when changed. The optional Codex CLI adapter is covered by a subprocess fixture. Authenticated pilot execution is pending.
 
 Example console output:
 
