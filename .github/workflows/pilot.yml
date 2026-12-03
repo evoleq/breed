@@ -193,9 +193,9 @@ jobs:
               umask 077
               updated_config=$(mktemp "$pilot_config.XXXXXXXX")
               trap 'rm -f -- "$updated_config"' EXIT
-              sed 's/^model=REPLACE_WITH_PINNED_MODEL$/model=gpt-6-sol/' "$pilot_config" > "$updated_config"
+              sed 's/^model=REPLACE_WITH_PINNED_MODEL$/model=gpt-6.2-sol/' "$pilot_config" > "$updated_config"
               mv -- "$updated_config" "$pilot_config"
-              echo "Configured GPT-6-Sol for both pilot roles."
+              echo "Configured GPT-6.2 Sol for both pilot roles."
             else
               echo "An existing pilot model selection was preserved."
             fi
