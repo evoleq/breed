@@ -52,3 +52,7 @@ Use `runner.runWithOutput()` and render its structured result in the project's a
 ## Managed workspaces
 
 Additional agent checkouts belong under a project-configured workspace root, grouped by project, mission and participant. See [workspace management](workspaces.md) for the Git worktree adapter and lifecycle limits.
+
+## Human-readable code review
+
+In addition to questions and status, require source-grounded code excerpts at handover and independent review, with an explicit `[CODE_REVIEW]` section before final approval. See [human-readable review evidence](human-readable-review.md). This is a normative contract; typed code-evidence enforcement and automatic extraction remain future implementation work.
