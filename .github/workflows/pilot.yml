@@ -40,6 +40,16 @@ jobs:
             exit 1
           fi
 
+      - name: Resolve the runner service account home
+        shell: bash
+        run: |
+          account_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+          if [[ "$account_home" != /* || ! -d "$account_home" || ! -w "$account_home" ]]; then
+            echo "The runner service account has no writable home directory." >&2
+            exit 1
+          fi
+          printf 'BREED_PILOT_HOME=%s\n' "$account_home" >> "$GITHUB_ENV"
+
       - name: Checkout the pinned Breed release
         if: inputs.operation == 'setup'
         uses: actions/checkout@v4
@@ -78,9 +88,9 @@ jobs:
           fi
 
           umask 077
-          data_dir="$HOME/.local/share/breed-pilot"
-          config_dir="$HOME/.config/breed"
-          bin_dir="$HOME/.local/bin"
+          data_dir="$BREED_PILOT_HOME/.local/share/breed-pilot"
+          config_dir="$BREED_PILOT_HOME/.config/breed"
+          bin_dir="$BREED_PILOT_HOME/.local/bin"
           version_dir="$data_dir/versions/$BREED_RELEASE"
           config="$config_dir/pilot.properties"
           launcher="$bin_dir/breed-pilot"
@@ -140,6 +150,7 @@ jobs:
       - name: Invoke the host-installed Breed pilot
         shell: bash
         run: |
+          export HOME="$BREED_PILOT_HOME"
           operation="$PILOT_OPERATION"
           case "$operation" in
             setup) operation=status ;;
@@ -147,9 +158,9 @@ jobs:
             *) echo "Unsupported pilot operation." >&2; exit 2 ;;
           esac
 
-          pilot_binary="$HOME/.local/bin/breed-pilot"
-          pilot_config="$HOME/.config/breed/pilot.properties"
-          report_directory="$HOME/.local/state/breed/dispatch-reports"
+          pilot_binary="$BREED_PILOT_HOME/.local/bin/breed-pilot"
+          pilot_config="$BREED_PILOT_HOME/.config/breed/pilot.properties"
+          report_directory="$BREED_PILOT_HOME/.local/state/breed/dispatch-reports"
           if [[ ! -x "$pilot_binary" || ! -r "$pilot_config" ]]; then
             echo "The Breed pilot executable or mission config is missing on the runner." >&2
             exit 1
