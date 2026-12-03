@@ -71,12 +71,19 @@ jobs:
           gradle_home=$(mktemp -d "$RUNNER_TEMP/breed-gradle.XXXXXXXX")
           printf 'GRADLE_USER_HOME=%s\n' "$gradle_home" >> "$GITHUB_ENV"
 
-      - name: Set up Gradle for the pinned Breed build
+      - name: Provision Gradle using the existing JDK
         if: inputs.operation == 'setup'
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.14.3'
-          cache-disabled: true
+        shell: bash
+        run: |
+          gradle_tools=$(mktemp -d "$RUNNER_TEMP/breed-gradle-tools.XXXXXXXX")
+          archive="$gradle_tools/gradle-8.14.3-bin.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+            --retry 2 --max-time 180 https://services.gradle.org/distributions/gradle-8.14.3-bin.zip \
+            --output "$archive"
+          printf '%s  %s\n' bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531 "$archive" | sha256sum --check
+          (cd "$gradle_tools" && "$JAVA_HOME/bin/jar" xf "$archive")
+          chmod u+x "$gradle_tools/gradle-8.14.3/bin/gradle"
+          printf '%s\n' "$gradle_tools/gradle-8.14.3/bin" >> "$GITHUB_PATH"
 
       - name: Build and install Breed under the runner account
         if: inputs.operation == 'setup'
