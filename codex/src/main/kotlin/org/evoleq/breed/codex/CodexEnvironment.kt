@@ -14,7 +14,8 @@ class CodexEnvironment(
     environment: Map<String, String>,
     private val model: String,
     private val instructions: String,
-    private val timeoutSeconds: Long = 600
+    private val timeoutSeconds: Long = 600,
+    private val checkAccountQuota: Boolean = false
 ) : Environment {
     private val environment = environment.toMap()
 
@@ -26,6 +27,10 @@ class CodexEnvironment(
     override fun execute(task: Task): Command = report(task).command
 
     override fun report(task: Task): AgentOutput {
+        if (checkAccountQuota) {
+            val pause = CodexQuotaProbe(executable, workspace, environment).exhausted()
+            if (pause != null) throw QuotaDeferred(pause.resetAt)
+        }
         val schema = Files.createTempFile("breed-codex-", ".json").toAbsolutePath()
         try {
             Files.writeString(schema, replySchema)

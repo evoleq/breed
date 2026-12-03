@@ -28,6 +28,14 @@ fun main() {
         Files.writeString(executable, """
             #!/bin/sh
             set -eu
+            if [ "$1" = "app-server" ]; then
+                read -r initialize
+                echo '{"id":1,"result":{}}'
+                read -r initialized
+                read -r limits
+                echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":35}}}}'
+                exit 0
+            fi
             /bin/grep -q 'Mission: pilot-fixture'
             /bin/cat <<'JSONL'
             {"type":"thread.started","thread_id":"pilot-fixture"}

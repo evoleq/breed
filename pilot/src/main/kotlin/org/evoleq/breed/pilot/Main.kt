@@ -52,13 +52,13 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
             { Checkout.Detached(it.handover?.commit ?: value("baseCommit")) }
         ) { workspace ->
             CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(path("reviewerInstructions")))
+                model, Files.readString(path("reviewerInstructions")), checkAccountQuota = true)
         }.report(task)
     }), RunnerSpec("codex-implement", implementor, reporting { task ->
         managedWorktree(value("project"), workspaces, { Checkout.Branch(value("implementationBranch")) }
         ) { workspace ->
             CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(path("implementorInstructions")))
+                model, Files.readString(path("implementorInstructions")), checkAccountQuota = true)
         }.report(task)
     }))
     val runner = Runner(store, herd, clock)

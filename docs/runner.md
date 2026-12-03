@@ -37,7 +37,7 @@ Add the optional `org.evoleq.breed:codex` module through the Breed composite bui
 
 The adapter decodes JSONL, accepts a typed final reply after a completed turn, and records the available turn-level token counts as partial usage. Commands that grant human authority are excluded from the reply schema. The kernel still validates actor, phase, target and evidence. A failed or invalid reply retains the dispatch claim and records usage if present in the CLI output.
 
-The Codex exec error event exposes a message string. A text error alone cannot establish that a failed turn produced no effects. The adapter therefore keeps these cases in reconciliation. Runner-level quota waiting is tested using typed effect-free deferrals. The Codex quota classification and host scheduler are pending. The subprocess fixture exercises the normal JVM process boundary without an authenticated or billable Codex call.
+The Codex exec error event exposes a message string. A text error alone cannot establish that a failed turn produced no effects. The adapter therefore keeps these cases in reconciliation. Runner-level quota waiting is tested using typed effect-free deferrals. The local pilot checks ChatGPT account rate limits before launching an agent. If the Codex bucket is exhausted, it defers before dispatching and uses the latest reset time across exhausted windows. At a scheduled retry the pilot checks again. An unavailable account snapshot leaves ordinary agent execution available. Ambiguous failures reported after agent launch still require reconciliation. Host scheduling remains pending. The subprocess fixture exercises the normal JVM process boundary without an authenticated or billable Codex call.
 
 ## Claim and execution contract
 

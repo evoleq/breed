@@ -56,7 +56,50 @@ private fun subprocessDispatch() {
     }
 }
 
+private fun accountQuotaSnapshot() {
+    val result = """{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":1761868800},"secondary":{"usedPercent":100,"resetsAt":1762387200}}}"""
+    val snapshot = kotlinx.serialization.json.Json.parseToJsonElement(result) as kotlinx.serialization.json.JsonObject
+    val pause = checkNotNull(exhaustedWindow(snapshot))
+    check(pause.resetAt == java.time.Instant.ofEpochSecond(1762387200))
+    val noReset = kotlinx.serialization.json.Json.parseToJsonElement(
+        """{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":null}}}"""
+    ) as kotlinx.serialization.json.JsonObject
+    check(checkNotNull(exhaustedWindow(noReset)).resetAt == null)
+    val belowLimit = kotlinx.serialization.json.Json.parseToJsonElement(
+        """{"rateLimits":{"primary":{"usedPercent":99}}}"""
+    ) as kotlinx.serialization.json.JsonObject
+    check(exhaustedWindow(belowLimit) == null)
+}
+
+private fun checksQuotaWithoutLaunchingAnAgent() {
+    val directory = Files.createTempDirectory("breed-codex-quota-")
+    try {
+        val executable = directory.resolve("codex-quota-fixture")
+        Files.writeString(executable, """
+            #!/bin/sh
+            set -eu
+            test "$1" = "app-server" || { /usr/bin/touch agent-started; exit 1; }
+            read -r initialize
+            echo '{"id":1,"result":{}}'
+            read -r initialized
+            read -r limits
+            echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":1761868800}}}}'
+        """.trimIndent())
+        check(executable.toFile().setExecutable(true))
+        val adapter = CodexEnvironment(executable, directory, emptyMap(), "fixture-model",
+            "Project reviewer instructions", checkAccountQuota = true)
+        val result = runCatching { adapter.report(checkNotNull(initial.task())) }
+        val quota = result.exceptionOrNull() as QuotaDeferred
+        check(quota.retryAt == java.time.Instant.ofEpochSecond(1761868800))
+        check(!Files.exists(directory.resolve("agent-started")))
+    } finally {
+        directory.toFile().deleteRecursively()
+    }
+}
+
 fun main() {
+    checksQuotaWithoutLaunchingAnAgent()
+    accountQuotaSnapshot()
     subprocessDispatch()
     val missingCompletion = completed.substringBeforeLast('\n').encodeToByteArray()
     check(runCatching { codec.decodeReport(missingCompletion) }.exceptionOrNull() is ProcessFailed)
