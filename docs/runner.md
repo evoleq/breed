@@ -92,3 +92,9 @@ Copy [pilot.properties](examples/pilot.properties) into a private directory on t
 Use `status` for the first check. It should report the initial reviewer turn without creating any agent worktree or contacting the provider. Run the existing verification independently on the exact candidate commit. The operator imports the result with `verification` after checking the artifact and its provenance.
 
 Run `resume-due` periodically under the same account and with the same config path. A host-local timer can invoke it while normal GitHub CI remains separate. It exits without starting a model turn when there is no due quota wait. Use a private deployment repository or a dedicated isolated environment if GitHub Actions will dispatch work to a self-hosted host.
+
+### GitHub Actions pilot dispatcher
+
+The manual **Breed Pilot** workflow targets the `solyton-breed` label and checks that the assigned runner is named `solyton`. The job runs from the default branch and uses the host-installed entry point at `~/.local/bin/breed-pilot` with `~/.config/breed/pilot.properties`. The runner account supplies the existing Codex authentication and persistent worktrees. The public job log reports only the invocation result. Mission output stays in `~/.local/state/breed/dispatch-reports` on the host.
+
+To check the wiring, dispatch `status` first. Use `run` for an explicitly authorized agent invocation. Use `resume-due` for a due wait or from the previously described host scheduler. Enable only trusted workflow revisions on the runner group. The dispatcher has no pull-request trigger and does not check out arbitrary workflow input as code.
