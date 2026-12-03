@@ -16,13 +16,13 @@ on:
 permissions: {}
 
 concurrency:
-  group: breed-pilot-solyton
+  group: breed-pilot
   cancel-in-progress: false
 
 jobs:
   pilot:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: [self-hosted, linux, x64, solyton-breed]
+    runs-on: [self-hosted, linux, x64, evoleq-breed]
     timeout-minutes: 45
     steps:
       - name: Invoke the host-installed Breed pilot
@@ -31,8 +31,8 @@ jobs:
           PILOT_OPERATION: ${{ inputs.operation }}
           PILOT_RUNNER: ${{ runner.name }}
         run: |
-          if [[ "$PILOT_RUNNER" != solyton ]]; then
-            echo "Pilot routing error. Expected the solyton runner." >&2
+          if [[ "$PILOT_RUNNER" != evoleq ]]; then
+            echo "Pilot routing error. Expected the evoleq runner." >&2
             exit 1
           fi
 
