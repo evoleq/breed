@@ -30,6 +30,10 @@ lake build
 
 Kotlin scenarios are executable without external dependencies. Gradle and Lean verification must still be run on a host with those tools. Kotlin and Lean are not yet proven equivalent. The first core uses Kotlin types directly; integration with released Evoleq/Toolkit artifacts is a future slice, not a claimed dependency.
 
+## Local pilot
+
+See [pilot entry point](docs/runner.md#local-pilot-entry-point) to inspect, run or resume a persisted mission from the command line.
+
 ## Adopt in another project
 
 See [project integration](docs/integration.md). Breed is a library, not a central service. Project-specific prompts, roles, approvals, configuration, CI, credentials and execution environments remain with the adopting project. The current slice can be included as a Gradle composite build; published modules and a language-independent CLI are planned, not available releases.

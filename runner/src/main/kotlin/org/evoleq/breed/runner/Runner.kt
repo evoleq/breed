@@ -65,7 +65,9 @@ private sealed interface Dispatch {
 /** One mission, one persisted claim at a time. Multiple projects need no shared service. */
 class Runner(private val store: MissionStore, private val herd: Herd,
              private val clock: Clock = Clock.systemUTC()) {
-    fun next(): Tick {
+    fun next(): Tick = next(expectedWait = null)
+
+    private fun next(expectedWait: QuotaWait?): Tick {
         val dispatch = store.transact<Dispatch> { snapshot ->
             val state = snapshot.state
             val task = state.task()
@@ -73,6 +75,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             val runner = task?.let(herd::runner)
             val quotaWait = snapshot.quotaWait
             when {
+                expectedWait != null && quotaWait != expectedWait -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 active != null -> Update(snapshot, Dispatch.Idle(Tick.Pending(active)))
                 task == null -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 quotaWait != null && clock.instant() < quotaWait.retryAt ->
@@ -170,6 +173,16 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         val before = status().state.revision
         val result = untilGate()
         return status().output(afterRevision = before, result = result)
+    }
+
+    /** Scheduler entry point. The durable claim atomically consumes the exact wait being resumed. */
+    fun resumeDueQuota(): RunOutput? {
+        val status = status()
+        val wait = status.quotaWait ?: return null
+        if (clock.instant() < wait.retryAt) return null
+        val first = next(wait)
+        val result = if (first is Tick.Advanced) untilGate() else first
+        return this.status().output(afterRevision = status.state.revision, result = result)
     }
 
     /** Reconstruct visible messages and open action from durable state after a restart. */

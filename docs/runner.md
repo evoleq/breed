@@ -74,3 +74,13 @@ The runner records consumption metadata separately from cooperation decisions, i
 Pass an immutable `VerificationContract` to `Cooperation.start` to make handover wait for external verification. The project schedules its existing checks independently. Its authenticated verification boundary calls `runner.verified` with the verifier identity, stable delivery ID, repository, contract version, handover ID, full commit, outcome, execution environment and artifact reference. The caller establishes the receipt's authenticity. Breed checks scope and replay identity.
 
 A failed receipt returns to implementation with the failure available in the agent task. A passing receipt enables independent review. A new handover requires its own receipt, even if it uses the same commit. Final approval still belongs to the human. Missions started without a verification contract retain their existing flow.
+
+## Local pilot entry point
+
+Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. The host supplies the saved Codex CLI authentication. The implementation branch must already exist and be available for a worktree.
+
+- `run` advances the mission to a gate, an external dependency, a quota wait or a blocked claim and exits.
+- `status` reads the persisted handoff and reports the exact next action without invoking an agent.
+- `wake-at` prints only the UTC time of a pending quota retry, if any. A host scheduler can call `resume-due` periodically. It exits without invoking Codex unless a saved quota wait is due. Competing invocations can consume that wait only once. The pilot command does not install a host scheduler.
+- `approve EVENT_ID TARGET_ID` and `answer EVENT_ID TEXT` enter human decisions. Use `feedback EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]` to record a human input and `disposition EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]` to record its resolution or explicit deferral. `stop EVENT_ID REASON` stops the mission.
+- `verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT` is a local operator import after authenticating the external verifier and checking the artifact. Use a private mission directory and restrict the command to the designated operator.

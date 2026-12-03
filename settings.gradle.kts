@@ -1,2 +1,2 @@
 rootProject.name = "breed"
-include(":core", ":workflow", ":runner", ":codex")
+include(":core", ":workflow", ":runner", ":codex", ":pilot")

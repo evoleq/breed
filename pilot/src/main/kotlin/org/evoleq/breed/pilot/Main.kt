@@ -1,0 +1,106 @@
+package org.evoleq.breed.pilot
+
+import org.evoleq.breed.codex.CodexEnvironment
+import org.evoleq.breed.core.*
+import org.evoleq.breed.runner.*
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Properties
+import java.time.Clock
+import kotlin.system.exitProcess
+
+fun main(args: Array<String>) {
+    try {
+        pilot(args.toList(), System.getenv(), ::println)
+    } catch (e: IllegalArgumentException) {
+        System.err.println(e.message)
+        exitProcess(2)
+    } catch (e: IllegalStateException) {
+        System.err.println(e.message)
+        exitProcess(2)
+    }
+}
+
+/** Local operator interface. The deploying project owns access to the config and mission directory. */
+internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
+                   clock: Clock = Clock.systemUTC()) {
+    require(args.size >= 2) {
+        "Usage: pilot CONFIG status|run|wake-at|resume-due|approve|answer|feedback|disposition|verification|stop [arguments]"
+    }
+    val config = Path.of(args.first()).toAbsolutePath().normalize()
+    val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
+    fun value(key: String) = requireNotNull(settings.getProperty(key)?.takeIf(String::isNotBlank)) {
+        "Missing pilot setting: $key"
+    }
+    fun path(key: String) = config.parent.resolve(value(key)).normalize()
+    val mission = value("mission")
+    val owner = Participant("owner", Role.HUMAN)
+    val reviewer = Participant("reviewer", Role.REVIEWER)
+    val implementor = Participant("implementor", Role.IMPLEMENTOR)
+    val contract = VerificationContract(value("project"), value("verificationContract"),
+        verifierId = "verifier", requireCodeReview = true)
+    val genesis = Cooperation.start(mission, listOf(owner, reviewer, implementor),
+        verificationContract = contract)
+    val store = FileMissionStore(path("runtimeDirectory"), genesis)
+    val workspaces by lazy {
+        GitWorkspaces(path("repository"), WorkspaceLayout(path("workspaceRoot")))
+    }
+    val model = value("model")
+    val authEnvironment = hostEnvironment.filterKeys { it in setOf("HOME", "PATH", "CODEX_HOME") }
+    val herd = Herd(RunnerSpec("codex-review", reviewer, reporting { task ->
+        managedWorktree(value("project"), workspaces,
+            { Checkout.Detached(it.handover?.commit ?: value("baseCommit")) }
+        ) { workspace ->
+            CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
+                model, Files.readString(path("reviewerInstructions")))
+        }.report(task)
+    }), RunnerSpec("codex-implement", implementor, reporting { task ->
+        managedWorktree(value("project"), workspaces, { Checkout.Branch(value("implementationBranch")) }
+        ) { workspace ->
+            CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
+                model, Files.readString(path("implementorInstructions")))
+        }.report(task)
+    }))
+    val runner = Runner(store, herd, clock)
+    val request = args.drop(2)
+    fun expect(count: Int) = require(request.size == count) { "Incorrect arguments for ${args[1]}" }
+    fun render(result: Transition) {
+        check(result !is Transition.Rejected) { (result as Transition.Rejected).reason }
+        print(runner.output().render())
+    }
+    fun decide(command: Command) {
+        val state = runner.status().state
+        val eventId = request.first()
+        val revision = state.journal.firstOrNull { it.id == eventId }?.revision ?: state.revision
+        render(runner.human(Event(mission, eventId, revision, owner, command)))
+    }
+    when (args[1]) {
+        "status" -> { expect(0); print(runner.output().render()) }
+        "run" -> { expect(0); print(runner.runWithOutput().render()) }
+        "wake-at" -> { expect(0); runner.status().quotaWait?.let { print(it.retryAt.toString()) } }
+        "resume-due" -> { expect(0); runner.resumeDueQuota()?.let { print(it.render()) } }
+        "approve" -> { expect(2); decide(Command.Approve(request[1])) }
+        "answer" -> { expect(2); decide(Command.Resolve(request[1])) }
+        "stop" -> { expect(2); decide(Command.Stop(request[1])) }
+        "feedback" -> {
+            require(request.size in 5..7) { "Expected EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]" }
+            decide(Command.SubmitFeedback(FeedbackKind.valueOf(request[1]), Role.valueOf(request[2]),
+                Phase.valueOf(request[3]), request[4], request.getOrNull(5), request.getOrNull(6)))
+        }
+        "disposition" -> {
+            require(request.size in 4..5) { "Expected EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]" }
+            decide(Command.AddressFeedback(request[1], FeedbackStatus.valueOf(request[2]),
+                request[3], request.getOrNull(4)))
+        }
+        "verification" -> {
+            expect(7)
+            val (eventId, handoverId, commit, outcome, environment) = request
+            require(outcome in setOf("passed", "failed")) { "Expected passed or failed" }
+            require(request[5] == contract.id) { "Unexpected verification contract" }
+            render(runner.verified(contract.verifier, eventId, VerificationReceipt(
+                contract.repository, request[5], handoverId, commit,
+                outcome == "passed", environment, request[6])))
+        }
+        else -> throw IllegalArgumentException("Unknown pilot command: ${args[1]}")
+    }
+}
