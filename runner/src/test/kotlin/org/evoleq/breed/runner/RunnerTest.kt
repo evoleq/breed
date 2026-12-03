@@ -120,6 +120,6 @@ fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("worker"))) {
         print("plan:" + System.`in`.bufferedReader().readText()); return
     }
-    restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput()
-    println("All 5 runner scenarios passed.")
+    restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput(); workspaceManagement()
+    println("All 6 runner scenarios passed.")
 }

@@ -47,3 +47,7 @@ A future CLI or embeddable adapter could start a mission, process a handover, or
 The project controls its own verification policy. A separate verification system reports an authenticated receipt for the exact revision and policy. A successful receipt enables the next admissible cooperation transition, not automatic production deployment. A failed receipt permits a scoped correction cycle. A human question suspends the dependent path; no live runner needs to wait. Independent work may continue in future composed protocols.
 
 Keep credentials, private prompts and project data within the adopting project's trust boundary. The generic library never requires an organization's GitHub access. A distributed deployment needs explicit mission identity, authority, concurrency control, durable idempotency, and auditable evidence; the prototype currently models only a single cooperation state and pure transitions. No central hosted coordinator is required.
+
+## Managed workspaces
+
+Additional agent checkouts belong under a project-configured workspace root, grouped by project, mission and participant. See [workspace management](workspaces.md) for the Git worktree adapter and lifecycle limits.

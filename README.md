@@ -43,3 +43,7 @@ A project can run a cooperation pipeline independently of its verification pipel
 Neither GitHub nor any other provider is required. GitHub-hosted and self-hosted runners, local subprocesses, or another CI system can implement the same contract. MCP exposes tools; an agent runner executes an agent; a transport delivers messages; these are distinct boundaries.
 
 `.github/workflows/verify.yml` is an optional verification example, not part of the cooperation kernel and not a live agent workflow. The initial Kotlin CI job passed; the initial Lean job failed during setup because the manifest was missing. The subsequent runner commit 32b55bd7 passed both Kotlin and Lean CI. See [explicit agent and runner output](docs/output-contract.md) for the next slice; its new tests are pending CI.
+
+## Managed workspaces
+
+Additional agent checkouts belong under a project-configured workspace root, grouped by project, mission and participant. See [workspace management](docs/workspaces.md) for the Git worktree adapter and lifecycle limits.

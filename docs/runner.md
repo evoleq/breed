@@ -48,3 +48,7 @@ Docker, GitHub-hosted and self-hosted runners, and other CI systems can implemen
 ## Output contract
 
 Use `runner.runWithOutput()` and render its structured result in the project's authorized output channel. See [explicit agent and runner output](output-contract.md) for questions, informational messages, approval targets, blockers, handovers and recovery after restart. Existing `untilGate()` remains the low-level execution API.
+
+## Managed workspaces
+
+Additional agent checkouts belong under a project-configured workspace root, grouped by project, mission and participant. See [workspace management](workspaces.md) for the Git worktree adapter and lifecycle limits.

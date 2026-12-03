@@ -1,0 +1,151 @@
+package org.evoleq.breed.runner
+
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+
+/** Identifiers are path segments, never arbitrary paths or Git arguments. */
+data class WorkspaceKey(val project: String, val mission: String, val participant: String) {
+    init {
+        require(listOf(project, mission, participant).all {
+            it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) && !it.endsWith(".")
+        }) { "Invalid workspace identifier" }
+    }
+}
+
+/** A host-local, project-configured root. No global orchestration service. */
+class WorkspaceLayout(root: Path) {
+    val root: Path = Files.createDirectories(root).toRealPath()
+
+    fun path(key: WorkspaceKey): Path {
+        var current = root
+        for (segment in listOf(key.project, key.mission, key.participant)) {
+            current = current.resolve(segment)
+            require(!Files.isSymbolicLink(current)) { "Symlink in workspace path" }
+            require(!Files.exists(current, NOFOLLOW_LINKS) || Files.isDirectory(current, NOFOLLOW_LINKS)) {
+                "Non-directory workspace path"
+            }
+        }
+        return current
+    }
+}
+
+sealed interface Checkout {
+    /** Use an already existing local branch; never force checkout or create it implicitly. */
+    data class Branch(val name: String) : Checkout
+    /** Pin an independent review to an exact commit, not a moving ref. */
+    data class Detached(val commit: String) : Checkout
+}
+
+data class WorktreeInfo(val path: Path, val head: String?, val branch: String?,
+                        val detached: Boolean, val locked: Boolean, val prunable: Boolean)
+
+data class WorkspaceInfo(val key: WorkspaceKey, val git: WorktreeInfo)
+
+/**
+ * Explicit Git worktree provisioning and read-only inventory. Intended for trusted
+ * repositories and a private root, not as a security sandbox. No automatic cleanup,
+ * force, migration, pruning or branch deletion. The caller authorizes each checkout.
+ */
+class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
+                    gitExecutable: Path = Path.of("/usr/bin/git")) {
+    private val source = repository.toRealPath()
+    private val git = gitExecutable.toAbsolutePath().normalize()
+
+    init {
+        require(Files.isRegularFile(git) && Files.isExecutable(git))
+        require(!layout.root.startsWith(source) && !source.startsWith(layout.root)) {
+            "Workspace root must be separate from the source checkout"
+        }
+        require(Path.of(call("rev-parse", "--show-toplevel").trim()).toRealPath() == source) {
+            "Repository must be a checkout root"
+        }
+    }
+
+    private fun call(vararg args: String): String {
+        val log = Files.createTempFile("breed-git-", ".log")
+        try {
+            val builder = ProcessBuilder(listOf(git.toString(), "-C", source.toString(),
+                "-c", "core.hooksPath=/dev/null") + args).redirectErrorStream(true).redirectOutput(log.toFile())
+            builder.environment().apply {
+                keys.filter { it.startsWith("GIT_") }.toList().forEach { remove(it) }
+                put("GIT_TERMINAL_PROMPT", "0")
+            }
+            val process = builder.start()
+            try {
+                check(process.waitFor(120, TimeUnit.SECONDS)) { "Git operation timed out; inspect repository" }
+                check(Files.size(log) <= 4_194_304) { "Git output too large" }
+                val output = Files.readString(log)
+                check(process.exitValue() == 0) { "Git operation failed: ${args.first()}; inspect repository" }
+                return output
+            } finally { if (process.isAlive) process.destroyForcibly() }
+        } finally { Files.deleteIfExists(log) }
+    }
+
+    fun allWorktrees(): List<WorktreeInfo> = parseWorktrees(call("worktree", "list", "--porcelain", "-z"))
+
+    /** Registered worktrees under this root; outside checkouts remain untouched. */
+    fun inventory(project: String): List<WorkspaceInfo> {
+        val projectRoot = layout.path(WorkspaceKey(project, "inventory", "placeholder")).parent.parent
+        return allWorktrees().mapNotNull { item ->
+            val p = item.path.toAbsolutePath().normalize()
+            if (!p.startsWith(projectRoot)) return@mapNotNull null
+            val relative = projectRoot.relativize(p)
+            if (relative.nameCount != 2) return@mapNotNull null
+            val key = runCatching { WorkspaceKey(project, relative.getName(0).toString(),
+                relative.getName(1).toString()) }.getOrNull() ?: return@mapNotNull null
+            WorkspaceInfo(key, item)
+        }
+    }
+
+    fun provision(key: WorkspaceKey, checkout: Checkout): WorkspaceInfo {
+        val path = layout.path(key)
+        require(!Files.exists(path, NOFOLLOW_LINKS)) { "Workspace path already exists; inspect instead of replacing" }
+        require(allWorktrees().none { it.path.toAbsolutePath().normalize() == path }) {
+            "Worktree already registered; inspect instead of replacing"
+        }
+        val args = when (checkout) {
+            is Checkout.Branch -> {
+                require(checkout.name.isNotBlank() && !checkout.name.startsWith("-") &&
+                    !checkout.name.startsWith("refs/"))
+                call("check-ref-format", "refs/heads/${checkout.name}")
+                call("show-ref", "--verify", "refs/heads/${checkout.name}")
+                // Git rejects a branch already checked out elsewhere.
+                listOf("worktree", "add", "--", path.toString(), checkout.name)
+            }
+            is Checkout.Detached -> {
+                require(checkout.commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}")))
+                require(call("rev-parse", "--verify", "${checkout.commit}^{commit}").trim() == checkout.commit)
+                listOf("worktree", "add", "--detach", "--", path.toString(), checkout.commit)
+            }
+        }
+        Files.createDirectories(path.parent)
+        require(layout.path(key) == path)
+        call(*args.toTypedArray())
+        val result = allWorktrees().single { it.path.toAbsolutePath().normalize() == path }
+        check(when (checkout) {
+            is Checkout.Branch -> result.branch == "refs/heads/${checkout.name}" && !result.detached
+            is Checkout.Detached -> result.detached && result.head == checkout.commit
+        }) { "Checkout differs from requested target; inspect without deleting" }
+        return WorkspaceInfo(key, result)
+    }
+}
+
+internal fun parseWorktrees(raw: String): List<WorktreeInfo> {
+    val records = mutableListOf<WorktreeInfo>()
+    val fields = mutableListOf<String>()
+    fun finish() {
+        if (fields.isEmpty()) return
+        val path = fields.single { it.startsWith("worktree ") }.removePrefix("worktree ")
+        records += WorktreeInfo(Path.of(path),
+            fields.firstOrNull { it.startsWith("HEAD ") }?.removePrefix("HEAD "),
+            fields.firstOrNull { it.startsWith("branch ") }?.removePrefix("branch "),
+            "detached" in fields, fields.any { it == "locked" || it.startsWith("locked ") },
+            fields.any { it == "prunable" || it.startsWith("prunable ") })
+        fields.clear()
+    }
+    raw.split('\u0000').forEach { if (it.isEmpty()) finish() else fields += it }
+    finish()
+    return records
+}
