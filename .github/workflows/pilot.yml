@@ -54,6 +54,13 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Select a job-local Gradle home
+        if: inputs.operation == 'setup'
+        shell: bash
+        run: |
+          gradle_home=$(mktemp -d "$RUNNER_TEMP/breed-gradle.XXXXXXXX")
+          printf 'GRADLE_USER_HOME=%s\n' "$gradle_home" >> "$GITHUB_ENV"
+
       - name: Set up Gradle for the pinned Breed build
         if: inputs.operation == 'setup'
         uses: gradle/actions/setup-gradle@v4
