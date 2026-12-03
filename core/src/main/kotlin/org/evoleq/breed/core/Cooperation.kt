@@ -23,7 +23,33 @@ data class Answer(val question: Question, val text: String)
 data class Message(val to: Role, val text: String)
 data class ReceivedMessage(val eventId: String, val from: Participant, val message: Message)
 
+enum class FeedbackKind { OBSERVATION, HYPOTHESIS, QUESTION, REQUIREMENT, DECISION }
+enum class FeedbackStatus { OPEN, ACKNOWLEDGED, INVESTIGATING, RESOLVED, DEFERRED }
+
+data class HumanFeedback(
+    val id: String,
+    val input: Command.SubmitFeedback,
+    val status: FeedbackStatus = FeedbackStatus.OPEN,
+    val disposition: Command.AddressFeedback? = null
+) {
+    val pending: Boolean get() = status != FeedbackStatus.RESOLVED && status != FeedbackStatus.DEFERRED
+}
+
 sealed interface Command {
+    data class SubmitFeedback(
+        val kind: FeedbackKind,
+        val recipient: Role,
+        val gate: Phase,
+        val text: String,
+        val source: String? = null,
+        val repeats: String? = null
+    ) : Command
+    data class AddressFeedback(
+        val feedbackId: String,
+        val status: FeedbackStatus,
+        val explanation: String,
+        val evidence: String? = null
+    ) : Command
     data class Propose(val text: String) : Command
     data class Agree(val proposalId: String) : Command
     data class Approve(val targetId: String) : Command
@@ -61,8 +87,12 @@ data class Cooperation internal constructor(
     val review: ReviewRecord? = null,
     val question: Question? = null,
     val answers: List<Answer> = emptyList(),
-    val journal: List<Event> = emptyList()
+    val journal: List<Event> = emptyList(),
+    val feedback: Map<String, HumanFeedback> = emptyMap()
 ) {
+    fun feedbackBlockingApproval(): List<HumanFeedback> =
+        feedback.values.filter { it.pending && (it.input.gate == phase || phase == Phase.FINAL_GATE) }
+
     companion object {
         fun start(mission: String, participants: List<Participant>, turnLimit: Int = 30): Cooperation {
             require(mission.isNotBlank() && turnLimit > 0)
@@ -103,6 +133,46 @@ fun evolve(state: Cooperation, input: Event): Transition {
     if (event.revision != state.revision) return reject("Stale revision")
     if (state.phase.actor == null) return reject("Terminal cooperation")
     val command = event.command
+    val human = actor.role == Role.HUMAN
+    fun feedbackApplied(records: Map<String, HumanFeedback>, agentTurn: Boolean): Transition {
+        val turns = state.turns + if (agentTurn) 1 else 0
+        val phase = if (agentTurn && turns >= state.turnLimit) Phase.HALTED else state.phase
+        return Transition.Applied(state.copy(feedback = records, phase = phase, turns = turns,
+            revision = state.revision + 1, journal = state.journal + event))
+    }
+    when (command) {
+        is Command.SubmitFeedback -> {
+            if (!human || command.recipient == Role.HUMAN ||
+                command.gate !in setOf(Phase.INITIAL_GATE, Phase.PLAN_GATE, Phase.FINAL_GATE) ||
+                !command.text.validFeedbackText() ||
+                command.source?.validFeedbackText() == false ||
+                command.repeats?.let { it !in state.feedback } == true)
+                return reject("Invalid human feedback")
+            return feedbackApplied(state.feedback + (event.id to HumanFeedback(event.id, command)), false)
+        }
+        is Command.AddressFeedback -> {
+            val record = state.feedback[command.feedbackId] ?: return reject("Unknown feedback")
+            if (!record.pending || !command.explanation.validFeedbackText() ||
+                command.evidence?.validFeedbackText() == false)
+                return reject("Invalid feedback disposition")
+            val authorized = when (command.status) {
+                FeedbackStatus.OPEN -> false
+                FeedbackStatus.ACKNOWLEDGED -> !human && record.status == FeedbackStatus.OPEN
+                FeedbackStatus.INVESTIGATING -> !human
+                FeedbackStatus.DEFERRED -> human
+                FeedbackStatus.RESOLVED -> command.evidence != null &&
+                    (human || record.input.kind !in setOf(FeedbackKind.REQUIREMENT, FeedbackKind.DECISION))
+            }
+            if (!authorized || (!human && (actor.role != record.input.recipient ||
+                    state.phase.actor != actor.role || state.turns >= state.turnLimit)))
+                return reject("Unauthorized feedback disposition")
+            return feedbackApplied(state.feedback + (record.id to record.copy(
+                status = command.status, disposition = command)), !human)
+        }
+        else -> Unit
+    }
+    if (human && command is Command.Approve && state.feedbackBlockingApproval().isNotEmpty())
+        return reject("Open human feedback for this approval")
     val isHumanStop = actor.role == Role.HUMAN && command is Command.Stop
     if (!isHumanStop && state.phase.actor != actor.role) return reject("Wrong role")
     if (actor.role != Role.HUMAN && state.turns >= state.turnLimit) return reject("Turn budget")
@@ -152,3 +222,5 @@ fun evolve(state: Cooperation, input: Event): Transition {
         revision = state.revision + 1, turns = turns, journal = state.journal + event
     ))
 }
+
+private fun String.validFeedbackText(): Boolean = isNotBlank() && length <= 10_000

@@ -147,10 +147,71 @@ private fun usageAccounting() = withStore { dir ->
     println("PASS usageAccounting")
 }
 
+private fun feedbackSurvivesHandoffAndBlocksApproval() = withStore { dir ->
+    val evidence = Evidence("a".repeat(40), listOf("test:export"))
+    val feedbackId = "human-2"
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task -> when (task.phase) {
+        Phase.REVIEWER_PLAN -> Command.Propose("Check export")
+        Phase.REVIEWER_DIALOGUE -> Command.Propose("Review export on candidate")
+        Phase.REVIEW -> {
+            check(task.feedback.single().id == feedbackId)
+            check(task.feedback.single().status == FeedbackStatus.ACKNOWLEDGED)
+            Command.Review(evidence, true, "Export tested under an alternate hypothesis")
+        }
+        else -> error("unexpected phase")
+    } })), RunnerSpec("implement", implementor, local(Agent { task -> when (task.phase) {
+        Phase.IMPLEMENTOR_PLAN -> Command.Propose("Investigate export")
+        Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(task.proposal!!.id)
+        Phase.IMPLEMENT -> if (task.feedback.single().status == FeedbackStatus.OPEN)
+            Command.AddressFeedback(feedbackId, FeedbackStatus.ACKNOWLEDGED, "Will check role assignment")
+        else Command.Handover(evidence)
+        else -> error("unexpected phase")
+    } })))
+    fun reopen() = Runner(FileMissionStore(dir, initial()), herd)
+    val runner = reopen()
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+    runner.decide(Command.Approve(runner.status().state.reviewerPlan!!.id))
+    runner.decide(Command.SubmitFeedback(FeedbackKind.HYPOTHESIS, Role.IMPLEMENTOR,
+        Phase.FINAL_GATE, "Export is disabled because the auction role was not assigned"))
+    check((reopen().untilGate() as Tick.Gate).state.phase == Phase.PLAN_GATE)
+    runner.decide(Command.Approve(runner.status().state.proposal!!.id))
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.FINAL_GATE)
+    val restarted = reopen()
+    val state = restarted.status().state
+    check(restarted.output().next.kind == OutputKind.HUMAN_FEEDBACK)
+    val prematureApproval = Event(state.mission, "premature", state.revision, human,
+        Command.Approve(state.review!!.id))
+    check(restarted.human(prematureApproval) is Transition.Rejected)
+    restarted.decide(Command.AddressFeedback(feedbackId, FeedbackStatus.DEFERRED, "Separate follow-up"))
+    restarted.decide(Command.Approve(state.review.id))
+    check(reopen().status().state.phase == Phase.DONE)
+    println("PASS feedbackSurvivesHandoffAndBlocksApproval")
+}
+
+private fun feedbackDuringDispatchIsDurable() = withStore { dir ->
+    lateinit var runner: Runner
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task ->
+        check(task.feedback.isEmpty())
+        runner.decide(Command.SubmitFeedback(FeedbackKind.QUESTION, Role.REVIEWER,
+            Phase.INITIAL_GATE, "Does this plan cover the permissions setup?"))
+        check(runner.status().claim != null)
+        Command.Propose("Review the existing export scenario")
+    })))
+    runner = Runner(FileMissionStore(dir, initial()), herd)
+    check(runner.next() is Tick.Advanced)
+    val reopened = Runner(FileMissionStore(dir, initial()), herd)
+    val state = reopened.status().state
+    check(state.phase == Phase.INITIAL_GATE && state.feedback.values.single().pending)
+    check(reopened.output().next.kind == OutputKind.HUMAN_FEEDBACK)
+    println("PASS feedbackDuringDispatchIsDurable")
+}
+
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("worker"))) {
         print("plan:" + System.`in`.bufferedReader().readText()); return
     }
     restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput(); workspaceManagement(); usageAccounting()
-    println("All 7 runner scenarios passed.")
+    feedbackSurvivesHandoffAndBlocksApproval()
+    feedbackDuringDispatchIsDurable()
+    println("All 9 runner scenarios passed.")
 }

@@ -2,7 +2,7 @@ package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
 
-enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, HANDOVER, REVIEW, STATUS, DONE, HALTED }
+enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, HANDOVER, REVIEW, HUMAN_FEEDBACK, STATUS, DONE, HALTED }
 
 data class Notice(
     val kind: OutputKind,
@@ -74,12 +74,17 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
                 "Commit: ${c.evidence.commit}\nEvidence: ${c.evidence.references.joinToString()}", e.id)
             is Command.Review -> Notice(OutputKind.REVIEW, from, if (c.accepted) Role.HUMAN else Role.IMPLEMENTOR,
                 "${if (c.accepted) "Accepted" else "Changes required"}: ${c.explanation}\nCommit: ${c.evidence.commit}\nEvidence: ${c.evidence.references.joinToString()}", e.id)
+            is Command.SubmitFeedback -> Notice(OutputKind.HUMAN_FEEDBACK, from, c.recipient,
+                "${c.kind}: ${c.text}", e.id)
+            is Command.AddressFeedback -> Notice(OutputKind.HUMAN_FEEDBACK, from, Role.HUMAN,
+                "${c.status}: ${c.explanation}", e.id, c.feedbackId)
             is Command.Stop -> Notice(OutputKind.HALTED, from, null, c.reason, e.id)
         }
         listOf(commandNotice) + e.messages.map { Notice(OutputKind.MESSAGE, from, it.to, it.text, e.id) }
     }
     fun approval(id: String?, text: String) = Notice(OutputKind.APPROVAL_REQUIRED, null, Role.HUMAN, text,
         targetId = id, requiresResponse = true)
+    val blockingFeedback = s.feedbackBlockingApproval()
     val next = when {
         s.phase == Phase.HALTED -> Notice(OutputKind.HALTED, null, null,
             if (claim == null) "Cooperation stopped." else "Cooperation stopped; external effect still requires reconciliation.")
@@ -88,6 +93,10 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
             result.reason, result.claim?.id, requiresResponse = true)
         claim != null -> Notice(OutputKind.PENDING, claim.participant.role, null,
             "Execution claimed; await completion or reconcile an uncertain outcome. Do not retry blindly.", claim.id)
+        blockingFeedback.isNotEmpty() ->
+            Notice(OutputKind.HUMAN_FEEDBACK, null, Role.HUMAN,
+                "Address or defer before approval: " + blockingFeedback.joinToString { it.id },
+                requiresResponse = true)
         else -> when (s.phase) {
             Phase.QUESTION -> {
                 val q = requireNotNull(s.question)

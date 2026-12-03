@@ -91,7 +91,7 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
                 snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
                 state.phase == Phase.HALTED -> Update(snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, report.usage), Tick.Revoked(state))
                 else -> when (val result = evolve(state, Event(state.mission, claim.id,
-                    claim.revision, claim.participant, report.command, report.messages))) {
+                    state.revision, claim.participant, report.command, report.messages))) {
                     is Transition.Applied -> Update(snapshot.copy(state = result.state, claim = null).recordUsage(claim, DispatchOutcome.APPLIED, report.usage), Tick.Advanced(result.state))
                     is Transition.Rejected -> Update(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, report.usage), Tick.Blocked(result.reason, claim))
                     is Transition.Duplicate -> Update(snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN, report.usage), Tick.Blocked("Unexpected duplicate completion", claim))
@@ -112,7 +112,8 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
     fun human(event: Event): Transition = store.transact { snapshot ->
         val result = when {
             event.participant.role != Role.HUMAN -> Transition.Rejected("Human boundary only")
-            snapshot.claim != null && event.command !is Command.Stop -> Transition.Rejected("Effect in flight")
+            snapshot.claim != null && event.command !is Command.Stop &&
+                event.command !is Command.SubmitFeedback -> Transition.Rejected("Effect in flight")
             else -> evolve(snapshot.state, event)
         }
         Update(if (result is Transition.Applied) snapshot.copy(state = result.state) else snapshot, result)

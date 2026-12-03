@@ -29,7 +29,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 
     private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
         val format = input.readUTF()
-        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3"))
+        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4"))
         require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
         Role.entries.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
         var state = genesis
@@ -43,14 +43,24 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         }
         val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
             genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
-        val usage = if (format == "breed-mission-3") input.usageRecords() else
+        val usage = if (format in setOf("breed-mission-3", "breed-mission-4")) input.usageRecords() else
             state.journal.filter { it.participant.role != Role.HUMAN }.map {
                 UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
             } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
                 it.runnerId, DispatchOutcome.UNCERTAIN) })
         require(input.read() == -1)
-        require(claim == null || (claim.revision == state.revision && state.phase.actor == claim.participant.role) ||
-            (state.phase == Phase.HALTED && claim.revision + 1 == state.revision))
+        if (claim != null) {
+            require(claim.revision in 0..state.revision)
+            val intervening = state.journal.drop(claim.revision.toInt())
+            val beforeStop = if (state.phase == Phase.HALTED) {
+                require(intervening.lastOrNull()?.command is Command.Stop)
+                intervening.dropLast(1)
+            } else {
+                require(state.phase.actor == claim.participant.role)
+                intervening
+            }
+            require(beforeStop.all { it.command is Command.SubmitFeedback })
+        }
         Snapshot(state, claim, usage)
     }
 
@@ -59,7 +69,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         try {
             FileOutputStream(temp.toFile()).use { stream ->
                 val output = DataOutputStream(BufferedOutputStream(stream))
-                output.writeUTF("breed-mission-3")
+                output.writeUTF("breed-mission-4")
                 output.writeUTF(genesis.mission)
                 output.writeInt(genesis.turnLimit)
                 Role.entries.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
@@ -103,6 +113,22 @@ private fun DataOutputStream.command(c: Command) {
         is Command.Handover -> { writeByte(5); evidence(c.evidence) }
         is Command.Review -> { writeByte(6); evidence(c.evidence); writeBoolean(c.accepted); writeUTF(c.explanation) }
         is Command.Stop -> { writeByte(7); writeUTF(c.reason) }
+        is Command.SubmitFeedback -> {
+            writeByte(8)
+            writeUTF(c.kind.name)
+            writeUTF(c.recipient.name)
+            writeUTF(c.gate.name)
+            writeUTF(c.text)
+            writeUTF(c.source.orEmpty())
+            writeUTF(c.repeats.orEmpty())
+        }
+        is Command.AddressFeedback -> {
+            writeByte(9)
+            writeUTF(c.feedbackId)
+            writeUTF(c.status.name)
+            writeUTF(c.explanation)
+            writeUTF(c.evidence.orEmpty())
+        }
     }
 }
 private fun DataInputStream.command(): Command = when (readUnsignedByte()) {
@@ -114,6 +140,10 @@ private fun DataInputStream.command(): Command = when (readUnsignedByte()) {
     5 -> Command.Handover(evidence())
     6 -> Command.Review(evidence(), readBoolean(), readUTF())
     7 -> Command.Stop(readUTF())
+    8 -> Command.SubmitFeedback(FeedbackKind.valueOf(readUTF()), Role.valueOf(readUTF()),
+        Phase.valueOf(readUTF()), readUTF(), readUTF().ifEmpty { null }, readUTF().ifEmpty { null })
+    9 -> Command.AddressFeedback(readUTF(), FeedbackStatus.valueOf(readUTF()),
+        readUTF(), readUTF().ifEmpty { null })
     else -> error("Unknown command tag")
 }
 

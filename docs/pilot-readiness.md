@@ -1,16 +1,20 @@
 # Pilot readiness: human input and concurrent evolution
 
-Status: proposed implementation priorities, not yet available features. Keep the first live pilot small and project-owned. No central service, no automatic production changes.
+Status: the feedback journal and scoped gate are in development. The remaining items describe pilot requirements. Keep the first live pilot small and project-owned. No central service, no automatic production changes.
 
 ## P0: human feedback must not disappear
 
 A human observation, a diagnostic hypothesis and a binding decision are different inputs. Introduce a revision-aware human feedback record with identity, recipient, affected scope, evidence reference and status. A receipt acknowledges understanding, not resolution. The assigned participant must investigate or respond with a reasoned disagreement/question, rather than silently favoring an unsupported alternative hypothesis. Preserve unresolved feedback across handovers and restarts. Affected approval gates require an evidence-backed disposition or explicit human acceptance of deferral. Independent paths may continue. Repeated feedback should be linked and made visible, not silently deduplicated. A human observation does not automatically prove a cause or authorize code changes.
 
-Target output: [HUMAN_FEEDBACK], [FEEDBACK_ACKNOWLEDGED], [FEEDBACK_OPEN], [FEEDBACK_RESOLVED]. Names and state transitions are proposed. Test receipt without resolution, persistence, conflicting hypotheses, scope-limited gating, and attempted silent omission at handover.
+The current feedback slice uses `SubmitFeedback` and `AddressFeedback`. Each record names the human approval phase it can block. `[HUMAN_FEEDBACK]` exposes the recorded action and the IDs blocking the current gate. A human can submit feedback during a dispatch. That dispatch may finish from its original context, while the journal carries the new feedback into subsequent tasks and checks the affected gate. Journal format 4 preserves existing events and usage records from earlier formats.
 
 ## P0: reliable first live execution
 
 Use one real provider adapter with authenticated execution, scoped permissions and structured questions/messages, source-grounded code review, usage receipts when exposed, and explicit handling of uncertain effects. Bind workspace allocation to runner configuration and isolate runtime state. Couple independent verification receipts to exact candidate revision and verification policy. Protect human decisions and avoid automatic merge/deploy. Retain the existing green deterministic tests and Lean checks; extend formal models as the protocol grows. The usage ledger and workspace adapter exist, but real provider mapping, safe recovery, code-review gate enforcement, verification coupling and automatic workspace assignment remain open.
+
+### Provider quota and scheduled resumption
+
+A provider quota response needs a durable waiting state with dispatch and workspace identity, the reported reset or retry time, and usage available so far. End the invocation and let a project-owned local scheduler wake it at or after that time. If the provider gives no retry time, use bounded backoff. Treat billing limits and exhausted context separately. Reconcile possibly executed effects before retrying. Test with an injected clock, process restart, and competing wake-ups. Provider integration and scheduled resumption are pending.
 
 ## P1: concurrent project evolution
 
