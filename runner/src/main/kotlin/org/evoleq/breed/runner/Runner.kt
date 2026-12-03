@@ -5,7 +5,18 @@ import org.evoleq.breed.workflow.*
 import java.util.UUID
 
 /** A project-supplied execution boundary; no provider or hosting assumptions. */
-fun interface Environment { fun execute(task: Task): Command }
+data class AgentOutput(val command: Command, val messages: List<Message> = emptyList())
+
+fun interface Environment {
+    fun execute(task: Task): Command
+    fun report(task: Task): AgentOutput = AgentOutput(execute(task))
+}
+
+/** For adapters that return explicit informational messages alongside a command. */
+fun reporting(block: (Task) -> AgentOutput): Environment = object : Environment {
+    override fun execute(task: Task): Command = block(task).command
+    override fun report(task: Task): AgentOutput = block(task)
+}
 fun local(agent: Agent): Environment = Environment(agent::respond)
 
 data class RunnerSpec(val id: String, val participant: Participant, val environment: Environment) {
@@ -62,7 +73,7 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
         dispatch as Dispatch.Ready
         val claim = dispatch.claim
         // The claim is committed before the effect. Failure is ambiguous, not a retry signal.
-        val command = try { dispatch.runner.environment.execute(dispatch.task) }
+        val report = try { dispatch.runner.environment.report(dispatch.task) }
         catch (e: Exception) {
             if (e is InterruptedException) Thread.currentThread().interrupt()
             return Tick.Blocked("Execution outcome uncertain: ${e.javaClass.simpleName}", claim)
@@ -73,7 +84,7 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
                 snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
                 state.phase == Phase.HALTED -> Update(snapshot.copy(claim = null), Tick.Revoked(state))
                 else -> when (val result = evolve(state, Event(state.mission, claim.id,
-                    claim.revision, claim.participant, command))) {
+                    claim.revision, claim.participant, report.command, report.messages))) {
                     is Transition.Applied -> Update(Snapshot(result.state), Tick.Advanced(result.state))
                     is Transition.Rejected -> Update(snapshot, Tick.Blocked(result.reason, claim))
                     is Transition.Duplicate -> Update(snapshot, Tick.Blocked("Unexpected duplicate completion", claim))
@@ -99,6 +110,16 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
         }
         Update(if (result is Transition.Applied) snapshot.copy(state = result.state) else snapshot, result)
     }
+
+    /** Structured output for the whole invocation, including intermediate handoffs. */
+    fun runWithOutput(): RunOutput {
+        val before = status().state.revision
+        val result = untilGate()
+        return status().output(afterRevision = before, result = result)
+    }
+
+    /** Reconstruct visible messages and open action from durable state after a restart. */
+    fun output(afterRevision: Long = 0): RunOutput = status().output(afterRevision)
 
     fun status(): Snapshot = store.transact { Update(it, it) }
 }

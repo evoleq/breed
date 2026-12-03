@@ -19,6 +19,10 @@ data class Evidence(val commit: String, val references: List<String>) {
 data class Question(val phase: Phase, val from: Role, val text: String)
 data class Answer(val question: Question, val text: String)
 
+/** An informational message, not an instruction, approval or blocking question. */
+data class Message(val to: Role, val text: String)
+data class ReceivedMessage(val eventId: String, val from: Participant, val message: Message)
+
 sealed interface Command {
     data class Propose(val text: String) : Command
     data class Agree(val proposalId: String) : Command
@@ -33,7 +37,8 @@ sealed interface Command {
 /** Identity is supplied by a trusted boundary, never inferred from untrusted message text. */
 data class Participant(val id: String, val role: Role)
 data class Event(val mission: String, val id: String, val revision: Long,
-                 val participant: Participant, val command: Command)
+                 val participant: Participant, val command: Command,
+                 val messages: List<Message> = emptyList())
 data class ReviewRecord(val id: String, val command: Command.Review)
 
 /**
@@ -80,7 +85,7 @@ private fun Event.snapshot(): Event = copy(command = when (val c = command) {
     is Command.Handover -> c.copy(evidence = c.evidence.copy(references = c.evidence.references.toList()))
     is Command.Review -> c.copy(evidence = c.evidence.copy(references = c.evidence.references.toList()))
     else -> c
-})
+}, messages = messages.toList())
 
 /** Pure local evolution of one cooperation. No network, clock, model, or global scheduler. */
 fun evolve(state: Cooperation, input: Event): Transition {
@@ -90,6 +95,8 @@ fun evolve(state: Cooperation, input: Event): Transition {
     if (event.mission != state.mission) return reject("Wrong mission")
     if (state.participants[actor.role] != actor) return reject("Unknown participant")
     if (event.id.isBlank()) return reject("Missing event identity")
+    if (event.messages.size > 100 || event.messages.any { it.text.isBlank() || it.text.length > 10_000 })
+        return reject("Invalid informational message")
     state.journal.firstOrNull { it.id == event.id }?.let {
         return if (it == event) Transition.Duplicate(state) else reject("Conflicting event identity")
     }

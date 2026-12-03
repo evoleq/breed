@@ -28,7 +28,8 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
     }
 
     private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
-        require(input.readUTF() == "breed-mission-1")
+        val format = input.readUTF()
+        require(format == "breed-mission-1" || format == "breed-mission-2")
         require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
         Role.entries.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
         var state = genesis
@@ -36,7 +37,8 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         require(count in 0..100_000)
         repeat(count) {
             val event = Event(genesis.mission, input.readUTF(), input.readLong(),
-                genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command())
+                genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command(),
+                if (format == "breed-mission-2") input.messages() else emptyList())
             state = (evolve(state, event) as? Transition.Applied)?.state ?: error("Invalid journal")
         }
         val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
@@ -52,7 +54,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         try {
             FileOutputStream(temp.toFile()).use { stream ->
                 val output = DataOutputStream(BufferedOutputStream(stream))
-                output.writeUTF("breed-mission-1")
+                output.writeUTF("breed-mission-2")
                 output.writeUTF(genesis.mission)
                 output.writeInt(genesis.turnLimit)
                 Role.entries.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
@@ -60,7 +62,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
                 output.writeInt(snapshot.state.journal.size)
                 snapshot.state.journal.forEach {
                     output.writeUTF(it.id); output.writeLong(it.revision)
-                    output.writeUTF(it.participant.role.name); output.command(it.command)
+                    output.writeUTF(it.participant.role.name); output.command(it.command); output.messages(it.messages)
                 }
                 val claim = snapshot.claim
                 output.writeBoolean(claim != null)
@@ -107,4 +109,13 @@ private fun DataInputStream.command(): Command = when (readUnsignedByte()) {
     6 -> Command.Review(evidence(), readBoolean(), readUTF())
     7 -> Command.Stop(readUTF())
     else -> error("Unknown command tag")
+}
+
+private fun DataOutputStream.messages(messages: List<Message>) {
+    require(messages.size <= 100); writeInt(messages.size)
+    messages.forEach { writeUTF(it.to.name); writeUTF(it.text) }
+}
+private fun DataInputStream.messages(): List<Message> {
+    val count = readInt(); require(count in 0..100)
+    return List(count) { Message(Role.valueOf(readUTF()), readUTF()) }
 }

@@ -44,3 +44,7 @@ FileMissionStore is a local-filesystem adapter: lock file, versioned binary jour
 ## Planned boundaries
 
 Docker, GitHub-hosted and self-hosted runners, and other CI systems can implement Environment or wrap a project-owned runner process. Remote dispatch needs a durable shared per-mission store and authenticated receipt protocol, not the local file lock. No central Breed service is required. CLI, Docker images, provider adapters and separate CI-verification events are future slices. Passing review currently means only that the reference protocol accepted a structurally valid evidence reference; it does not prove CI passed. No automatic merge/deploy. The current Lean model does not yet formalize claims, persistence or runtime effect semantics.
+
+## Output contract
+
+Use `runner.runWithOutput()` and render its structured result in the project's authorized output channel. See [explicit agent and runner output](output-contract.md) for questions, informational messages, approval targets, blockers, handovers and recovery after restart. Existing `untilGate()` remains the low-level execution API.

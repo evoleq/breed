@@ -14,7 +14,8 @@ data class Task(
     val approved: Plan?,
     val handover: Evidence?,
     val review: ReviewRecord?,
-    val answers: List<Answer>
+    val answers: List<Answer>,
+    val messages: List<ReceivedMessage> = emptyList()
 )
 
 fun Cooperation.task(): Task? {
@@ -25,7 +26,10 @@ fun Cooperation.task(): Task? {
     return Task(mission, revision, phase, participants.getValue(role),
         reviewerPlan.takeUnless { independent }, implementorPlan.takeUnless { independent },
         proposal.takeUnless { independent }, approved, handover, review,
-        answers.filter { it.question.phase == phase && it.question.from == role })
+        answers.filter { it.question.phase == phase && it.question.from == role },
+        if (independent) emptyList() else journal.flatMap { event ->
+            event.messages.filter { it.to == role }.map { ReceivedMessage(event.id, event.participant, it) }
+        })
 }
 
 /** Implementations may live locally or remotely; no dependency on a provider. */

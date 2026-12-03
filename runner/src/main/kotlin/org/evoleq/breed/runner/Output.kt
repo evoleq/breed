@@ -1,0 +1,88 @@
+package org.evoleq.breed.runner
+
+import org.evoleq.breed.core.*
+
+enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, HANDOVER, REVIEW, STATUS, DONE, HALTED }
+
+data class Notice(
+    val kind: OutputKind,
+    val from: Role?,
+    val to: Role?,
+    val text: String,
+    val eventId: String? = null,
+    val targetId: String? = null,
+    val requiresResponse: Boolean = false
+)
+
+data class RunOutput(
+    val mission: String,
+    val revision: Long,
+    val phase: Phase,
+    val notices: List<Notice>,
+    val next: Notice
+) {
+    /** Plain text for trusted project-controlled consoles, not a wire format. */
+    fun render(): String = buildString {
+        fun safe(text: String): String = text.map {
+            if (it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()) ' ' else it
+        }.joinToString("")
+        fun line(n: Notice) {
+            append("[${n.kind}]")
+            n.from?.let { append(" from=$it") }
+            n.to?.let { append(" to=$it") }
+            n.eventId?.let { append(" event=${safe(it)}") }
+            n.targetId?.let { append(" target=${safe(it)}") }
+            append(" response-required=${n.requiresResponse}\n")
+            n.text.lineSequence().forEach { append("  | ${safe(it)}\n") }
+        }
+        append("Mission: ${safe(mission)} | Revision: $revision | Phase: $phase\n")
+        append("NEXT ACTION\n"); line(next)
+        if (notices.isNotEmpty()) { append("EVENTS\n"); notices.forEach(::line) }
+    }
+}
+
+/** Pure projection of committed events, the current gate and the latest execution outcome.
+ * Notices are not commands. afterRevision is a consumer cursor over accepted events. */
+fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
+    require(afterRevision >= 0)
+    val s = state
+    val notices = s.journal.filter { it.revision >= afterRevision }.flatMap { e ->
+        val from = e.participant.role
+        val commandNotice = when (val c = e.command) {
+            is Command.Ask -> Notice(OutputKind.QUESTION, from, Role.HUMAN, c.text, e.id)
+            is Command.Propose -> Notice(OutputKind.MESSAGE, from, null, c.text, e.id)
+            is Command.Agree -> Notice(OutputKind.STATUS, from, null, "Agreed to proposal", e.id, c.proposalId)
+            is Command.Approve -> Notice(OutputKind.STATUS, from, null, "Approved", e.id, c.targetId)
+            is Command.Resolve -> Notice(OutputKind.STATUS, from, null, "Answered: ${c.text}", e.id)
+            is Command.Handover -> Notice(OutputKind.HANDOVER, from, Role.REVIEWER,
+                "Commit: ${c.evidence.commit}\nEvidence: ${c.evidence.references.joinToString()}", e.id)
+            is Command.Review -> Notice(OutputKind.REVIEW, from, if (c.accepted) Role.HUMAN else Role.IMPLEMENTOR,
+                "${if (c.accepted) "Accepted" else "Changes required"}: ${c.explanation}\nCommit: ${c.evidence.commit}\nEvidence: ${c.evidence.references.joinToString()}", e.id)
+            is Command.Stop -> Notice(OutputKind.HALTED, from, null, c.reason, e.id)
+        }
+        listOf(commandNotice) + e.messages.map { Notice(OutputKind.MESSAGE, from, it.to, it.text, e.id) }
+    }
+    fun approval(id: String?, text: String) = Notice(OutputKind.APPROVAL_REQUIRED, null, Role.HUMAN, text,
+        targetId = id, requiresResponse = true)
+    val next = when {
+        s.phase == Phase.HALTED -> Notice(OutputKind.HALTED, null, null,
+            if (claim == null) "Cooperation stopped." else "Cooperation stopped; external effect still requires reconciliation.")
+        s.phase == Phase.DONE -> Notice(OutputKind.DONE, null, null, "Cooperation complete.")
+        result is Tick.Blocked -> Notice(OutputKind.BLOCKED, result.claim?.participant?.role, Role.HUMAN,
+            result.reason, result.claim?.id, requiresResponse = true)
+        claim != null -> Notice(OutputKind.PENDING, claim.participant.role, null,
+            "Execution claimed; await completion or reconcile an uncertain outcome. Do not retry blindly.", claim.id)
+        else -> when (s.phase) {
+            Phase.QUESTION -> {
+                val q = requireNotNull(s.question)
+                Notice(OutputKind.QUESTION, q.from, Role.HUMAN, q.text,
+                    eventId = s.journal.lastOrNull()?.id, requiresResponse = true)
+            }
+            Phase.INITIAL_GATE -> approval(s.reviewerPlan?.id, "Review the independent reviewer plan.\n${s.reviewerPlan?.text.orEmpty()}")
+            Phase.PLAN_GATE -> approval(s.proposal?.id, "Review the shared cooperation plan.\n${s.proposal?.text.orEmpty()}")
+            Phase.FINAL_GATE -> approval(s.review?.id, "Review the final evidence and approve completion.\n${s.review?.command?.explanation.orEmpty()}")
+            else -> Notice(OutputKind.STATUS, null, s.phase.actor, "Next agent turn: ${s.phase}")
+        }
+    }
+    return RunOutput(s.mission, s.revision, s.phase, notices, next)
+}

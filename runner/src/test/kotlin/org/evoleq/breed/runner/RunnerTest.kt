@@ -90,10 +90,36 @@ private fun subprocess() = withStore { dir ->
     println("PASS subprocess")
 }
 
+private fun explicitOutput() = withStore { dir ->
+    val agent = reporting { AgentOutput(Command.Ask("Which domain rule applies?"),
+        listOf(Message(Role.HUMAN, "Sources checked."), Message(Role.IMPLEMENTOR, "Context for later."))) }
+    val herd = Herd(RunnerSpec("review", reviewer, agent))
+    val runner = Runner(FileMissionStore(dir, initial()), herd)
+    val report = runner.runWithOutput()
+    check(report.next.kind == OutputKind.QUESTION && report.next.requiresResponse)
+    check(report.next.to == Role.HUMAN)
+    check(report.notices.count { it.kind == OutputKind.MESSAGE } == 2)
+    check(report.render().contains("[QUESTION]") && report.render().contains("[MESSAGE]"))
+    val reopened = Runner(FileMissionStore(dir, initial()), herd)
+    check(reopened.output() == report)
+    check(reopened.output(report.revision).notices.isEmpty())
+    check(reopened.output(report.revision).next.requiresResponse)
+    reopened.decide(Command.Resolve("Rule A"))
+    val planRunner = Runner(FileMissionStore(dir, initial()),
+        Herd(RunnerSpec("review", reviewer, local(Agent { Command.Propose("Plan") }))))
+    val gate = planRunner.runWithOutput()
+    check(gate.next.kind == OutputKind.APPROVAL_REQUIRED && gate.next.targetId != null)
+    planRunner.decide(Command.Approve(gate.next.targetId!!))
+    check(planRunner.status().state.task()!!.messages.isEmpty())
+    val noAdapter = Runner(FileMissionStore(dir, initial()), Herd()).runWithOutput()
+    check(noAdapter.next.kind == OutputKind.BLOCKED && noAdapter.next.requiresResponse)
+    println("PASS explicitOutput")
+}
+
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("worker"))) {
         print("plan:" + System.`in`.bufferedReader().readText()); return
     }
-    restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess()
-    println("All 4 runner scenarios passed.")
+    restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput()
+    println("All 5 runner scenarios passed.")
 }

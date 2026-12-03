@@ -11,6 +11,7 @@ import java.util.concurrent.FutureTask
 interface TaskCodec {
     fun encode(task: Task): ByteArray
     fun decode(output: ByteArray): Command
+    fun decodeReport(output: ByteArray): AgentOutput = AgentOutput(decode(output))
 }
 
 /**
@@ -30,7 +31,9 @@ class ProcessEnvironment(
         require(timeoutSeconds in 1..86_400 && maxBytes in 1..16_777_216)
     }
 
-    override fun execute(task: Task): Command {
+    override fun execute(task: Task): Command = report(task).command
+
+    override fun report(task: Task): AgentOutput {
         val input = codec.encode(task)
         require(input.size <= maxBytes)
         val temp = Files.createTempFile("breed-task-", ".bin")
@@ -61,7 +64,7 @@ class ProcessEnvironment(
                 check(process.exitValue() == 0) { "Process failed" }
                 val out = stdout.get(1, TimeUnit.SECONDS)
                 stderr.get(1, TimeUnit.SECONDS)
-                return codec.decode(out)
+                return codec.decodeReport(out)
             } finally {
                 if (process.isAlive) kill()
                 stdout.cancel(true); stderr.cancel(true)

@@ -7,7 +7,7 @@ A small, provider-independent library for project-owned human–AI cooperation. 
 - `core`: pure event-driven evolution of one cooperation, with independently prepared plans, human approval, bounded dialogue, escalation, review, evidence references, idempotent event replay and revocation.
 - `workflow`: phase-specific task projection and a pure in-memory simulation of agent handoffs.
 - `runner`: project-owned execution boundary, local subprocess adapter, persistent mission journal and durable dispatch claims. See [runner integration](docs/runner.md).
-- `formalization-lean`: abstract phase and authorization model with candidate invariant proofs (Lean compilation pending).
+- `formalization-lean`: abstract phase and authorization model (previous commit verified in Lean; Kotlin refinement not proven).
 
 The first protocol is a reference workflow, not a universal fixed topology. There is no global scheduler. Future protocols should compose local transitions and define synchronization/ownership explicitly. A local mission can have a logically authoritative event history without a centrally hosted service.
 
@@ -42,4 +42,4 @@ A project can run a cooperation pipeline independently of its verification pipel
 
 Neither GitHub nor any other provider is required. GitHub-hosted and self-hosted runners, local subprocesses, or another CI system can implement the same contract. MCP exposes tools; an agent runner executes an agent; a transport delivers messages; these are distinct boundaries.
 
-`.github/workflows/verify.yml` is an optional verification example, not part of the cooperation kernel and not a live agent workflow. The initial Kotlin CI job passed; the initial Lean job failed during setup because the manifest was missing. A dependency-free manifest is now included; proof compilation still needs verification.
+`.github/workflows/verify.yml` is an optional verification example, not part of the cooperation kernel and not a live agent workflow. The initial Kotlin CI job passed; the initial Lean job failed during setup because the manifest was missing. The subsequent runner commit 32b55bd7 passed both Kotlin and Lean CI. See [explicit agent and runner output](docs/output-contract.md) for the next slice; its new tests are pending CI.
