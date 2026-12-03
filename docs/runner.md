@@ -84,3 +84,11 @@ Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot 
 - `wake-at` prints only the UTC time of a pending quota retry, if any. A host scheduler can call `resume-due` periodically. It exits without invoking Codex unless a saved quota wait is due. Competing invocations can consume that wait only once. The pilot command does not install a host scheduler.
 - `approve EVENT_ID TARGET_ID` and `answer EVENT_ID TEXT` enter human decisions. Use `feedback EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]` to record a human input and `disposition EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]` to record its resolution or explicit deferral. `stop EVENT_ID REASON` stops the mission.
 - `verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT` is a local operator import after authenticating the external verifier and checking the artifact. Use a private mission directory and restrict the command to the designated operator.
+
+### Host layout for a pilot mission
+
+Copy [pilot.properties](examples/pilot.properties) into a private directory on the pilot host. Keep `source`, `workspaces` and `runtime` on persistent storage. The worktree root must be separate from the source checkout. The host account that runs the pilot uses its own Codex CLI authentication. The config file references project-owned role instruction files and contains no credentials.
+
+Use `status` for the first check. It should report the initial reviewer turn without creating any agent worktree or contacting the provider. Run the existing verification independently on the exact candidate commit. The operator imports the result with `verification` after checking the artifact and its provenance.
+
+Run `resume-due` periodically under the same account and with the same config path. A host-local timer can invoke it while normal GitHub CI remains separate. It exits without starting a model turn when there is no due quota wait. Use a private deployment repository or a dedicated isolated environment if GitHub Actions will dispatch work to a self-hosted host.
