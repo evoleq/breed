@@ -11,6 +11,7 @@ on:
         options:
           - status
           - setup
+          - preflight
           - run
           - resume-due
 
@@ -161,7 +162,7 @@ jobs:
           operation="$PILOT_OPERATION"
           case "$operation" in
             setup) operation=status ;;
-            status|run|resume-due) ;;
+            status|preflight|run|resume-due) ;;
             *) echo "Unsupported pilot operation." >&2; exit 2 ;;
           esac
 
@@ -172,6 +173,35 @@ jobs:
             echo "The Breed pilot executable or mission config is missing on the runner." >&2
             exit 1
           fi
+          if [[ "$operation" == preflight ]]; then
+            codex_binary=$(awk '/^codexExecutable=/ {sub(/^codexExecutable=/, ""); value=$0} END {print value}' "$pilot_config")
+            if [[ "$codex_binary" != /* || ! -x "$codex_binary" ]]; then
+              echo "The configured Codex CLI is missing or not executable for the runner account." >&2
+              exit 1
+            fi
+            if ! login_status=$("$codex_binary" login status 2>&1); then
+              echo "Codex is not signed in under the runner account." >&2
+              exit 1
+            fi
+            if [[ "$login_status" != *ChatGPT* ]]; then
+              echo "Codex is signed in, but ChatGPT authentication was not confirmed. No agent was started." >&2
+              exit 1
+            fi
+            echo "Codex CLI and ChatGPT sign-in are present for the runner account."
+
+            if grep -qx 'model=REPLACE_WITH_PINNED_MODEL' "$pilot_config"; then
+              umask 077
+              updated_config=$(mktemp "$pilot_config.XXXXXXXX")
+              trap 'rm -f -- "$updated_config"' EXIT
+              sed 's/^model=REPLACE_WITH_PINNED_MODEL$/model=gpt-6-sol/' "$pilot_config" > "$updated_config"
+              mv -- "$updated_config" "$pilot_config"
+              echo "Configured GPT-6-Sol for both pilot roles."
+            else
+              echo "An existing pilot model selection was preserved."
+            fi
+            operation=status
+          fi
+
           if [[ "$operation" != status ]] && grep -qx 'model=REPLACE_WITH_PINNED_MODEL' "$pilot_config"; then
             echo "Set the pilot model and configure Codex authentication before running an agent." >&2
             exit 1
