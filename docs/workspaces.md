@@ -36,3 +36,15 @@ Use the returned git.path as the workingDirectory of the appropriate ProcessEnvi
 Before live integration, add project-level lifecycle coordination, dirty/unknown state inspection, explicit release/archive records, and safe removal only with authorization after preserving uncommitted changes, branches and test evidence. Keep mission journals, claims and credentials in a separate protected runtime area, not inside an agent-writable checkout. Never use force, automatic prune, branch deletion, reset, stash or migration to resolve a collision. Do not copy ignored credentials between worktrees. Git is not a security sandbox: checkout filters and repository configuration may be effectful. The current adapter is for trusted repositories and private roots; no multi-host lock or protection against adversarial concurrent filesystem changes. The default executable path and hook suppression target Unix-like hosts; Windows support is not verified. There is no global registry or automatic cleanup, and Git inventory does not include unrelated repositories until their corresponding GitWorkspaces instance is queried.
 
 No existing projects or worktrees were moved by adding this library.
+
+## Use managed worktrees from a runner
+
+Wrap a `RunnerSpec` environment with `managedWorktree`. The workspace key uses the project, mission and participant ID. The project supplies the branch for implementation and the baseline commit for review planning. In the review phase it selects the exact commit from the task handover.
+
+    val reviewerEnvironment = managedWorktree(project, workspaces, checkout = { task ->
+        Checkout.Detached(task.handover?.commit ?: baseCommit)
+    }) { path ->
+        reviewerEnvironmentAt(path)
+    }
+
+The runner claims a turn before provisioning or reusing its worktree. A registered branch workspace is reused at its current branch head. A detached reviewer workspace can advance to a new candidate only when clean. Unexpected branches, local modifications, locked worktrees and unrelated paths require inspection. The adapter does not move or remove existing worktrees.

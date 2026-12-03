@@ -1,5 +1,6 @@
 package org.evoleq.breed.runner
 
+import org.evoleq.breed.workflow.Task
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -99,6 +100,43 @@ class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
         }
     }
 
+    /** Reuse the mission's registered worktree. Update a clean detached review to its next candidate. */
+    fun acquire(key: WorkspaceKey, checkout: Checkout): WorkspaceInfo {
+        val path = layout.path(key)
+        val current = allWorktrees().singleOrNull { it.path.toAbsolutePath().normalize() == path }
+            ?: return provision(key, checkout)
+        check(!current.prunable && !current.locked && path.toRealPath() == path) {
+            "Worktree is unavailable or locked"
+        }
+        check(Path.of(call("-C", path.toString(), "rev-parse", "--show-toplevel").trim()).toRealPath() == path) {
+            "Worktree checkout does not match registered path"
+        }
+        when (checkout) {
+            is Checkout.Branch -> check(!current.detached && current.branch == "refs/heads/${checkout.name}") {
+                "Existing worktree is on a different branch"
+            }
+            is Checkout.Detached -> {
+                check(current.detached) { "Existing review worktree is attached to a branch" }
+                check(call("-C", path.toString(), "status", "--porcelain", "--untracked-files=all").isBlank()) {
+                    "Existing review worktree is dirty"
+                }
+                if (current.head != checkout.commit) {
+                    verifyCommit(checkout.commit)
+                    call("-C", path.toString(), "switch", "--detach", checkout.commit)
+                    val updated = allWorktrees().single { it.path.toAbsolutePath().normalize() == path }
+                    check(updated.detached && updated.head == checkout.commit)
+                    return WorkspaceInfo(key, updated)
+                }
+            }
+        }
+        return WorkspaceInfo(key, current)
+    }
+
+    private fun verifyCommit(commit: String) {
+        require(commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}")))
+        require(call("rev-parse", "--verify", "${commit}^{commit}").trim() == commit)
+    }
+
     fun provision(key: WorkspaceKey, checkout: Checkout): WorkspaceInfo {
         val path = layout.path(key)
         require(!Files.exists(path, NOFOLLOW_LINKS)) { "Workspace path already exists; inspect instead of replacing" }
@@ -115,8 +153,7 @@ class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
                 listOf("worktree", "add", "--", path.toString(), checkout.name)
             }
             is Checkout.Detached -> {
-                require(checkout.commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}")))
-                require(call("rev-parse", "--verify", "${checkout.commit}^{commit}").trim() == checkout.commit)
+                verifyCommit(checkout.commit)
                 listOf("worktree", "add", "--detach", "--", path.toString(), checkout.commit)
             }
         }
@@ -130,6 +167,18 @@ class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
         }) { "Checkout differs from requested target; inspect without deleting" }
         return WorkspaceInfo(key, result)
     }
+}
+
+/** Attach a project-owned workspace policy to a RunnerSpec's execution boundary. */
+fun managedWorktree(
+    project: String,
+    workspaces: GitWorkspaces,
+    checkout: (Task) -> Checkout,
+    environment: (Path) -> Environment
+): Environment = reporting { task ->
+    val key = WorkspaceKey(project, task.mission, task.participant.id)
+    val workspace = workspaces.acquire(key, checkout(task))
+    environment(workspace.git.path).report(task)
 }
 
 internal fun parseWorktrees(raw: String): List<WorktreeInfo> {

@@ -51,7 +51,7 @@ FileMissionStore is a local-filesystem adapter: lock file, versioned binary jour
 
 ## Planned boundaries
 
-Docker, GitHub-hosted and self-hosted runners, and other CI systems can implement Environment or wrap a project-owned runner process. Remote dispatch needs a durable shared per-mission store and authenticated receipt protocol, not the local file lock. No central Breed service is required. A first optional Codex adapter is available. The project still needs workspace provisioning and scheduling. CLI entry points, Docker images and separate CI-verification events are future slices. Passing review currently means only that the reference protocol accepted a structurally valid evidence reference; it does not prove CI passed. No automatic merge/deploy. The current Lean model does not yet formalize claims, persistence or runtime effect semantics.
+Docker, GitHub-hosted and self-hosted runners, and other CI systems can implement Environment or wrap a project-owned runner process. Remote dispatch needs a durable shared per-mission store and authenticated receipt protocol, not the local file lock. No central Breed service is required. A first optional Codex adapter is available. Use managedWorktree to attach the project’s workspace policy. Host scheduling remains pending. CLI entry points, Docker images and separate CI-verification events are future slices. Passing review currently means only that the reference protocol accepted a structurally valid evidence reference; it does not prove CI passed. No automatic merge/deploy. The current Lean model does not yet formalize claims, persistence or runtime effect semantics.
 
 ## Output contract
 

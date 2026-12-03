@@ -1,5 +1,6 @@
 package org.evoleq.breed.runner
 
+import org.evoleq.breed.core.*
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -31,6 +32,26 @@ internal fun workspaceManagement() {
         check(b.git.detached && b.git.head == commit)
         check(workspaces.inventory("demo").map { it.key }.toSet() == setOf(implementor, reviewer))
         check(git("branch", "--show-current") == "main")
+        val owner = Participant("owner", Role.HUMAN)
+        val reviewerParticipant = Participant("reviewer", Role.REVIEWER)
+        val state = Cooperation.start("T-1", listOf(owner, reviewerParticipant,
+            Participant("implementor", Role.IMPLEMENTOR)))
+        val environment = managedWorktree("demo", workspaces, { Checkout.Detached(commit) }) { path ->
+            check(path == b.git.path)
+            Environment { Command.Propose("Review in the reused worktree") }
+        }
+        val runner = Runner(FileMissionStore(temp.resolve("journal"), state),
+            Herd(RunnerSpec("review", reviewerParticipant, environment)))
+        check((runner.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+        Files.writeString(a.git.path.resolve("example.txt"), "second")
+        git("-C", a.git.path.toString(), "-c", "user.name=Breed Test", "-c",
+            "user.email=breed@example.invalid", "commit", "-am", "second")
+        val next = git("-C", a.git.path.toString(), "rev-parse", "HEAD")
+        check(workspaces.acquire(reviewer, Checkout.Detached(next)).git.head == next)
+        Files.writeString(b.git.path.resolve("local.txt"), "keep this")
+        check(runCatching { workspaces.acquire(reviewer, Checkout.Detached(commit)) }.isFailure)
+        check(git("-C", b.git.path.toString(), "rev-parse", "HEAD") == next)
+        check(Files.readString(b.git.path.resolve("local.txt")) == "keep this")
         check(runCatching { workspaces.provision(implementor, Checkout.Detached(commit)) }.isFailure)
         check(runCatching { workspaces.provision(WorkspaceKey("demo", "T-2", "implementor"),
             Checkout.Branch("feature/ticket")) }.isFailure)
