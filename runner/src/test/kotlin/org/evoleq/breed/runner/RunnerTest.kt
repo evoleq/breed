@@ -58,6 +58,8 @@ private fun durableClaim() = withStore { dir ->
     val failed = runner.next() as Tick.Blocked
     val reopened = Runner(FileMissionStore(dir, initial()), herd)
     check((reopened.next() as Tick.Pending).claim == failed.claim && executions == 1)
+    check(reopened.output().usage.single().outcome == DispatchOutcome.UNCERTAIN)
+    check(reopened.output().usage.single().report.coverage == UsageCoverage.UNKNOWN)
     reopened.decide(Command.Stop("Withdraw"))
     check(reopened.status().state.phase == Phase.HALTED)
     println("PASS durableClaim")
@@ -72,6 +74,7 @@ private fun revokeDuringEffect() = withStore { dir ->
     val runner = Runner(store, herd)
     check(runner.next() is Tick.Revoked)
     check(runner.status().state.phase == Phase.HALTED && runner.status().claim == null)
+    check(runner.output().usage.single().outcome == DispatchOutcome.REVOKED)
     println("PASS revokeDuringEffect")
 }
 
@@ -116,10 +119,38 @@ private fun explicitOutput() = withStore { dir ->
     println("PASS explicitOutput")
 }
 
+private fun usageAccounting() = withStore { dir ->
+    val q = RequestUsage("r1", "fixture", "model-a", 1200, 300, 1500,
+        "0.5".toBigDecimal(), "fixture-credit", "receipt:r1")
+    val agent = reporting { AgentOutput(Command.Ask("Which rule?"),
+        usage = UsageReport(UsageCoverage.COMPLETE, listOf(q))) }
+    val runner = Runner(FileMissionStore(dir, initial()), Herd(RunnerSpec("review", reviewer, agent)))
+    val report = runner.runWithOutput()
+    check(report.next.kind == OutputKind.QUESTION)
+    check(report.usage.single().outcome == DispatchOutcome.APPLIED)
+    check(report.usage.single().report.requests.single() == q)
+    check(report.render().contains("[USAGE]") && report.render().contains("total=1500"))
+    val reopened = Runner(FileMissionStore(dir, initial()), Herd())
+    check(reopened.output() == report)
+    reopened.decide(Command.Resolve("Rule A"))
+    val bad = reporting { AgentOutput(Command.Approve("not-authorized"),
+        usage = UsageReport(UsageCoverage.PARTIAL, listOf(q.copy(requestId = "r2", credits = null, creditUnit = null)))) }
+    val rejected = Runner(FileMissionStore(dir, initial()), Herd(RunnerSpec("review", reviewer, bad))).runWithOutput()
+    check(rejected.next.kind == OutputKind.BLOCKED)
+    check(rejected.usage.last().outcome == DispatchOutcome.REJECTED)
+    check(rejected.usage.knownUsage().single { it.unit == "total_tokens" }.amount == "3000".toBigDecimal())
+    check(rejected.usage.knownUsage().single { it.unit == "credits:fixture-credit" }.amount == "0.5".toBigDecimal())
+    check(rejected.render().contains("credits=unknown"))
+    check((report.usage + report.usage).knownUsage() == report.usage.knownUsage())
+    check((report.usage + rejected.usage.last().copy(report = UsageReport(UsageCoverage.COMPLETE,
+        listOf(q.copy(totalTokens = 1700))))).conflictingReceipts() == 1)
+    println("PASS usageAccounting")
+}
+
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("worker"))) {
         print("plan:" + System.`in`.bufferedReader().readText()); return
     }
-    restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput(); workspaceManagement()
-    println("All 6 runner scenarios passed.")
+    restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput(); workspaceManagement(); usageAccounting()
+    println("All 7 runner scenarios passed.")
 }

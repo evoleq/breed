@@ -5,7 +5,8 @@ import org.evoleq.breed.workflow.*
 import java.util.UUID
 
 /** A project-supplied execution boundary; no provider or hosting assumptions. */
-data class AgentOutput(val command: Command, val messages: List<Message> = emptyList())
+data class AgentOutput(val command: Command, val messages: List<Message> = emptyList(),
+                       val usage: UsageReport = UsageReport())
 
 fun interface Environment {
     fun execute(task: Task): Command
@@ -30,7 +31,8 @@ class Herd(vararg runners: RunnerSpec) {
 }
 
 data class Claim(val id: String, val revision: Long, val participant: Participant, val runnerId: String)
-data class Snapshot(val state: Cooperation, val claim: Claim? = null)
+data class Snapshot(val state: Cooperation, val claim: Claim? = null,
+                    val usage: List<UsageRecord> = emptyList())
 data class Update<T>(val snapshot: Snapshot, val result: T)
 
 /** Atomic, durable transaction boundary. Never execute an agent inside a transaction. */
@@ -65,7 +67,8 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
                 runner == null -> Update(snapshot, Dispatch.Idle(Tick.Blocked("No configured runner for participant")))
                 else -> {
                     val claim = Claim(UUID.randomUUID().toString(), task.revision, task.participant, runner.id)
-                    Update(snapshot.copy(claim = claim), Dispatch.Ready(claim, task, runner))
+                    Update(snapshot.copy(claim = claim).recordUsage(claim, DispatchOutcome.STARTED),
+                        Dispatch.Ready(claim, task, runner))
                 }
             }
         }
@@ -76,18 +79,22 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
         val report = try { dispatch.runner.environment.report(dispatch.task) }
         catch (e: Exception) {
             if (e is InterruptedException) Thread.currentThread().interrupt()
-            return Tick.Blocked("Execution outcome uncertain: ${e.javaClass.simpleName}", claim)
+            return store.transact { snapshot ->
+                val updated = if (snapshot.claim == claim)
+                    snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN) else snapshot
+                Update(updated, Tick.Blocked("Execution outcome uncertain: ${e.javaClass.simpleName}", claim))
+            }
         }
         return store.transact { snapshot ->
             val state = snapshot.state
             when {
                 snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
-                state.phase == Phase.HALTED -> Update(snapshot.copy(claim = null), Tick.Revoked(state))
+                state.phase == Phase.HALTED -> Update(snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, report.usage), Tick.Revoked(state))
                 else -> when (val result = evolve(state, Event(state.mission, claim.id,
                     claim.revision, claim.participant, report.command, report.messages))) {
-                    is Transition.Applied -> Update(Snapshot(result.state), Tick.Advanced(result.state))
-                    is Transition.Rejected -> Update(snapshot, Tick.Blocked(result.reason, claim))
-                    is Transition.Duplicate -> Update(snapshot, Tick.Blocked("Unexpected duplicate completion", claim))
+                    is Transition.Applied -> Update(snapshot.copy(state = result.state, claim = null).recordUsage(claim, DispatchOutcome.APPLIED, report.usage), Tick.Advanced(result.state))
+                    is Transition.Rejected -> Update(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, report.usage), Tick.Blocked(result.reason, claim))
+                    is Transition.Duplicate -> Update(snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN, report.usage), Tick.Blocked("Unexpected duplicate completion", claim))
                 }
             }
         }

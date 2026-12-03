@@ -56,3 +56,7 @@ Additional agent checkouts belong under a project-configured workspace root, gro
 ## Human-readable code review
 
 In addition to questions and status, require source-grounded code excerpts at handover and independent review, with an explicit `[CODE_REVIEW]` section before final approval. See [human-readable review evidence](human-readable-review.md). This is a normative contract; typed code-evidence enforcement and automatic extraction remain future implementation work.
+
+## Usage accounting
+
+The runner records consumption metadata separately from cooperation decisions, including unsuccessful dispatches. See [usage accounting](usage-accounting.md).

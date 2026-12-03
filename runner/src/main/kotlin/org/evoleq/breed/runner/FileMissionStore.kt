@@ -29,7 +29,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 
     private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
         val format = input.readUTF()
-        require(format == "breed-mission-1" || format == "breed-mission-2")
+        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3"))
         require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
         Role.entries.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
         var state = genesis
@@ -38,15 +38,20 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         repeat(count) {
             val event = Event(genesis.mission, input.readUTF(), input.readLong(),
                 genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command(),
-                if (format == "breed-mission-2") input.messages() else emptyList())
+                if (format != "breed-mission-1") input.messages() else emptyList())
             state = (evolve(state, event) as? Transition.Applied)?.state ?: error("Invalid journal")
         }
         val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
             genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
+        val usage = if (format == "breed-mission-3") input.usageRecords() else
+            state.journal.filter { it.participant.role != Role.HUMAN }.map {
+                UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
+            } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
+                it.runnerId, DispatchOutcome.UNCERTAIN) })
         require(input.read() == -1)
         require(claim == null || (claim.revision == state.revision && state.phase.actor == claim.participant.role) ||
             (state.phase == Phase.HALTED && claim.revision + 1 == state.revision))
-        Snapshot(state, claim)
+        Snapshot(state, claim, usage)
     }
 
     private fun write(snapshot: Snapshot) {
@@ -54,7 +59,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         try {
             FileOutputStream(temp.toFile()).use { stream ->
                 val output = DataOutputStream(BufferedOutputStream(stream))
-                output.writeUTF("breed-mission-2")
+                output.writeUTF("breed-mission-3")
                 output.writeUTF(genesis.mission)
                 output.writeInt(genesis.turnLimit)
                 Role.entries.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
@@ -70,6 +75,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
                     output.writeUTF(claim.id); output.writeLong(claim.revision)
                     output.writeUTF(claim.participant.role.name); output.writeUTF(claim.runnerId)
                 }
+                output.usageRecords(snapshot.usage)
                 output.flush(); stream.fd.sync()
             }
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
@@ -118,4 +124,41 @@ private fun DataOutputStream.messages(messages: List<Message>) {
 private fun DataInputStream.messages(): List<Message> {
     val count = readInt(); require(count in 0..100)
     return List(count) { Message(Role.valueOf(readUTF()), readUTF()) }
+}
+
+private fun DataOutputStream.optionalText(value: String?) {
+    writeBoolean(value != null); if (value != null) writeUTF(value)
+}
+private fun DataInputStream.optionalText(): String? = if (readBoolean()) readUTF() else null
+private fun DataOutputStream.optionalLong(value: Long?) {
+    writeBoolean(value != null); if (value != null) writeLong(value)
+}
+private fun DataInputStream.optionalLong(): Long? = if (readBoolean()) readLong() else null
+
+private fun DataOutputStream.usageRecords(records: List<UsageRecord>) {
+    require(records.size <= 100_000); writeInt(records.size)
+    records.forEach { r ->
+        writeUTF(r.dispatchId); writeLong(r.revision); writeUTF(r.role.name)
+        optionalText(r.runnerId); writeUTF(r.outcome.name); writeUTF(r.report.coverage.name)
+        writeInt(r.report.requests.size)
+        r.report.requests.forEach { q ->
+            writeUTF(q.requestId); writeUTF(q.provider); optionalText(q.model)
+            optionalLong(q.inputTokens); optionalLong(q.outputTokens); optionalLong(q.totalTokens)
+            optionalText(q.credits?.toPlainString()); optionalText(q.creditUnit); writeUTF(q.evidenceRef)
+        }
+    }
+}
+private fun DataInputStream.usageRecords(): List<UsageRecord> {
+    val count = readInt(); require(count in 0..100_000)
+    return List(count) {
+        val id = readUTF(); val revision = readLong(); val role = Role.valueOf(readUTF())
+        val runner = optionalText(); val outcome = DispatchOutcome.valueOf(readUTF())
+        val coverage = UsageCoverage.valueOf(readUTF())
+        val n = readInt(); require(n in 0..1000)
+        val requests = List(n) {
+            RequestUsage(readUTF(), readUTF(), optionalText(), optionalLong(), optionalLong(),
+                optionalLong(), optionalText()?.toBigDecimal(), optionalText(), readUTF())
+        }
+        UsageRecord(id, revision, role, runner, outcome, UsageReport(coverage, requests))
+    }.also { require(it.map { record -> record.dispatchId }.distinct().size == it.size) }
 }

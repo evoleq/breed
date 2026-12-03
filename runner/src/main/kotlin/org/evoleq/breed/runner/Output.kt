@@ -19,7 +19,8 @@ data class RunOutput(
     val revision: Long,
     val phase: Phase,
     val notices: List<Notice>,
-    val next: Notice
+    val next: Notice,
+    val usage: List<UsageRecord> = emptyList()
 ) {
     /** Plain text for trusted project-controlled consoles, not a wire format. */
     fun render(): String = buildString {
@@ -38,6 +39,21 @@ data class RunOutput(
         append("Mission: ${safe(mission)} | Revision: $revision | Phase: $phase\n")
         append("NEXT ACTION\n"); line(next)
         if (notices.isNotEmpty()) { append("EVENTS\n"); notices.forEach(::line) }
+        if (usage.isNotEmpty()) {
+            append("[USAGE] ticket-dispatches=${usage.size} incomplete-coverage=${usage.count { it.report.coverage != UsageCoverage.COMPLETE }} conflicting-receipts=${usage.conflictingReceipts()}\n")
+            for (record in usage) {
+                append("  dispatch=${safe(record.dispatchId)} role=${record.role} outcome=${record.outcome} coverage=${record.report.coverage}\n")
+                if (record.report.requests.isEmpty()) append("    requests/consumption: ${if (record.report.coverage == UsageCoverage.COMPLETE) "no model requests reported" else "unknown"}\n")
+                for (q in record.report.requests) {
+                    append("    request=${safe(q.requestId)} provider=${safe(q.provider)} model=${safe(q.model ?: "unknown")}\n")
+                    append("    input=${q.inputTokens ?: "unknown"} output=${q.outputTokens ?: "unknown"} total=${q.totalTokens ?: "unknown"}")
+                    append(" credits=${q.credits?.toPlainString() ?: "unknown"} ${safe(q.creditUnit ?: "")}\n")
+                    append("    source=${safe(q.evidenceRef)}\n")
+                }
+            }
+            append("  KNOWN SUBTOTALS (not necessarily complete)\n")
+            for (total in usage.knownUsage()) append("    ${safe(total.provider)} / ${safe(total.model ?: "unknown")} / ${safe(total.unit)}: ${total.amount.toPlainString()} (${total.measuredRequests} reported requests)\n")
+        }
     }
 }
 
@@ -84,5 +100,5 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
             else -> Notice(OutputKind.STATUS, null, s.phase.actor, "Next agent turn: ${s.phase}")
         }
     }
-    return RunOutput(s.mission, s.revision, s.phase, notices, next)
+    return RunOutput(s.mission, s.revision, s.phase, notices, next, usage)
 }
