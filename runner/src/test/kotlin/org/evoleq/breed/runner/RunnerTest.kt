@@ -182,11 +182,12 @@ private fun feedbackSurvivesHandoffAndBlocksApproval() = withStore { dir ->
     val restarted = reopen()
     val state = restarted.status().state
     check(restarted.output().next.kind == OutputKind.HUMAN_FEEDBACK)
+    val reviewId = checkNotNull(state.review).id
     val prematureApproval = Event(state.mission, "premature", state.revision, human,
-        Command.Approve(state.review!!.id))
+        Command.Approve(reviewId))
     check(restarted.human(prematureApproval) is Transition.Rejected)
     restarted.decide(Command.AddressFeedback(feedbackId, FeedbackStatus.DEFERRED, "Separate follow-up"))
-    restarted.decide(Command.Approve(state.review.id))
+    restarted.decide(Command.Approve(reviewId))
     check(reopen().status().state.phase == Phase.DONE)
     println("PASS feedbackSurvivesHandoffAndBlocksApproval")
 }
