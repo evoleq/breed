@@ -10,10 +10,12 @@ on:
         type: choice
         options:
           - status
+          - setup
           - run
           - resume-due
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: breed-pilot
@@ -24,19 +26,116 @@ jobs:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: [self-hosted, linux, x64, evoleq-breed]
     timeout-minutes: 45
+    env:
+      PILOT_OPERATION: ${{ inputs.operation }}
+      BREED_RELEASE: d9fa1bc9ba92105bd3e115bb9f5d6fcdbfafd337
     steps:
-      - name: Invoke the host-installed Breed pilot
-        shell: bash
+      - name: Check runner identity
         env:
-          PILOT_OPERATION: ${{ inputs.operation }}
           PILOT_RUNNER: ${{ runner.name }}
+        shell: bash
         run: |
           if [[ "$PILOT_RUNNER" != evoleq ]]; then
             echo "Pilot routing error. Expected the evoleq runner." >&2
             exit 1
           fi
 
-          case "$PILOT_OPERATION" in
+      - name: Checkout the pinned Breed release
+        if: inputs.operation == 'setup'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BREED_RELEASE }}
+          persist-credentials: false
+
+      - name: Set up Java for the local Breed runtime
+        if: inputs.operation == 'setup'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle for the pinned Breed build
+        if: inputs.operation == 'setup'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+          cache-disabled: true
+
+      - name: Build and install Breed under the runner account
+        if: inputs.operation == 'setup'
+        shell: bash
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$BREED_RELEASE" ]]; then
+            echo "The Breed checkout does not match the pinned commit." >&2
+            exit 1
+          fi
+
+          umask 077
+          data_dir="$HOME/.local/share/breed-pilot"
+          config_dir="$HOME/.config/breed"
+          bin_dir="$HOME/.local/bin"
+          version_dir="$data_dir/versions/$BREED_RELEASE"
+          config="$config_dir/pilot.properties"
+          launcher="$bin_dir/breed-pilot"
+          mkdir -p "$data_dir/versions" "$config_dir" "$bin_dir"
+          stage=$(mktemp -d "$data_dir/setup.XXXXXXXX")
+          trap 'rm -rf -- "$stage"' EXIT
+
+          if [[ ! -e "$version_dir" ]]; then
+            gradle --no-daemon :pilot:installDist > "$stage/build.log" 2>&1 || {
+              install -m 600 "$stage/build.log" "$data_dir/setup-build.log"
+              echo "Breed build failed. See the private setup-build.log on the runner." >&2
+              exit 1
+            }
+            cp -R pilot/build/install/pilot "$stage/release"
+            test -x "$stage/release/bin/pilot"
+            mv -T -- "$stage/release" "$version_dir"
+          fi
+          test -x "$version_dir/bin/pilot"
+
+          if [[ ! -e "$config" && ! -L "$config" ]]; then
+            if [[ ! -e "$data_dir/source" ]]; then
+              git clone --quiet --no-checkout --no-hardlinks "$GITHUB_WORKSPACE" "$stage/source"
+              git -C "$stage/source" checkout --quiet --detach "$BREED_RELEASE"
+              git -C "$stage/source" branch pilot/breed-self-hosted-01
+              git -C "$stage/source" remote set-url origin https://github.com/evoleq/breed.git
+              mv -T -- "$stage/source" "$data_dir/source"
+            fi
+            test "$(git -C "$data_dir/source" rev-parse HEAD)" = "$BREED_RELEASE"
+            test "$(git -C "$data_dir/source" rev-parse refs/heads/pilot/breed-self-hosted-01)" = "$BREED_RELEASE"
+            if [[ ! -e "$config_dir/implementor.md" && ! -L "$config_dir/implementor.md" ]]; then
+              printf '%s\n' 'Implement the approved Breed task on the mission branch. Commit only the approved changes and provide representative code evidence.' > "$config_dir/implementor.md"
+            fi
+            if [[ ! -e "$config_dir/reviewer.md" && ! -L "$config_dir/reviewer.md" ]]; then
+              printf '%s\n' 'Review the Breed candidate independently. Check the verification receipt and provide source selections showing strengths and remaining tradeoffs.' > "$config_dir/reviewer.md"
+            fi
+            codex_path="$(command -v codex || true)"
+            {
+              printf '%s\n' 'project=breed' 'mission=breed-self-hosted-01'
+              printf 'repository=%s/source\nworkspaceRoot=%s/workspaces\nruntimeDirectory=%s/runtime/breed-self-hosted-01\n' "$data_dir" "$data_dir" "$data_dir"
+              printf '%s\n' 'implementationBranch=pilot/breed-self-hosted-01' 'verificationContract=breed-pilot-v1'
+              printf 'baseCommit=%s\ncodexExecutable=%s\n' "$BREED_RELEASE" "${codex_path:-/usr/local/bin/codex}"
+              printf '%s\n' 'model=REPLACE_WITH_PINNED_MODEL' 'reviewerInstructions=reviewer.md' 'implementorInstructions=implementor.md'
+            } > "$stage/pilot.properties"
+            install -m 600 "$stage/pilot.properties" "$config"
+          fi
+
+          if [[ ! -e "$launcher" && ! -L "$launcher" ]]; then
+            {
+              printf '%s\n' '#!/bin/bash'
+              printf 'export JAVA_HOME=%q\n' "$JAVA_HOME"
+              printf 'exec %q "$@"\n' "$version_dir/bin/pilot"
+            } > "$stage/breed-pilot"
+            install -m 700 "$stage/breed-pilot" "$launcher"
+          fi
+          echo "Breed setup finished. The workflow will now run a status-only check."
+
+      - name: Invoke the host-installed Breed pilot
+        shell: bash
+        run: |
+          operation="$PILOT_OPERATION"
+          case "$operation" in
+            setup) operation=status ;;
             status|run|resume-due) ;;
             *) echo "Unsupported pilot operation." >&2; exit 2 ;;
           esac
@@ -48,11 +147,15 @@ jobs:
             echo "The Breed pilot executable or mission config is missing on the runner." >&2
             exit 1
           fi
+          if [[ "$operation" != status ]] && grep -qx 'model=REPLACE_WITH_PINNED_MODEL' "$pilot_config"; then
+            echo "Set the pilot model and configure Codex authentication before running an agent." >&2
+            exit 1
+          fi
 
           umask 077
           mkdir -p "$report_directory"
           report="$report_directory/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
-          if ! "$pilot_binary" "$pilot_config" "$PILOT_OPERATION" > "$report" 2>&1; then
+          if ! "$pilot_binary" "$pilot_config" "$operation" > "$report" 2>&1; then
             echo "Breed returned an error. See the private report on the runner." >&2
             exit 1
           fi
