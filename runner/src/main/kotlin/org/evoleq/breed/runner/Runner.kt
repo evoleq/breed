@@ -111,7 +111,8 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             if (e is InterruptedException) Thread.currentThread().interrupt()
             return store.transact { snapshot ->
                 val updated = if (snapshot.claim == claim)
-                    snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN) else snapshot
+                    snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN,
+                        (e as? ProcessFailed)?.usage ?: UsageReport()) else snapshot
                 Update(updated, Tick.Blocked("Execution outcome uncertain: ${e.javaClass.simpleName}", claim))
             }
         }

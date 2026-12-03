@@ -12,7 +12,10 @@ interface TaskCodec {
     fun encode(task: Task): ByteArray
     fun decode(output: ByteArray): Command
     fun decodeReport(output: ByteArray): AgentOutput = AgentOutput(decode(output))
+    fun failed(exitCode: Int, output: ByteArray): Nothing = throw ProcessFailed()
 }
+
+class ProcessFailed(val usage: UsageReport = UsageReport()) : Exception("Process failed")
 
 /**
  * Local subprocess adapter for a trusted executable/bridge. Fixed argv, explicit cwd
@@ -61,9 +64,9 @@ class ProcessEnvironment(
             val stderr = drain(process.errorStream)
             try {
                 check(process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { "Process timeout" }
-                check(process.exitValue() == 0) { "Process failed" }
                 val out = stdout.get(1, TimeUnit.SECONDS)
                 stderr.get(1, TimeUnit.SECONDS)
+                if (process.exitValue() != 0) codec.failed(process.exitValue(), out)
                 return codec.decodeReport(out)
             } finally {
                 if (process.isAlive) kill()
