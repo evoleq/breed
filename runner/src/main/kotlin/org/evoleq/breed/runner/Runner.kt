@@ -2,6 +2,8 @@ package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
 import org.evoleq.breed.workflow.*
+import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 
 /** A project-supplied execution boundary; no provider or hosting assumptions. */
@@ -31,8 +33,13 @@ class Herd(vararg runners: RunnerSpec) {
 }
 
 data class Claim(val id: String, val revision: Long, val participant: Participant, val runnerId: String)
+/** An adapter may signal this only when it can establish that no task effects occurred. */
+class QuotaDeferred(val retryAt: Instant?, val usage: UsageReport = UsageReport()) : Exception()
+
+data class QuotaWait(val dispatchId: String, val retryAt: Instant)
+
 data class Snapshot(val state: Cooperation, val claim: Claim? = null,
-                    val usage: List<UsageRecord> = emptyList())
+                    val usage: List<UsageRecord> = emptyList(), val quotaWait: QuotaWait? = null)
 data class Update<T>(val snapshot: Snapshot, val result: T)
 
 /** Atomic, durable transaction boundary. Never execute an agent inside a transaction. */
@@ -44,6 +51,7 @@ sealed interface Tick {
     data class Advanced(val state: Cooperation) : Tick
     data class Gate(val state: Cooperation) : Tick
     data class Pending(val claim: Claim) : Tick
+    data class WaitingForQuota(val wait: QuotaWait) : Tick
     data class Blocked(val reason: String, val claim: Claim? = null) : Tick
     data class Revoked(val state: Cooperation) : Tick
 }
@@ -54,20 +62,24 @@ private sealed interface Dispatch {
 }
 
 /** One mission, one persisted claim at a time. Multiple projects need no shared service. */
-class Runner(private val store: MissionStore, private val herd: Herd) {
+class Runner(private val store: MissionStore, private val herd: Herd,
+             private val clock: Clock = Clock.systemUTC()) {
     fun next(): Tick {
         val dispatch = store.transact<Dispatch> { snapshot ->
             val state = snapshot.state
             val task = state.task()
             val active = snapshot.claim
             val runner = task?.let(herd::runner)
+            val quotaWait = snapshot.quotaWait
             when {
                 active != null -> Update(snapshot, Dispatch.Idle(Tick.Pending(active)))
                 task == null -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
+                quotaWait != null && clock.instant() < quotaWait.retryAt ->
+                    Update(snapshot, Dispatch.Idle(Tick.WaitingForQuota(quotaWait)))
                 runner == null -> Update(snapshot, Dispatch.Idle(Tick.Blocked("No configured runner for participant")))
                 else -> {
                     val claim = Claim(UUID.randomUUID().toString(), task.revision, task.participant, runner.id)
-                    Update(snapshot.copy(claim = claim).recordUsage(claim, DispatchOutcome.STARTED),
+                    Update(snapshot.copy(claim = claim, quotaWait = null).recordUsage(claim, DispatchOutcome.STARTED),
                         Dispatch.Ready(claim, task, runner))
                 }
             }
@@ -77,6 +89,24 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
         val claim = dispatch.claim
         // The claim is committed before the effect. Failure is ambiguous, not a retry signal.
         val report = try { dispatch.runner.environment.report(dispatch.task) }
+        catch (e: QuotaDeferred) {
+            return store.transact { snapshot ->
+                when {
+                    snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
+                    snapshot.state.phase == Phase.HALTED -> Update(
+                        snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, e.usage),
+                        Tick.Revoked(snapshot.state))
+                    else -> {
+                        val now = clock.instant()
+                        val retryAt = e.retryAt?.takeIf { it > now } ?: now.plusSeconds(300)
+                        val wait = QuotaWait(claim.id, retryAt)
+                        Update(snapshot.copy(claim = null, quotaWait = wait)
+                            .recordUsage(claim, DispatchOutcome.QUOTA_DEFERRED, e.usage),
+                            Tick.WaitingForQuota(wait))
+                    }
+                }
+            }
+        }
         catch (e: Exception) {
             if (e is InterruptedException) Thread.currentThread().interrupt()
             return store.transact { snapshot ->
@@ -116,7 +146,9 @@ class Runner(private val store: MissionStore, private val herd: Herd) {
                 event.command !is Command.SubmitFeedback -> Transition.Rejected("Effect in flight")
             else -> evolve(snapshot.state, event)
         }
-        Update(if (result is Transition.Applied) snapshot.copy(state = result.state) else snapshot, result)
+        Update(if (result is Transition.Applied) snapshot.copy(state = result.state,
+            quotaWait = snapshot.quotaWait.takeUnless { result.state.phase == Phase.HALTED })
+        else snapshot, result)
     }
 
     /** Structured output for the whole invocation, including intermediate handoffs. */

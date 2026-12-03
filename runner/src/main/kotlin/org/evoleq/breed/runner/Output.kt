@@ -2,7 +2,7 @@ package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
 
-enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, HANDOVER, REVIEW, HUMAN_FEEDBACK, STATUS, DONE, HALTED }
+enum class OutputKind { MESSAGE, QUESTION, APPROVAL_REQUIRED, BLOCKED, PENDING, WAITING_FOR_QUOTA, HANDOVER, REVIEW, HUMAN_FEEDBACK, STATUS, DONE, HALTED }
 
 data class Notice(
     val kind: OutputKind,
@@ -91,6 +91,8 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
         s.phase == Phase.DONE -> Notice(OutputKind.DONE, null, null, "Cooperation complete.")
         result is Tick.Blocked -> Notice(OutputKind.BLOCKED, result.claim?.participant?.role, Role.HUMAN,
             result.reason, result.claim?.id, requiresResponse = true)
+        quotaWait != null -> Notice(OutputKind.WAITING_FOR_QUOTA, null, null,
+            "Provider quota exhausted. Retry at ${quotaWait.retryAt}.", quotaWait.dispatchId)
         claim != null -> Notice(OutputKind.PENDING, claim.participant.role, null,
             "Execution claimed; await completion or reconcile an uncertain outcome. Do not retry blindly.", claim.id)
         blockingFeedback.isNotEmpty() ->

@@ -1,6 +1,7 @@
 package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
+import java.time.Instant
 import java.io.*
 import java.nio.channels.FileChannel
 import java.nio.file.*
@@ -29,7 +30,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 
     private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
         val format = input.readUTF()
-        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4"))
+        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5"))
         require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
         Role.entries.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
         var state = genesis
@@ -43,11 +44,15 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         }
         val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
             genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
-        val usage = if (format in setOf("breed-mission-3", "breed-mission-4")) input.usageRecords() else
+        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5")) input.usageRecords() else
             state.journal.filter { it.participant.role != Role.HUMAN }.map {
                 UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
             } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
                 it.runnerId, DispatchOutcome.UNCERTAIN) })
+        val quotaWait = if (format == "breed-mission-5" && input.readBoolean())
+            QuotaWait(input.readUTF(), Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()))
+        else null
+        require(quotaWait == null || claim == null)
         require(input.read() == -1)
         if (claim != null) {
             require(claim.revision in 0..state.revision)
@@ -61,7 +66,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
             }
             require(beforeStop.all { it.command is Command.SubmitFeedback })
         }
-        Snapshot(state, claim, usage)
+        Snapshot(state, claim, usage, quotaWait)
     }
 
     private fun write(snapshot: Snapshot) {
@@ -69,7 +74,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         try {
             FileOutputStream(temp.toFile()).use { stream ->
                 val output = DataOutputStream(BufferedOutputStream(stream))
-                output.writeUTF("breed-mission-4")
+                output.writeUTF("breed-mission-5")
                 output.writeUTF(genesis.mission)
                 output.writeInt(genesis.turnLimit)
                 Role.entries.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
@@ -86,6 +91,13 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
                     output.writeUTF(claim.participant.role.name); output.writeUTF(claim.runnerId)
                 }
                 output.usageRecords(snapshot.usage)
+                val quotaWait = snapshot.quotaWait
+                output.writeBoolean(quotaWait != null)
+                if (quotaWait != null) {
+                    output.writeUTF(quotaWait.dispatchId)
+                    output.writeLong(quotaWait.retryAt.epochSecond)
+                    output.writeInt(quotaWait.retryAt.nano)
+                }
                 output.flush(); stream.fd.sync()
             }
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

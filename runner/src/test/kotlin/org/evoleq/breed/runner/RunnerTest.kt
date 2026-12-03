@@ -4,6 +4,9 @@ import org.evoleq.breed.core.*
 import org.evoleq.breed.workflow.*
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 private val human = Participant("owner", Role.HUMAN)
 private val reviewer = Participant("reviewer", Role.REVIEWER)
@@ -206,6 +209,32 @@ private fun feedbackDuringDispatchIsDurable() = withStore { dir ->
     println("PASS feedbackDuringDispatchIsDurable")
 }
 
+private fun resumesAfterQuotaReset() = withStore { dir ->
+    val start = Instant.parse("2026-12-03T08:00:00Z")
+    val reset = start.plusSeconds(5 * 3600)
+    var calls = 0
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent {
+        calls++
+        if (calls == 1) throw QuotaDeferred(reset)
+        Command.Propose("Review candidate after quota reset")
+    })))
+    fun runnerAt(time: Instant) = Runner(FileMissionStore(dir, initial()), herd,
+        Clock.fixed(time, ZoneOffset.UTC))
+    val waiting = runnerAt(start).untilGate() as Tick.WaitingForQuota
+    val beforeReset = runnerAt(reset.minusSeconds(1))
+    check(beforeReset.output().next.kind == OutputKind.WAITING_FOR_QUOTA)
+    check(beforeReset.output().next.eventId == waiting.wait.dispatchId)
+    check(beforeReset.next() == waiting && calls == 1)
+    val afterReset = runnerAt(reset)
+    check((afterReset.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+    check(runnerAt(reset).next() is Tick.Gate && calls == 2)
+    val status = afterReset.status()
+    check(status.quotaWait == null)
+    check(status.usage.any { it.dispatchId == waiting.wait.dispatchId &&
+        it.outcome == DispatchOutcome.QUOTA_DEFERRED })
+    println("PASS resumesAfterQuotaReset")
+}
+
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("worker"))) {
         print("plan:" + System.`in`.bufferedReader().readText()); return
@@ -213,5 +242,6 @@ fun main(args: Array<String>) {
     restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput(); workspaceManagement(); usageAccounting()
     feedbackSurvivesHandoffAndBlocksApproval()
     feedbackDuringDispatchIsDurable()
-    println("All 9 runner scenarios passed.")
+    resumesAfterQuotaReset()
+    println("All 10 runner scenarios passed.")
 }

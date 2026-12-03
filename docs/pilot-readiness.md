@@ -14,7 +14,7 @@ Use one real provider adapter with authenticated execution, scoped permissions a
 
 ### Provider quota and scheduled resumption
 
-A provider quota response needs a durable waiting state with dispatch and workspace identity, the reported reset or retry time, and usage available so far. End the invocation and let a project-owned local scheduler wake it at or after that time. If the provider gives no retry time, use bounded backoff. Treat billing limits and exhausted context separately. Reconcile possibly executed effects before retrying. Test with an injected clock, process restart, and competing wake-ups. Provider integration and scheduled resumption are pending.
+The Runner accepts a typed quota deferral only when its adapter can establish that no task effects occurred. It persists the original dispatch ID and earliest retry time, records the dispatch outcome and available usage, then returns `WaitingForQuota`. If no future reset timestamp is available, the current fallback waits five minutes before allowing another attempt. The file store retains the wait across restarts. An external scheduler can read the deadline and invoke the mission again. Codex rejection classification and the scheduler are still pending. Billing limits, exhausted context, and uncertain effects need separate handling.
 
 ## P1: concurrent project evolution
 
