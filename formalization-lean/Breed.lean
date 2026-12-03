@@ -86,7 +86,7 @@ theorem implementation_requires_approval {s : State} (h : Reachable s)
   apply reachable_invariant h
   simp [p, requiresApproval, workRequiresApproval]
 
-/-- The project-defined verification boundary binds a receipt to the exact handover.
+/- The project-defined verification boundary binds a receipt to the exact handover.
     Numeric identifiers abstract repository, contract, handover and commit identity. -/
 namespace Verification
 structure Target where
