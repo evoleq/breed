@@ -1,0 +1,38 @@
+name: Publish Bees n Drones to Gradle Plugin Portal
+on:
+  push:
+    branches: [release/bees-n-drones-portal-alpha-1]
+permissions:
+  contents: read
+concurrency:
+  group: bees-n-drones-portal-alpha-1
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Validate plugin and publication
+        run: gradle --no-daemon -p gradle-plugin check publishPlugins --validate-only
+      - name: Submit the alpha to the Gradle Plugin Portal
+        env:
+          GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
+          GRADLE_PUBLISH_SECRET: ${{ secrets.GRADLE_PUBLISH_SECRET }}
+        shell: bash
+        run: |
+          if [[ -z "$GRADLE_PUBLISH_KEY" || -z "$GRADLE_PUBLISH_SECRET" ]]; then
+            echo "::error::Set GRADLE_PUBLISH_KEY and GRADLE_PUBLISH_SECRET in repository Actions secrets, then rerun this job."
+            exit 1
+          fi
+          gradle --no-daemon -p gradle-plugin publishPlugins
