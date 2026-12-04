@@ -79,6 +79,8 @@ A failed receipt returns to implementation with the failure available in the age
 
 Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. The host supplies the saved Codex CLI authentication. The implementation branch must already exist and be available for a worktree.
 
+Run `pilot CONFIG inventory` to list registered worktrees under the configured `workspaceRoot/project`. This command requires only `repository`, `workspaceRoot` and `project`. It lists entries by mission and participant and shows the registered path, HEAD, full branch ref and detached, locked and prunable flags. Paths are quoted and escaped on one line. A missing workspace root or a project with no matching registrations prints `No managed worktrees.` Inventory does not initialize mission state, provision checkouts or prune stale registrations.
+
 - `run` advances the mission to a gate, an external dependency, a quota wait or a blocked claim and exits.
 - `run-read-only` uses the normal mission transitions but asks Codex to use read-only mode for the invocation. Use it when retrying source evidence for an existing commit after reconciling and releasing the uncertain dispatch.
 - `status` reads the persisted handoff and reports the exact next action without invoking an agent.

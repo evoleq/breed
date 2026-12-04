@@ -24,6 +24,68 @@ fun main() {
         git("-c", "user.name=Breed Test", "-c", "user.email=breed@example.invalid", "commit", "-m", "baseline")
         git("branch", "feature/pilot")
         val commit = git("rev-parse", "HEAD")
+        run {
+            val rootName = "inventory root\nwith \"quotes\""
+            val root = directory.resolve(rootName)
+            val config = directory.resolve("inventory.properties")
+            Files.writeString(config, """
+                repository=source
+                workspaceRoot=inventory root\nwith "quotes"
+                project=sample
+            """.trimIndent())
+            fun inventory(): List<String> = mutableListOf<String>().apply {
+                pilot(listOf(config.toString(), "inventory"), emptyMap(), print = { add(it) })
+            }
+            check(inventory() == listOf("No managed worktrees."))
+            check(!Files.exists(root))
+            val branch = root.resolve("sample/z/implementor")
+            val detached = root.resolve("sample/a/reviewer")
+            val missing = root.resolve("sample/m/reviewer")
+            val replaced = root.resolve("sample/symlink/reviewer")
+            git("branch", "feature/inventory")
+            git("worktree", "add", branch.toString(), "feature/inventory")
+            git("worktree", "add", "--detach", detached.toString(), commit)
+            git("worktree", "lock", "--reason", "review in progress", detached.toString())
+            git("worktree", "add", "--detach", missing.toString(), commit)
+            check(missing.toFile().deleteRecursively())
+            git("worktree", "add", "--detach", root.resolve("other/a/reviewer").toString(), commit)
+            git("worktree", "add", "--detach", root.resolve("sample/unmanaged").toString(), commit)
+            git("worktree", "add", "--detach", replaced.toString(), commit)
+            check(replaced.parent.toFile().deleteRecursively())
+            Files.createSymbolicLink(replaced.parent, root.resolve("other/a"))
+            Files.writeString(branch.resolve("example.txt"), "preserve local edits")
+            git("-C", branch.toString(), "add", "example.txt")
+            fun snapshot() = Files.walk(directory).use { paths ->
+                paths.sorted().toList().associateWith { path ->
+                    when {
+                        Files.isSymbolicLink(path) -> Files.readSymbolicLink(path)
+                        Files.isRegularFile(path) -> Files.readAllBytes(path).toList()
+                        else -> null
+                    }
+                }
+            }
+            val before = snapshot()
+            val rows = inventory()
+            val prefix = root.toString().replace("\n", "\\n").replace("\"", "\\\"")
+            check(rows == listOf(
+                "mission=a participant=reviewer path=\"$prefix/sample/a/reviewer\" " +
+                    "HEAD=$commit branch=- detached=true locked=true prunable=false",
+                "mission=m participant=reviewer path=\"$prefix/sample/m/reviewer\" " +
+                    "HEAD=$commit branch=- detached=true locked=false prunable=true",
+                "mission=z participant=implementor path=\"$prefix/sample/z/implementor\" " +
+                    "HEAD=$commit branch=refs/heads/feature/inventory detached=false locked=false prunable=false"
+            ))
+            check(inventory() == rows)
+            check(snapshot() == before)
+            Files.createDirectory(directory.resolve("not-a-repository"))
+            Files.writeString(config, Files.readString(config)
+                .replace("repository=source", "repository=not-a-repository"))
+            val failure = runCatching { inventory() }.exceptionOrNull()
+            check(failure is IllegalStateException && failure.message?.contains("Git operation failed") == true) {
+                "Expected Git failure, got $failure"
+            }
+            println("PASS read-only pilot inventory")
+        }
         val executable = directory.resolve("codex-fixture")
         Files.writeString(executable, """
             #!/bin/sh

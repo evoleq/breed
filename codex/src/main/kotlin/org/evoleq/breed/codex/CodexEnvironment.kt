@@ -41,7 +41,7 @@ class CodexEnvironment(
                 "--sandbox", if (write) "workspace-write" else "read-only",
                 "--output-schema", schema.toString(), "-")
             return ProcessEnvironment(argv, workspace, environment, CodexCodec(model, instructions),
-                timeoutSeconds).report(task)
+                timeoutSeconds, maxBytes = 8 * 1024 * 1024).report(task)
         } finally {
             Files.deleteIfExists(schema)
         }
