@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG status|run|wake-at|resume-due|approve|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|wake-at|resume-due|approve|answer|feedback|disposition|verification|stop [arguments]"
     }
     val config = Path.of(args.first()).toAbsolutePath().normalize()
     val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
@@ -33,6 +33,19 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         "Missing pilot setting: $key"
     }
     fun path(key: String) = config.parent.resolve(value(key)).normalize()
+    val request = args.drop(2)
+    fun expect(count: Int) = require(request.size == count) { "Incorrect arguments for ${args[1]}" }
+    if (args[1] == "inventory") {
+        expect(0)
+        val entries = GitWorkspaces.inventory(path("repository"), path("workspaceRoot"), value("project"))
+        if (entries.isEmpty()) print("No managed worktrees.")
+        for ((key, git) in entries) {
+            print("mission=${key.mission} participant=${key.participant} path=${quotePath(git.path)} " +
+                "HEAD=${git.head ?: "-"} branch=${git.branch ?: "-"} " +
+                "detached=${git.detached} locked=${git.locked} prunable=${git.prunable}")
+        }
+        return
+    }
     val mission = value("mission")
     val owner = Participant("owner", Role.HUMAN)
     val reviewer = Participant("reviewer", Role.REVIEWER)
@@ -62,8 +75,6 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         }.report(task)
     }))
     val runner = Runner(store, herd, clock)
-    val request = args.drop(2)
-    fun expect(count: Int) = require(request.size == count) { "Incorrect arguments for ${args[1]}" }
     fun render(result: Transition) {
         check(result !is Transition.Rejected) { (result as Transition.Rejected).reason }
         print(runner.output().render())
@@ -103,4 +114,24 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         }
         else -> throw IllegalArgumentException("Unknown pilot command: ${args[1]}")
     }
+}
+
+private fun quotePath(path: Path): String = buildString {
+    append('"')
+    for (character in path.toString()) {
+        when (character) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (character.isISOControl() || character == '\u2028' || character == '\u2029') {
+                append("\\u")
+                append(character.code.toString(16).padStart(4, '0'))
+            } else {
+                append(character)
+            }
+        }
+    }
+    append('"')
 }
