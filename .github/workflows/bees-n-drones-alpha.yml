@@ -1,0 +1,54 @@
+name: Bees n Drones alpha
+on:
+  push:
+    branches: [release/bees-n-drones-alpha-1]
+permissions:
+  contents: read
+
+concurrency:
+  group: bees-n-drones-alpha-1
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - run: gradle --no-daemon -p gradle-plugin check publishAllPublicationsToExperimentRepository
+      - run: gradle --no-daemon -p examples/bees-n-drones -PbreedLocalRepository --configuration-cache writeBreedPilotConfig
+      - run: |
+          config=examples/bees-n-drones/build/breed/pilot.properties
+          diff -u <(printf '%s\n' project=breed-gradle-example mission=gradle-mcp-01 verificationContract=gradle-example-v1 runtimeDirectory=/var/lib/breed/state/breed-gradle-example/gradle-mcp-01) "$config"
+        shell: bash
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - run: gradle --no-daemon -p gradle-plugin publishAllPublicationsToGitHubPackagesRepository
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: gradle --no-daemon -p examples/bees-n-drones writeBreedPilotConfig
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
