@@ -56,8 +56,12 @@ internal fun workspaceManagement() {
         Files.writeString(a.git.path.resolve("example.txt"), "uncommitted")
         check(workspaces.readCode(next, selection).source == "second")
         check(workspaces.readCode(commit, selection).source == "initial")
-        check(runCatching { workspaces.readCode(next, selection.copy(lastLine = 2)) }.isFailure)
-        check(runCatching { workspaces.readCode(next, selection.copy(path = "../example.txt")) }.isFailure)
+        fun rejection(invalid: CodeSelection) =
+            checkNotNull(runCatching { workspaces.readCode(next, invalid) }.exceptionOrNull()).message.orEmpty()
+        check("WORKFLOW example.txt:1-2: candidate file has only 1 lines" in rejection(selection.copy(lastLine = 2)))
+        check("repository-relative path" in rejection(selection.copy(path = "../example.txt")))
+        check("at most 40 lines" in rejection(selection.copy(lastLine = 41)))
+        check("nonempty note" in rejection(selection.copy(note = "")))
         check(runCatching { workspaces.provision(implementor, Checkout.Detached(commit)) }.isFailure)
         check(runCatching { workspaces.provision(WorkspaceKey("demo", "T-2", "implementor"),
             Checkout.Branch("feature/ticket")) }.isFailure)

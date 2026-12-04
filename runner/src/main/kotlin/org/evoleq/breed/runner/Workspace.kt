@@ -139,17 +139,20 @@ class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
     }
 
     fun readCode(commit: String, selection: CodeSelection): CodeExcerpt {
-        require(selection.valid()) { "Invalid code selection" }
+        val context = "${selection.aspect} ${selection.path.take(512).map {
+            if (it.isISOControl()) ' ' else it
+        }.joinToString("")}:${selection.firstLine}-${selection.lastLine}"
+        selection.validationError()?.let { throw IllegalArgumentException("$context: $it") }
         verifyCommit(commit)
         val entry = call("--literal-pathspecs", "ls-tree", "--full-tree", commit, "--", selection.path)
             .substringBefore('	')
         require(entry.startsWith("100644 blob ") || entry.startsWith("100755 blob ")) {
-            "Code excerpt must refer to a regular file in the candidate commit"
+            "$context: code excerpt must refer to a regular file in the candidate commit"
         }
         val lines = call("show", "$commit:${selection.path}").removeSuffix("\n").lines()
-        require(selection.lastLine <= lines.size) { "Code selection outside the candidate file" }
+        require(selection.lastLine <= lines.size) { "$context: candidate file has only ${lines.size} lines" }
         return CodeExcerpt(selection, lines.subList(selection.firstLine - 1, selection.lastLine)
-            .joinToString("\n")).also { require(it.valid()) }
+            .joinToString("\n")).also { require(it.valid()) { "$context: source exceeds the excerpt limits" } }
     }
 
     fun provision(key: WorkspaceKey, checkout: Checkout): WorkspaceInfo {

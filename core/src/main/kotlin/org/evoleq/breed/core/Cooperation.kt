@@ -18,11 +18,18 @@ enum class CodeAspect { WORKFLOW, LOCAL_CONTRACT, BOUNDARY, TEST, TRADEOFF }
 
 data class CodeSelection(val path: String, val firstLine: Int, val lastLine: Int,
                          val aspect: CodeAspect, val note: String) {
-    fun valid(): Boolean = path.length in 1..512 && !path.startsWith("-") &&
-        path.split('/').all { it.isNotBlank() && it !in setOf(".", "..") } &&
-        path.none { it.isISOControl() || it == ':' || it == '\\' } &&
-        firstLine > 0 && lastLine >= firstLine && lastLine - firstLine < 40 &&
-        note.isNotBlank() && note.length <= 2048
+    fun valid(): Boolean = validationError() == null
+
+    fun validationError(): String? = when {
+        path.length !in 1..512 || path.startsWith("-") ||
+            path.split('/').any { it.isBlank() || it in setOf(".", "..") } ||
+            path.any { it.isISOControl() || it == ':' || it == '\\' } ->
+            "use an exact repository-relative path without a leading slash or ./ prefix"
+        firstLine <= 0 || lastLine < firstLine -> "use ascending, 1-based inclusive line numbers"
+        lastLine - firstLine >= 40 -> "select at most 40 lines"
+        note.isBlank() || note.length > 2048 -> "provide a nonempty note of at most 2048 characters"
+        else -> null
+    }
 }
 
 /** Source, selected by an agent and read from the evidence commit by a trusted boundary. */
