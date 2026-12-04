@@ -23,8 +23,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
-      - name: Validate plugin and publication
-        run: gradle --no-daemon -p gradle-plugin check publishPlugins --validate-only
+      - name: Build and validate plugin
+        run: gradle --no-daemon -p gradle-plugin check
       - name: Submit the alpha to the Gradle Plugin Portal
         env:
           GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
@@ -35,4 +35,5 @@ jobs:
             echo "::error::Set GRADLE_PUBLISH_KEY and GRADLE_PUBLISH_SECRET in repository Actions secrets, then rerun this job."
             exit 1
           fi
+          gradle --no-daemon -p gradle-plugin publishPlugins --validate-only
           gradle --no-daemon -p gradle-plugin publishPlugins
