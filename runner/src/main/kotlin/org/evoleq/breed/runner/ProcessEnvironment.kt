@@ -5,6 +5,8 @@ import org.evoleq.breed.workflow.Task
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.FutureTask
 
 /** Project-defined wire format. Model output is data, never an executable command line. */
@@ -50,23 +52,36 @@ class ProcessEnvironment(
                 process.descendants().use { children -> children.forEach { it.destroyForcibly() } }
                 process.destroyForcibly()
             }
-            fun drain(stream: java.io.InputStream): FutureTask<ByteArray> {
+            fun drain(stream: java.io.InputStream, channel: String): FutureTask<ByteArray> {
                 val future = FutureTask {
                     stream.use {
                         val bytes = it.readNBytes(maxBytes + 1)
-                        if (bytes.size > maxBytes) { kill(); error("Output limit") }
+                        if (bytes.size > maxBytes) {
+                            kill()
+                            throw ProcessFailed(detail = "Process $channel exceeded $maxBytes bytes")
+                        }
                         bytes
                     }
                 }
                 Thread(future, "breed-process-drain").apply { isDaemon = true; start() }
                 return future
             }
-            val stdout = drain(process.inputStream)
-            val stderr = drain(process.errorStream)
+            fun collect(stream: FutureTask<ByteArray>, channel: String): ByteArray =
+                try {
+                    stream.get(1, TimeUnit.SECONDS)
+                } catch (e: ExecutionException) {
+                    throw (e.cause as? ProcessFailed)
+                        ?: ProcessFailed(detail = "Could not read process $channel")
+                } catch (_: TimeoutException) {
+                    throw ProcessFailed(detail = "Timed out draining process $channel")
+                }
+            val stdout = drain(process.inputStream, "stdout")
+            val stderr = drain(process.errorStream, "stderr")
             try {
-                check(process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { "Process timeout" }
-                val out = stdout.get(1, TimeUnit.SECONDS)
-                stderr.get(1, TimeUnit.SECONDS)
+                if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS))
+                    throw ProcessFailed(detail = "Process exceeded ${timeoutSeconds}s")
+                val out = collect(stdout, "stdout")
+                collect(stderr, "stderr")
                 if (process.exitValue() != 0) codec.failed(process.exitValue(), out)
                 return codec.decodeReport(out)
             } finally {
