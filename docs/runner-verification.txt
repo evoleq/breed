@@ -1,0 +1,14 @@
+Local test run, 2026-12-02:
+Command: bash scripts/test-kotlin.sh
+Compiler: kotlinc-jvm 1.9.0; JDK 21
+PASS cooperationLifecycle
+PASS budgetAndRevocation
+PASS automaticHandoffs
+All 3 cooperation scenarios passed.
+PASS restartAndHandoffs
+PASS durableClaim
+PASS revokeDuringEffect
+PASS subprocess
+All 4 runner scenarios passed.
+The preceding remote commit 3f72d6e9 had a successful Kotlin Gradle job (143838784144) and a Lean setup failure (143838784509, missing lake-manifest.json). No proof failure or success was established by that run. This change adds an empty dependency manifest; Lean verification of the new commit remains pending.
+The four runner scenarios use deterministic test adapters and a real fixture subprocess, not live LLM agents, a multi-host deployment, or an OS sandbox.

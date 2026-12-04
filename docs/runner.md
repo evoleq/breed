@@ -1,0 +1,102 @@
+# Project-owned runners
+
+Breed supplies the runner implementation; the adopting project supplies the herd, trust policy, configuration and execution environments. The runner module has no dependency on GitHub, Jira, an LLM SDK or a central service. Each mission has its own persisted history. The reference protocol currently schedules one agent turn per mission at a time; it does not yet compose independently concurrent missions.
+
+## Embed the library
+
+In a Gradle composite build (see [integration](integration.md)), add `implementation("org.evoleq.breed:runner:0.1.0-SNAPSHOT")`. The library is not published yet. A project can wire its own agents as follows (the passed environments are implemented by the adopting project):
+
+```kotlin
+import org.evoleq.breed.core.*
+import org.evoleq.breed.runner.*
+import java.nio.file.Path
+
+fun missionRunner(
+    reviewerEnvironment: Environment,
+    implementorEnvironment: Environment
+): Runner {
+    val human = Participant("owner", Role.HUMAN)
+    val reviewer = Participant("reviewer", Role.REVIEWER)
+    val implementor = Participant("implementor", Role.IMPLEMENTOR)
+    val initial = Cooperation.start("example-42", listOf(human, reviewer, implementor))
+    val herd = Herd(
+        RunnerSpec("review", reviewer, reviewerEnvironment),
+        RunnerSpec("implement", implementor, implementorEnvironment)
+    )
+    return Runner(FileMissionStore(Path.of(".breed/runtime/example-42"), initial), herd)
+}
+```
+
+Call `runner.next()` to execute one turn, or `runner.untilGate()` to execute ordinary handoffs until a human gate, terminal phase or blocked/uncertain effect. `runner.status()` exposes the current state and claim. A trusted, separately authenticated human boundary submits the exact revision-bound decision using `runner.human(event)`. Reopen the runner with the same genesis and private runtime directory to continue. Protect the runtime directory from agent modifications and keep it out of version control.
+
+`local(Agent { task -> ... })` is useful for deterministic tests or trusted in-process adapters. `ProcessEnvironment` launches a configured executable with fixed argv, working directory, explicit environment, bounded input/output and process timeout. The project implements `TaskCodec` to serialize the task and parse the executable's result into a typed command. The fixture in RunnerTest exercises a real subprocess. The optional `codex` module supplies a CLI adapter described below. Never interpolate untrusted model output into a shell command or give an untrusted executable access to the mission store. Neither adapter is a sandbox; isolate credentials, filesystem and process trees externally. Timeout termination is best effort, not a guarantee of undoing effects or killing detached descendants. stderr is bounded/drained, not persisted as evidence.
+
+## Codex CLI adapter
+
+Add the optional `org.evoleq.breed:codex` module through the Breed composite build. Create a `CodexEnvironment` per role with an absolute CLI path and managed workspace path, an explicit environment containing the project's chosen authentication configuration, a pinned model, and project-owned instructions. The adapter starts one ephemeral `codex exec` turn with approval prompts disabled. Planning and review use read-only mode. Only the implementor's implementation phase uses workspace-write. The deploying project supplies the surrounding execution isolation and trusted project configuration.
+
+The adapter decodes JSONL, accepts a typed final reply after a completed turn, and records the available turn-level token counts as partial usage. Commands that grant human authority are excluded from the reply schema. The kernel still validates actor, phase, target and evidence. A failed or invalid reply retains the dispatch claim and records usage if present in the CLI output.
+
+The Codex exec error event exposes a message string. A text error alone cannot establish that a failed turn produced no effects. The adapter therefore keeps these cases in reconciliation. Runner-level quota waiting is tested using typed effect-free deferrals. The local pilot checks ChatGPT account rate limits before launching an agent. If the Codex bucket is exhausted, it defers before dispatching and uses the latest reset time across exhausted windows. At a scheduled retry the pilot checks again. An unavailable account snapshot leaves ordinary agent execution available. Ambiguous failures reported after agent launch still require reconciliation. Host scheduling remains pending. The subprocess fixture exercises the normal JVM process boundary without an authenticated or billable Codex call.
+
+## Claim and execution contract
+
+1. Atomically claim the current mission revision in the store.
+2. Execute outside the transaction using the selected environment.
+3. Validate the returned command against the original claim and cooperation state.
+4. Commit the accepted event and clear the claim in one transaction.
+5. On uncertain outcome, retain the claim. A second runner cannot silently re-execute it. Human revocation prevents acceptance of a late result but does not undo or immediately cancel external effects.
+
+FileMissionStore is a local-filesystem adapter: lock file, versioned binary journal, replay, fsync of the written file and atomic rename. It requires a private trusted directory and atomic-move support. Not a multi-host database, distributed consensus protocol, power-loss guarantee or protection against malicious same-user processes. UTF fields are limited by DataOutputStream.writeUTF (65,535 encoded bytes); large artifacts should be referenced, not embedded. Unknown/corrupt state fails closed. There is deliberately no auto-expiry of claims and no automatic recovery after an ambiguous effect; operator reconciliation and an authenticated recovery API are still needed.
+
+## Planned boundaries
+
+Docker, GitHub-hosted and self-hosted runners, and other CI systems can implement Environment or wrap a project-owned runner process. Remote dispatch needs a durable shared per-mission store and authenticated receipt protocol, not the local file lock. No central Breed service is required. A first optional Codex adapter is available. Use managedWorktree to attach the project’s workspace policy. Host scheduling remains pending. CLI entry points, Docker images and provider-specific CI receipt importers are future slices. Passing review currently means only that the reference protocol accepted a structurally valid evidence reference; it does not prove CI passed. No automatic merge/deploy. The current Lean model does not yet formalize claims, persistence or runtime effect semantics.
+
+## Output contract
+
+Use `runner.runWithOutput()` and render its structured result in the project's authorized output channel. See [explicit agent and runner output](output-contract.md) for questions, informational messages, approval targets, blockers, handovers and recovery after restart. Existing `untilGate()` remains the low-level execution API.
+
+## Managed workspaces
+
+Additional agent checkouts belong under a project-configured workspace root, grouped by project, mission and participant. See [workspace management](workspaces.md) for the Git worktree adapter and lifecycle limits.
+
+## Human-readable code review
+
+In addition to questions and status, require source-grounded code excerpts at handover and independent review, with an explicit `[CODE_REVIEW]` section before final approval. See [human-readable review evidence](human-readable-review.md). This is a normative contract; typed code-evidence enforcement and automatic extraction remain future implementation work.
+
+## Usage accounting
+
+The runner records consumption metadata separately from cooperation decisions, including unsuccessful dispatches. See [usage accounting](usage-accounting.md).
+
+## Verification receipts
+
+Pass an immutable `VerificationContract` to `Cooperation.start` to make handover wait for external verification. The project schedules its existing checks independently. Its authenticated verification boundary calls `runner.verified` with the verifier identity, stable delivery ID, repository, contract version, handover ID, full commit, outcome, execution environment and artifact reference. The caller establishes the receipt's authenticity. Breed checks scope and replay identity.
+
+A failed receipt returns to implementation with the failure available in the agent task. A passing receipt enables independent review. A new handover requires its own receipt, even if it uses the same commit. Final approval still belongs to the human. Missions started without a verification contract retain their existing flow.
+
+## Local pilot entry point
+
+Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. The host supplies the saved Codex CLI authentication. The implementation branch must already exist and be available for a worktree.
+
+Run `pilot CONFIG inventory` to list registered worktrees under the configured `workspaceRoot/project`. This command requires only `repository`, `workspaceRoot` and `project`. It lists entries by mission and participant and shows the registered path, HEAD, full branch ref and detached, locked and prunable flags. Paths are quoted and escaped on one line. A missing workspace root or a project with no matching registrations prints `No managed worktrees.` Inventory does not initialize mission state, provision checkouts or prune stale registrations.
+
+- `run` advances the mission to a gate, an external dependency, a quota wait or a blocked claim and exits.
+- `status` reads the persisted handoff and reports the exact next action without invoking an agent.
+- `wake-at` prints only the UTC time of a pending quota retry, if any. A host scheduler can call `resume-due` periodically. It exits without invoking Codex unless a saved quota wait is due. Competing invocations can consume that wait only once. The pilot command does not install a host scheduler.
+- `approve EVENT_ID TARGET_ID` and `answer EVENT_ID TEXT` enter human decisions. Use `feedback EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]` to record a human input and `disposition EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]` to record its resolution or explicit deferral. `stop EVENT_ID REASON` stops the mission.
+- `verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT` is a local operator import after authenticating the external verifier and checking the artifact. Use a private mission directory and restrict the command to the designated operator.
+
+### Host layout for a pilot mission
+
+Copy [pilot.properties](examples/pilot.properties) into a private directory on the pilot host. Keep `source`, `workspaces` and `runtime` on persistent storage. The worktree root must be separate from the source checkout. The host account that runs the pilot uses its own Codex CLI authentication. The config file references project-owned role instruction files and contains no credentials.
+
+Use `status` for the first check. It should report the initial reviewer turn without creating any agent worktree or contacting the provider. Run the existing verification independently on the exact candidate commit. The operator imports the result with `verification` after checking the artifact and its provenance.
+
+Run `resume-due` periodically under the same account and with the same config path. A host-local timer can invoke it while normal GitHub CI remains separate. It exits without starting a model turn when there is no due quota wait. Use a private deployment repository or a dedicated isolated environment if GitHub Actions will dispatch work to a self-hosted host.
+
+### GitHub Actions pilot dispatcher
+
+The manual **Breed Pilot** workflow targets the `solyton-breed` label and checks that the assigned runner is named `solyton`. The job runs from the default branch and uses the host-installed entry point at `~/.local/bin/breed-pilot` with `~/.config/breed/pilot.properties`. The runner account supplies the existing Codex authentication and persistent worktrees. The public job log reports only the invocation result. Mission output stays in `~/.local/state/breed/dispatch-reports` on the host.
+
+To check the wiring, dispatch `status` first. Use `run` for an explicitly authorized agent invocation. Use `resume-due` for a due wait or from the previously described host scheduler. Enable only trusted workflow revisions on the runner group. The dispatcher has no pull-request trigger and does not check out arbitrary workflow input as code.

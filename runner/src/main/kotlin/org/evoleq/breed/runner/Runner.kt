@@ -1,0 +1,207 @@
+package org.evoleq.breed.runner
+
+import org.evoleq.breed.core.*
+import org.evoleq.breed.workflow.*
+import java.time.Clock
+import java.time.Instant
+import java.util.UUID
+
+/** A project-supplied execution boundary; no provider or hosting assumptions. */
+data class AgentOutput(val command: Command, val messages: List<Message> = emptyList(),
+                       val usage: UsageReport = UsageReport(),
+                       val codeSelections: List<CodeSelection> = emptyList())
+
+fun interface Environment {
+    fun execute(task: Task): Command
+    fun report(task: Task): AgentOutput = AgentOutput(execute(task))
+}
+
+/** For adapters that return explicit informational messages alongside a command. */
+fun reporting(block: (Task) -> AgentOutput): Environment = object : Environment {
+    override fun execute(task: Task): Command = block(task).command
+    override fun report(task: Task): AgentOutput = block(task)
+}
+fun local(agent: Agent): Environment = Environment(agent::respond)
+
+data class RunnerSpec(val id: String, val participant: Participant, val environment: Environment) {
+    init { require(id.isNotBlank() && participant.role in setOf(Role.REVIEWER, Role.IMPLEMENTOR)) }
+}
+
+class Herd(vararg runners: RunnerSpec) {
+    private val byRole = runners.associateBy { it.participant.role }
+    init { require(byRole.size == runners.size && runners.map { it.id }.distinct().size == runners.size) }
+    fun runner(task: Task): RunnerSpec? = byRole[task.participant.role]?.takeIf { it.participant == task.participant }
+}
+
+data class Claim(val id: String, val revision: Long, val participant: Participant, val runnerId: String)
+/** An adapter may signal this only when it can establish that no task effects occurred. */
+class QuotaDeferred(val retryAt: Instant?, val usage: UsageReport = UsageReport()) : Exception()
+
+data class QuotaWait(val dispatchId: String, val retryAt: Instant)
+
+data class Snapshot(val state: Cooperation, val claim: Claim? = null,
+                    val usage: List<UsageRecord> = emptyList(), val quotaWait: QuotaWait? = null)
+data class Update<T>(val snapshot: Snapshot, val result: T)
+
+/** Atomic, durable transaction boundary. Never execute an agent inside a transaction. */
+interface MissionStore {
+    fun <T> transact(change: (Snapshot) -> Update<T>): T
+}
+
+sealed interface Tick {
+    data class Advanced(val state: Cooperation) : Tick
+    data class Gate(val state: Cooperation) : Tick
+    data class Pending(val claim: Claim) : Tick
+    data class WaitingForQuota(val wait: QuotaWait) : Tick
+    data class Blocked(val reason: String, val claim: Claim? = null) : Tick
+    data class Revoked(val state: Cooperation) : Tick
+}
+
+private sealed interface Dispatch {
+    data class Ready(val claim: Claim, val task: Task, val runner: RunnerSpec) : Dispatch
+    data class Idle(val tick: Tick) : Dispatch
+}
+
+/** One mission, one persisted claim at a time. Multiple projects need no shared service. */
+class Runner(private val store: MissionStore, private val herd: Herd,
+             private val clock: Clock = Clock.systemUTC()) {
+    fun next(): Tick = next(expectedWait = null)
+
+    private fun next(expectedWait: QuotaWait?): Tick {
+        val dispatch = store.transact<Dispatch> { snapshot ->
+            val state = snapshot.state
+            val task = state.task()
+            val active = snapshot.claim
+            val runner = task?.let(herd::runner)
+            val quotaWait = snapshot.quotaWait
+            when {
+                expectedWait != null && quotaWait != expectedWait -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
+                active != null -> Update(snapshot, Dispatch.Idle(Tick.Pending(active)))
+                task == null -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
+                quotaWait != null && clock.instant() < quotaWait.retryAt ->
+                    Update(snapshot, Dispatch.Idle(Tick.WaitingForQuota(quotaWait)))
+                runner == null -> Update(snapshot, Dispatch.Idle(Tick.Blocked("No configured runner for participant")))
+                else -> {
+                    val claim = Claim(UUID.randomUUID().toString(), task.revision, task.participant, runner.id)
+                    Update(snapshot.copy(claim = claim, quotaWait = null).recordUsage(claim, DispatchOutcome.STARTED),
+                        Dispatch.Ready(claim, task, runner))
+                }
+            }
+        }
+        if (dispatch is Dispatch.Idle) return dispatch.tick
+        dispatch as Dispatch.Ready
+        val claim = dispatch.claim
+        // The claim is committed before the effect. Failure is ambiguous, not a retry signal.
+        val report = try { dispatch.runner.environment.report(dispatch.task) }
+        catch (e: QuotaDeferred) {
+            return store.transact { snapshot ->
+                when {
+                    snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
+                    snapshot.state.phase == Phase.HALTED -> Update(
+                        snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, e.usage),
+                        Tick.Revoked(snapshot.state))
+                    else -> {
+                        val now = clock.instant()
+                        val retryAt = e.retryAt?.takeIf { it > now } ?: now.plusSeconds(300)
+                        val wait = QuotaWait(claim.id, retryAt)
+                        Update(snapshot.copy(claim = null, quotaWait = wait)
+                            .recordUsage(claim, DispatchOutcome.QUOTA_DEFERRED, e.usage),
+                            Tick.WaitingForQuota(wait))
+                    }
+                }
+            }
+        }
+        catch (e: Exception) {
+            if (e is InterruptedException) Thread.currentThread().interrupt()
+            return store.transact { snapshot ->
+                val updated = if (snapshot.claim == claim)
+                    snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN,
+                        (e as? ProcessFailed)?.usage ?: UsageReport()) else snapshot
+                val detail = (e as? ProcessFailed)?.message ?: e.javaClass.simpleName
+                Update(updated, Tick.Blocked("Execution outcome uncertain: $detail", claim))
+            }
+        }
+        return store.transact { snapshot ->
+            val state = snapshot.state
+            when {
+                snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
+                state.phase == Phase.HALTED -> Update(snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, report.usage), Tick.Revoked(state))
+                else -> when (val result = evolve(state, Event(state.mission, claim.id,
+                    state.revision, claim.participant, report.command, report.messages))) {
+                    is Transition.Applied -> Update(snapshot.copy(state = result.state, claim = null).recordUsage(claim, DispatchOutcome.APPLIED, report.usage), Tick.Advanced(result.state))
+                    is Transition.Rejected -> Update(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, report.usage), Tick.Blocked(result.reason, claim))
+                    is Transition.Duplicate -> Update(snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN, report.usage), Tick.Blocked("Unexpected duplicate completion", claim))
+                }
+            }
+        }
+    }
+
+    /** Ordinary handoffs need no user input. Return at a gate or uncertain effect. */
+    fun untilGate(): Tick {
+        while (true) {
+            val result = next()
+            if (result !is Tick.Advanced) return result
+        }
+    }
+
+    /** The caller must authenticate the human outside Breed. Never accept role claims from an agent. */
+    fun human(event: Event): Transition = store.transact { snapshot ->
+        val result = when {
+            event.participant.role != Role.HUMAN -> Transition.Rejected("Human boundary only")
+            snapshot.claim != null && event.command !is Command.Stop &&
+                event.command !is Command.SubmitFeedback -> Transition.Rejected("Effect in flight")
+            else -> evolve(snapshot.state, event)
+        }
+        Update(if (result is Transition.Applied) snapshot.copy(state = result.state,
+            quotaWait = snapshot.quotaWait.takeUnless { result.state.phase == Phase.HALTED })
+        else snapshot, result)
+    }
+
+    /** The authenticated operator confirms that the identified uncertain effect has ended and was inspected. */
+    fun releaseForRetry(operator: Participant, dispatchId: String): Boolean = store.transact { snapshot ->
+        val claim = snapshot.claim
+        val attempt = snapshot.usage.lastOrNull { it.dispatchId == dispatchId }
+        if (operator != snapshot.state.participants[Role.HUMAN] ||
+            claim?.id != dispatchId || snapshot.state.phase == Phase.HALTED ||
+            attempt?.outcome != DispatchOutcome.UNCERTAIN) {
+            Update(snapshot, false)
+        } else {
+            Update(snapshot.copy(claim = null)
+                .recordUsage(claim, DispatchOutcome.RECONCILED_RETRY, attempt.report), true)
+        }
+    }
+
+    /** Import from the project's authenticated verification boundary. The caller verifies the artifact. */
+    fun verified(verifier: Participant, eventId: String, receipt: VerificationReceipt): Transition =
+        store.transact { snapshot ->
+            val state = snapshot.state
+            val previous = state.journal.firstOrNull { it.id == eventId }
+            val result = if (verifier.role != Role.VERIFIER || (snapshot.claim != null && previous == null))
+                Transition.Rejected("Verification boundary unavailable")
+            else evolve(state, Event(state.mission, eventId, previous?.revision ?: state.revision,
+                verifier, Command.Verify(receipt)))
+            Update(if (result is Transition.Applied) snapshot.copy(state = result.state) else snapshot, result)
+        }
+
+    /** Structured output for the whole invocation, including intermediate handoffs. */
+    fun runWithOutput(): RunOutput {
+        val before = status().state.revision
+        val result = untilGate()
+        return status().output(afterRevision = before, result = result)
+    }
+
+    /** Scheduler entry point. The durable claim atomically consumes the exact wait being resumed. */
+    fun resumeDueQuota(): RunOutput? {
+        val status = status()
+        val wait = status.quotaWait ?: return null
+        if (clock.instant() < wait.retryAt) return null
+        val first = next(wait)
+        val result = if (first is Tick.Advanced) untilGate() else first
+        return this.status().output(afterRevision = status.state.revision, result = result)
+    }
+
+    /** Reconstruct visible messages and open action from durable state after a restart. */
+    fun output(afterRevision: Long = 0): RunOutput = status().output(afterRevision)
+
+    fun status(): Snapshot = store.transact { Update(it, it) }
+}

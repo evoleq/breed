@@ -1,0 +1,348 @@
+package org.evoleq.breed.runner
+
+import org.evoleq.breed.core.*
+import org.evoleq.breed.workflow.*
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+
+private val human = Participant("owner", Role.HUMAN)
+private val reviewer = Participant("reviewer", Role.REVIEWER)
+private val implementor = Participant("implementor", Role.IMPLEMENTOR)
+private fun initial() = Cooperation.start("demo", listOf(human, reviewer, implementor))
+private fun Runner.decide(command: Command) {
+    val s = status().state
+    check(human(Event(s.mission, "human-${s.revision}", s.revision, human, command)) is Transition.Applied)
+}
+private fun withStore(test: (Path) -> Unit) {
+    val dir = Files.createTempDirectory("breed-runner-test-")
+    try { test(dir) } finally { dir.toFile().deleteRecursively() }
+}
+
+private fun restartAndHandoffs() = withStore { dir ->
+    val evidence = Evidence("a".repeat(40), listOf("test:demo"))
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task -> when (task.phase) {
+        Phase.REVIEWER_PLAN -> Command.Propose("Review plan")
+        Phase.REVIEWER_DIALOGUE -> Command.Propose("Joint plan")
+        Phase.REVIEW -> Command.Review(evidence, true, "OK")
+        else -> error("unexpected phase")
+    } })), RunnerSpec("implement", implementor, local(Agent { task -> when (task.phase) {
+        Phase.IMPLEMENTOR_PLAN -> { check(task.reviewerPlan == null); Command.Propose("Implementation plan") }
+        Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(task.proposal!!.id)
+        Phase.IMPLEMENT -> if (task.answers.isEmpty()) Command.Ask("Unclear rule") else Command.Handover(evidence)
+        else -> error("unexpected phase")
+    } })))
+    fun reopen() = Runner(FileMissionStore(dir, initial()), herd)
+    var runner = reopen()
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+    runner = reopen(); runner.decide(Command.Approve(runner.status().state.reviewerPlan!!.id))
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.PLAN_GATE)
+    runner = reopen(); runner.decide(Command.Approve(runner.status().state.proposal!!.id))
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.QUESTION)
+    runner = reopen(); runner.decide(Command.Resolve("Use A"))
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.FINAL_GATE)
+    runner = reopen(); runner.decide(Command.Approve(runner.status().state.review!!.id))
+    check((reopen().untilGate() as Tick.Gate).state.phase == Phase.DONE)
+    println("PASS restartAndHandoffs")
+}
+
+private fun durableClaim() = withStore { dir ->
+    val store = FileMissionStore(dir, initial())
+    var executions = 0
+    lateinit var runner: Runner
+    val herd = Herd(RunnerSpec("review", reviewer, Environment {
+        executions++
+        check(Runner(FileMissionStore(dir, initial()), Herd()).next() is Tick.Pending)
+        error("uncertain external effect")
+    }))
+    runner = Runner(store, herd)
+    val failed = runner.next() as Tick.Blocked
+    val reopened = Runner(FileMissionStore(dir, initial()), herd)
+    check((reopened.next() as Tick.Pending).claim == failed.claim && executions == 1)
+    check(reopened.output().usage.single().outcome == DispatchOutcome.UNCERTAIN)
+    check(reopened.output().usage.single().report.coverage == UsageCoverage.UNKNOWN)
+    reopened.decide(Command.Stop("Withdraw"))
+    check(reopened.status().state.phase == Phase.HALTED)
+    println("PASS durableClaim")
+}
+
+private fun operatorCanReleaseOnlyAnUncertainDispatch() = withStore { dir ->
+    lateinit var runner: Runner
+    val herd = Herd(RunnerSpec("review", reviewer, Environment {
+        val active = checkNotNull(runner.status().claim)
+        check(!runner.releaseForRetry(human, active.id))
+        error("effect outcome unknown")
+    }))
+    runner = Runner(FileMissionStore(dir, initial()), herd)
+    val failed = runner.next() as Tick.Blocked
+    val id = checkNotNull(failed.claim).id
+    val reopened = Runner(FileMissionStore(dir, initial()), herd)
+    check(!reopened.releaseForRetry(reviewer, id))
+    check(!reopened.releaseForRetry(human, "different-dispatch"))
+    check(reopened.releaseForRetry(human, id))
+    check(!reopened.releaseForRetry(human, id))
+    val recovered = Runner(FileMissionStore(dir, initial()), herd).status()
+    check(recovered.claim == null && recovered.state.revision == 0L)
+    check(recovered.usage.single().outcome == DispatchOutcome.RECONCILED_RETRY)
+    println("PASS operatorCanReleaseOnlyAnUncertainDispatch")
+}
+
+private fun revokeDuringEffect() = withStore { dir ->
+    val store = FileMissionStore(dir, initial())
+    val herd = Herd(RunnerSpec("review", reviewer, Environment {
+        Runner(FileMissionStore(dir, initial()), Herd()).decide(Command.Stop("Withdraw"))
+        Command.Propose("Late result")
+    }))
+    val runner = Runner(store, herd)
+    check(runner.next() is Tick.Revoked)
+    check(runner.status().state.phase == Phase.HALTED && runner.status().claim == null)
+    check(runner.output().usage.single().outcome == DispatchOutcome.REVOKED)
+    println("PASS revokeDuringEffect")
+}
+
+private fun subprocess() = withStore { dir ->
+    val executable = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+    val cp = System.getProperty("java.class.path").split(java.io.File.pathSeparator)
+        .joinToString(java.io.File.pathSeparator) { Path.of(it).toAbsolutePath().toString() }
+    val codec = object : TaskCodec {
+        override fun encode(task: Task) = task.mission.toByteArray()
+        override fun decode(output: ByteArray) = Command.Propose(output.toString(Charsets.UTF_8))
+    }
+    val environment = ProcessEnvironment(listOf(executable, "-cp", cp, "org.evoleq.breed.runner.RunnerTestKt", "worker"),
+        dir, emptyMap(), codec, timeoutSeconds = 10)
+    val runner = Runner(FileMissionStore(dir, initial()), Herd(RunnerSpec("process", reviewer, environment)))
+    check((runner.next() as Tick.Advanced).state.reviewerPlan!!.text == "plan:demo")
+    val bounded = ProcessEnvironment(listOf(executable, "-cp", cp,
+        "org.evoleq.breed.runner.RunnerTestKt", "worker"), dir, emptyMap(), codec,
+        timeoutSeconds = 10, maxBytes = 8)
+    val failure = runCatching { bounded.report(checkNotNull(initial().task())) }.exceptionOrNull()
+    check(failure is ProcessFailed && failure.message == "Process stdout exceeded 8 bytes")
+    println("PASS subprocess")
+}
+
+private fun explicitOutput() = withStore { dir ->
+    val agent = reporting { AgentOutput(Command.Ask("Which domain rule applies?"),
+        listOf(Message(Role.HUMAN, "Sources checked."), Message(Role.IMPLEMENTOR, "Context for later."))) }
+    val herd = Herd(RunnerSpec("review", reviewer, agent))
+    val runner = Runner(FileMissionStore(dir, initial()), herd)
+    val report = runner.runWithOutput()
+    check(report.next.kind == OutputKind.QUESTION && report.next.requiresResponse)
+    check(report.next.to == Role.HUMAN)
+    check(report.notices.count { it.kind == OutputKind.MESSAGE } == 2)
+    check(report.render().contains("[QUESTION]") && report.render().contains("[MESSAGE]"))
+    val reopened = Runner(FileMissionStore(dir, initial()), herd)
+    check(reopened.output() == report)
+    check(reopened.output(report.revision).notices.isEmpty())
+    check(reopened.output(report.revision).next.requiresResponse)
+    reopened.decide(Command.Resolve("Rule A"))
+    val planRunner = Runner(FileMissionStore(dir, initial()),
+        Herd(RunnerSpec("review", reviewer, local(Agent { Command.Propose("Plan") }))))
+    val gate = planRunner.runWithOutput()
+    check(gate.next.kind == OutputKind.APPROVAL_REQUIRED && gate.next.targetId != null)
+    planRunner.decide(Command.Approve(gate.next.targetId!!))
+    check(planRunner.status().state.task()!!.messages.isEmpty())
+    val noAdapter = Runner(FileMissionStore(dir, initial()), Herd()).runWithOutput()
+    check(noAdapter.next.kind == OutputKind.BLOCKED && noAdapter.next.requiresResponse)
+    println("PASS explicitOutput")
+}
+
+private fun usageAccounting() = withStore { dir ->
+    val q = RequestUsage("r1", "fixture", "model-a", 1200, 300, 1500,
+        "0.5".toBigDecimal(), "fixture-credit", "receipt:r1")
+    val agent = reporting { AgentOutput(Command.Ask("Which rule?"),
+        usage = UsageReport(UsageCoverage.COMPLETE, listOf(q))) }
+    val runner = Runner(FileMissionStore(dir, initial()), Herd(RunnerSpec("review", reviewer, agent)))
+    val report = runner.runWithOutput()
+    check(report.next.kind == OutputKind.QUESTION)
+    check(report.usage.single().outcome == DispatchOutcome.APPLIED)
+    check(report.usage.single().report.requests.single() == q)
+    check(report.render().contains("[USAGE]") && report.render().contains("total=1500"))
+    val reopened = Runner(FileMissionStore(dir, initial()), Herd())
+    check(reopened.output() == report)
+    reopened.decide(Command.Resolve("Rule A"))
+    val bad = reporting { AgentOutput(Command.Approve("not-authorized"),
+        usage = UsageReport(UsageCoverage.PARTIAL, listOf(q.copy(requestId = "r2", credits = null, creditUnit = null)))) }
+    val rejected = Runner(FileMissionStore(dir, initial()), Herd(RunnerSpec("review", reviewer, bad))).runWithOutput()
+    check(rejected.next.kind == OutputKind.BLOCKED)
+    check(rejected.usage.last().outcome == DispatchOutcome.REJECTED)
+    check(rejected.usage.knownUsage().single { it.unit == "total_tokens" }.amount == "3000".toBigDecimal())
+    check(rejected.usage.knownUsage().single { it.unit == "credits:fixture-credit" }.amount == "0.5".toBigDecimal())
+    check(rejected.render().contains("credits=unknown"))
+    check((report.usage + report.usage).knownUsage() == report.usage.knownUsage())
+    check((report.usage + rejected.usage.last().copy(report = UsageReport(UsageCoverage.COMPLETE,
+        listOf(q.copy(totalTokens = 1700))))).conflictingReceipts() == 1)
+    println("PASS usageAccounting")
+}
+
+private fun feedbackSurvivesHandoffAndBlocksApproval() = withStore { dir ->
+    val evidence = Evidence("a".repeat(40), listOf("test:export"))
+    val feedbackId = "human-2"
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task -> when (task.phase) {
+        Phase.REVIEWER_PLAN -> Command.Propose("Check export")
+        Phase.REVIEWER_DIALOGUE -> Command.Propose("Review export on candidate")
+        Phase.REVIEW -> {
+            check(task.feedback.single().id == feedbackId)
+            check(task.feedback.single().status == FeedbackStatus.ACKNOWLEDGED)
+            Command.Review(evidence, true, "Export tested under an alternate hypothesis")
+        }
+        else -> error("unexpected phase")
+    } })), RunnerSpec("implement", implementor, local(Agent { task -> when (task.phase) {
+        Phase.IMPLEMENTOR_PLAN -> Command.Propose("Investigate export")
+        Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(task.proposal!!.id)
+        Phase.IMPLEMENT -> if (task.feedback.single().status == FeedbackStatus.OPEN)
+            Command.AddressFeedback(feedbackId, FeedbackStatus.ACKNOWLEDGED, "Will check role assignment")
+        else Command.Handover(evidence)
+        else -> error("unexpected phase")
+    } })))
+    fun reopen() = Runner(FileMissionStore(dir, initial()), herd)
+    val runner = reopen()
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+    runner.decide(Command.Approve(runner.status().state.reviewerPlan!!.id))
+    runner.decide(Command.SubmitFeedback(FeedbackKind.HYPOTHESIS, Role.IMPLEMENTOR,
+        Phase.FINAL_GATE, "Export is disabled because the auction role was not assigned"))
+    check((reopen().untilGate() as Tick.Gate).state.phase == Phase.PLAN_GATE)
+    runner.decide(Command.Approve(runner.status().state.proposal!!.id))
+    check((runner.untilGate() as Tick.Gate).state.phase == Phase.FINAL_GATE)
+    val restarted = reopen()
+    val state = restarted.status().state
+    check(restarted.output().next.kind == OutputKind.HUMAN_FEEDBACK)
+    val reviewId = checkNotNull(state.review).id
+    val prematureApproval = Event(state.mission, "premature", state.revision, human,
+        Command.Approve(reviewId))
+    check(restarted.human(prematureApproval) is Transition.Rejected)
+    restarted.decide(Command.AddressFeedback(feedbackId, FeedbackStatus.DEFERRED, "Separate follow-up"))
+    restarted.decide(Command.Approve(reviewId))
+    check(reopen().status().state.phase == Phase.DONE)
+    println("PASS feedbackSurvivesHandoffAndBlocksApproval")
+}
+
+private fun feedbackDuringDispatchIsDurable() = withStore { dir ->
+    lateinit var runner: Runner
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task ->
+        check(task.feedback.isEmpty())
+        runner.decide(Command.SubmitFeedback(FeedbackKind.QUESTION, Role.REVIEWER,
+            Phase.INITIAL_GATE, "Does this plan cover the permissions setup?"))
+        check(runner.status().claim != null)
+        Command.Propose("Review the existing export scenario")
+    })))
+    runner = Runner(FileMissionStore(dir, initial()), herd)
+    check(runner.next() is Tick.Advanced)
+    val reopened = Runner(FileMissionStore(dir, initial()), herd)
+    val state = reopened.status().state
+    check(state.phase == Phase.INITIAL_GATE && state.feedback.values.single().pending)
+    check(reopened.output().next.kind == OutputKind.HUMAN_FEEDBACK)
+    println("PASS feedbackDuringDispatchIsDurable")
+}
+
+private fun resumesAfterQuotaReset() = withStore { dir ->
+    val start = Instant.parse("2026-12-03T08:00:00Z")
+    val reset = start.plusSeconds(5 * 3600)
+    var calls = 0
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent {
+        calls++
+        if (calls == 1) throw QuotaDeferred(reset)
+        Command.Propose("Review candidate after quota reset")
+    })))
+    fun runnerAt(time: Instant) = Runner(FileMissionStore(dir, initial()), herd,
+        Clock.fixed(time, ZoneOffset.UTC))
+    val waiting = runnerAt(start).untilGate() as Tick.WaitingForQuota
+    val beforeReset = runnerAt(reset.minusSeconds(1))
+    check(beforeReset.output().next.kind == OutputKind.WAITING_FOR_QUOTA)
+    check(beforeReset.output().next.eventId == waiting.wait.dispatchId)
+    check(beforeReset.next() == waiting && calls == 1)
+    val afterReset = runnerAt(reset)
+    check((afterReset.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+    check(runnerAt(reset).next() is Tick.Gate && calls == 2)
+    val status = afterReset.status()
+    check(status.quotaWait == null)
+    check(status.usage.any { it.dispatchId == waiting.wait.dispatchId &&
+        it.outcome == DispatchOutcome.QUOTA_DEFERRED })
+    println("PASS resumesAfterQuotaReset")
+}
+
+private fun verificationBindsContractAndCandidate() = withStore { dir ->
+    val contract = VerificationContract("breed", "verify-v1", "local-verifier", requireCodeReview = true)
+    fun evidence(commit: String, description: String) = Evidence(commit, listOf(description),
+        CodeAspect.entries.map { aspect -> CodeExcerpt(
+            CodeSelection("example.kt", 1, 1, aspect, description), "val export = true") })
+    val first = evidence("a".repeat(40), "export")
+    val corrected = evidence("b".repeat(40), "export corrected")
+    val genesis = Cooperation.start("verification", listOf(human, reviewer, implementor),
+        verificationContract = contract)
+    val herd = Herd(RunnerSpec("review", reviewer, local(Agent { task -> when (task.phase) {
+        Phase.REVIEWER_PLAN -> Command.Propose("Independently review export")
+        Phase.REVIEWER_DIALOGUE -> Command.Propose("Check export behavior on the tested commit")
+        Phase.REVIEW -> {
+            check(task.verification?.passed == true)
+            Command.Review(corrected, true, "Export behavior and code checked")
+        }
+        else -> error("unexpected reviewer phase")
+    } })), RunnerSpec("implement", implementor, local(Agent { task -> when (task.phase) {
+        Phase.IMPLEMENTOR_PLAN -> Command.Propose("Implement export")
+        Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(checkNotNull(task.proposal).id)
+        Phase.IMPLEMENT -> {
+            val receipt = task.verification
+            if (receipt == null) Command.Handover(first)
+            else {
+                check(!receipt.passed && receipt.commit == first.commit)
+                Command.Handover(corrected)
+            }
+        }
+        else -> error("unexpected implementor phase")
+    } })))
+    fun reopen() = Runner(FileMissionStore(dir, genesis), herd)
+    fun approvePlan() {
+        val runner = reopen()
+        check((runner.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+        runner.decide(Command.Approve(checkNotNull(runner.status().state.reviewerPlan).id))
+        check((runner.untilGate() as Tick.Gate).state.phase == Phase.PLAN_GATE)
+        runner.decide(Command.Approve(checkNotNull(runner.status().state.proposal).id))
+    }
+    approvePlan()
+    val pending = (reopen().untilGate() as Tick.Gate).state
+    check(pending.phase == Phase.VERIFICATION && pending.task() == null)
+    val runner = reopen()
+    check(runner.output().next.kind == OutputKind.VERIFICATION)
+    val failed = VerificationReceipt(contract.repository, contract.id, checkNotNull(pending.handoverId),
+        first.commit, false, "local test runner", "artifacts/export-failure.xml")
+    check(runner.verified(contract.verifier, "wrong-contract", failed.copy(contractId = "other")) is Transition.Rejected)
+    check(runner.verified(contract.verifier, "wrong-commit", failed.copy(commit = corrected.commit)) is Transition.Rejected)
+    check(runner.verified(human, "wrong-actor", failed) is Transition.Rejected)
+    check(runner.verified(contract.verifier, "failed", failed) is Transition.Applied)
+    val candidate = (reopen().untilGate() as Tick.Gate).state
+    check(candidate.phase == Phase.VERIFICATION && candidate.handover == corrected)
+    check(runner.verified(contract.verifier, "old-candidate", failed.copy(passed = true)) is Transition.Rejected)
+    val verified = failed.copy(handoverId = checkNotNull(candidate.handoverId), commit = corrected.commit,
+        passed = true, artifact = "artifacts/export-pass.xml")
+    check(runner.verified(contract.verifier, "passed", verified) is Transition.Applied)
+    check(reopen().verified(contract.verifier, "passed", verified) is Transition.Duplicate)
+    val awaitingReview = reopen().status().state
+    check(evolve(awaitingReview, Event(awaitingReview.mission, "review-without-code",
+        awaitingReview.revision, reviewer, Command.Review(corrected.copy(code = emptyList()),
+            true, "Missing source excerpts"))) is Transition.Rejected)
+    val reviewed = (reopen().untilGate() as Tick.Gate).state
+    check(reviewed.phase == Phase.FINAL_GATE)
+    val output = reopen().output(afterRevision = reviewed.revision)
+    check(output.codeReview.map { it.from }.toSet() == setOf(Role.IMPLEMENTOR, Role.REVIEWER))
+    val rendered = output.render()
+    check(rendered.contains("1  val export = true"))
+    check(rendered.indexOf("[CODE_REVIEW]") in 0 until rendered.indexOf("[APPROVAL_REQUIRED]"))
+    runner.decide(Command.Approve(checkNotNull(reviewed.review).id))
+    check(reopen().status().state.phase == Phase.DONE)
+    println("PASS verificationBindsContractAndCandidate")
+}
+
+fun main(args: Array<String>) {
+    if (args.contentEquals(arrayOf("worker"))) {
+        print("plan:" + System.`in`.bufferedReader().readText()); return
+    }
+    restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput(); workspaceManagement(); usageAccounting()
+    feedbackSurvivesHandoffAndBlocksApproval()
+    feedbackDuringDispatchIsDurable()
+    resumesAfterQuotaReset()
+    verificationBindsContractAndCandidate()
+    operatorCanReleaseOnlyAnUncertainDispatch()
+    println("All 12 runner scenarios passed.")
+}
