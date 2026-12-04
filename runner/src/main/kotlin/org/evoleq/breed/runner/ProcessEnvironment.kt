@@ -15,7 +15,8 @@ interface TaskCodec {
     fun failed(exitCode: Int, output: ByteArray): Nothing = throw ProcessFailed()
 }
 
-class ProcessFailed(val usage: UsageReport = UsageReport()) : Exception("Process failed")
+class ProcessFailed(val usage: UsageReport = UsageReport(),
+                    detail: String = "Process failed") : Exception(detail)
 
 /**
  * Local subprocess adapter for a trusted executable/bridge. Fixed argv, explicit cwd

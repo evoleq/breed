@@ -68,6 +68,27 @@ private fun durableClaim() = withStore { dir ->
     println("PASS durableClaim")
 }
 
+private fun operatorCanReleaseOnlyAnUncertainDispatch() = withStore { dir ->
+    lateinit var runner: Runner
+    val herd = Herd(RunnerSpec("review", reviewer, Environment {
+        val active = checkNotNull(runner.status().claim)
+        check(!runner.releaseForRetry(human, active.id))
+        error("effect outcome unknown")
+    }))
+    runner = Runner(FileMissionStore(dir, initial()), herd)
+    val failed = runner.next() as Tick.Blocked
+    val id = checkNotNull(failed.claim).id
+    val reopened = Runner(FileMissionStore(dir, initial()), herd)
+    check(!reopened.releaseForRetry(reviewer, id))
+    check(!reopened.releaseForRetry(human, "different-dispatch"))
+    check(reopened.releaseForRetry(human, id))
+    check(!reopened.releaseForRetry(human, id))
+    val recovered = Runner(FileMissionStore(dir, initial()), herd).status()
+    check(recovered.claim == null && recovered.state.revision == 0L)
+    check(recovered.usage.single().outcome == DispatchOutcome.RECONCILED_RETRY)
+    println("PASS operatorCanReleaseOnlyAnUncertainDispatch")
+}
+
 private fun revokeDuringEffect() = withStore { dir ->
     val store = FileMissionStore(dir, initial())
     val herd = Herd(RunnerSpec("review", reviewer, Environment {
@@ -317,5 +338,6 @@ fun main(args: Array<String>) {
     feedbackDuringDispatchIsDurable()
     resumesAfterQuotaReset()
     verificationBindsContractAndCandidate()
-    println("All 11 runner scenarios passed.")
+    operatorCanReleaseOnlyAnUncertainDispatch()
+    println("All 12 runner scenarios passed.")
 }

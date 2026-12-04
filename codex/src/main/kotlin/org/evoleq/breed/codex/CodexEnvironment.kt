@@ -114,18 +114,19 @@ internal class CodexCodec(private val model: String, private val instructions: S
             }
             return AgentOutput(command, messages, usage, selections)
         } catch (_: IllegalArgumentException) {
-            throw ProcessFailed(usage)
+            throw ProcessFailed(usage, "Codex did not return a valid Breed reply")
         } catch (_: IllegalStateException) {
-            throw ProcessFailed(usage)
+            throw ProcessFailed(usage, "Codex did not return a valid Breed reply")
         } catch (_: NoSuchElementException) {
-            throw ProcessFailed(usage)
+            throw ProcessFailed(usage, "Codex did not return a valid Breed reply")
         }
     }
 
     override fun failed(exitCode: Int, output: ByteArray): Nothing {
         // The CLI error stream can contain plain text or describe a failed turn after tool calls.
         // Leave the claim for reconciliation unless an adapter can prove it was safe to retry.
-        throw ProcessFailed(runCatching { usage(events(output)) }.getOrDefault(UsageReport()))
+        throw ProcessFailed(runCatching { usage(events(output)) }.getOrDefault(UsageReport()),
+            "Codex exited with code $exitCode")
     }
 
     private fun events(output: ByteArray): List<JsonObject> =

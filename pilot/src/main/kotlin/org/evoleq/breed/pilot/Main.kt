@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG status|run|wake-at|resume-due|approve|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG status|run|wake-at|resume-due|release-for-retry|approve|answer|feedback|disposition|verification|stop [arguments]"
     }
     val config = Path.of(args.first()).toAbsolutePath().normalize()
     val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
@@ -79,6 +79,11 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         "run" -> { expect(0); print(runner.runWithOutput().render()) }
         "wake-at" -> { expect(0); runner.status().quotaWait?.let { print(it.retryAt.toString()) } }
         "resume-due" -> { expect(0); runner.resumeDueQuota()?.let { print(it.render()) } }
+        "release-for-retry" -> {
+            expect(1)
+            check(runner.releaseForRetry(owner, request[0])) { "No matching uncertain dispatch to release" }
+            print(runner.output().render())
+        }
         "approve" -> { expect(2); decide(Command.Approve(request[1])) }
         "answer" -> { expect(2); decide(Command.Resolve(request[1])) }
         "stop" -> { expect(2); decide(Command.Stop(request[1])) }

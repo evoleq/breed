@@ -196,7 +196,7 @@ fun managedWorktree(
     val report = environment(workspace.git.path).report(task)
     if (report.codeSelections.isEmpty()) report else {
         try {
-            require(report.codeSelections.size <= 10)
+            require(report.codeSelections.size <= 10) { "Too many code selections" }
             val command = when (val input = report.command) {
                 is Command.Handover -> input.copy(evidence = input.evidence.copy(
                     code = report.codeSelections.map { workspaces.readCode(input.evidence.commit, it) }))
@@ -205,10 +205,10 @@ fun managedWorktree(
                 else -> error("Code selections require a handover or review")
             }
             report.copy(command = command, codeSelections = emptyList())
-        } catch (_: IllegalArgumentException) {
-            throw ProcessFailed(report.usage)
-        } catch (_: IllegalStateException) {
-            throw ProcessFailed(report.usage)
+        } catch (e: IllegalArgumentException) {
+            throw ProcessFailed(report.usage, "Invalid source evidence: ${e.message.orEmpty()}")
+        } catch (e: IllegalStateException) {
+            throw ProcessFailed(report.usage, "Source evidence unavailable: ${e.message.orEmpty()}")
         }
     }
 }

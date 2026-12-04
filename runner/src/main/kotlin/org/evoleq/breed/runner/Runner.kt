@@ -117,7 +117,8 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                 val updated = if (snapshot.claim == claim)
                     snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN,
                         (e as? ProcessFailed)?.usage ?: UsageReport()) else snapshot
-                Update(updated, Tick.Blocked("Execution outcome uncertain: ${e.javaClass.simpleName}", claim))
+                val detail = (e as? ProcessFailed)?.message ?: e.javaClass.simpleName
+                Update(updated, Tick.Blocked("Execution outcome uncertain: $detail", claim))
             }
         }
         return store.transact { snapshot ->
@@ -154,6 +155,20 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         Update(if (result is Transition.Applied) snapshot.copy(state = result.state,
             quotaWait = snapshot.quotaWait.takeUnless { result.state.phase == Phase.HALTED })
         else snapshot, result)
+    }
+
+    /** The authenticated operator confirms that the identified uncertain effect has ended and was inspected. */
+    fun releaseForRetry(operator: Participant, dispatchId: String): Boolean = store.transact { snapshot ->
+        val claim = snapshot.claim
+        val attempt = snapshot.usage.lastOrNull { it.dispatchId == dispatchId }
+        if (operator != snapshot.state.participants[Role.HUMAN] ||
+            claim?.id != dispatchId || snapshot.state.phase == Phase.HALTED ||
+            attempt?.outcome != DispatchOutcome.UNCERTAIN) {
+            Update(snapshot, false)
+        } else {
+            Update(snapshot.copy(claim = null)
+                .recordUsage(claim, DispatchOutcome.RECONCILED_RETRY, attempt.report), true)
+        }
     }
 
     /** Import from the project's authenticated verification boundary. The caller verifies the artifact. */

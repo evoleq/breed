@@ -4,7 +4,7 @@ import org.evoleq.breed.core.Role
 import java.math.BigDecimal
 
 enum class UsageCoverage { UNKNOWN, PARTIAL, COMPLETE }
-enum class DispatchOutcome { STARTED, APPLIED, REJECTED, REVOKED, UNCERTAIN, HISTORICAL, QUOTA_DEFERRED }
+enum class DispatchOutcome { STARTED, APPLIED, REJECTED, REVOKED, UNCERTAIN, HISTORICAL, QUOTA_DEFERRED, RECONCILED_RETRY }
 
 /** Provider-returned or independently measured request metadata, not model prose.
  * Null means unavailable, including for totalTokens. Cached/reasoning counts may
