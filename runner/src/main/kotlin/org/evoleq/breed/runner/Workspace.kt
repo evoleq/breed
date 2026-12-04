@@ -4,32 +4,49 @@ import org.evoleq.breed.core.*
 import org.evoleq.breed.workflow.Task
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+
+private val workspaceIdentifier = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+private fun validWorkspaceIdentifier(segment: String): Boolean =
+    segment.matches(workspaceIdentifier) && !segment.endsWith(".")
 
 /** Identifiers are path segments, never arbitrary paths or Git arguments. */
 data class WorkspaceKey(val project: String, val mission: String, val participant: String) {
     init {
-        require(listOf(project, mission, participant).all {
-            it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) && !it.endsWith(".")
-        }) { "Invalid workspace identifier" }
+        require(listOf(project, mission, participant).all(::validWorkspaceIdentifier)) {
+            "Invalid workspace identifier"
+        }
     }
 }
 
 /** A host-local, project-configured root. No global orchestration service. */
-class WorkspaceLayout(root: Path) {
-    val root: Path = Files.createDirectories(root).toRealPath()
+class WorkspaceLayout internal constructor(root: Path, create: Boolean) {
+    constructor(root: Path) : this(root, create = true)
 
-    fun path(key: WorkspaceKey): Path {
-        var current = root
-        for (segment in listOf(key.project, key.mission, key.participant)) {
-            current = current.resolve(segment)
-            require(!Files.isSymbolicLink(current)) { "Symlink in workspace path" }
-            require(!Files.exists(current, NOFOLLOW_LINKS) || Files.isDirectory(current, NOFOLLOW_LINKS)) {
-                "Non-directory workspace path"
-            }
+    val root: Path = (if (create) Files.createDirectories(root) else root).toRealPath()
+
+    init {
+        require(Files.isDirectory(this.root)) { "Workspace root must be a directory" }
+    }
+
+    fun path(key: WorkspaceKey): Path =
+        child(child(projectPath(key.project), key.mission), key.participant)
+
+    internal fun projectPath(project: String): Path {
+        require(validWorkspaceIdentifier(project)) { "Invalid workspace identifier" }
+        return child(root, project)
+    }
+
+    private fun child(parent: Path, segment: String): Path {
+        val path = parent.resolve(segment)
+        require(!Files.isSymbolicLink(path)) { "Symlink in workspace path" }
+        require(!Files.exists(path, NOFOLLOW_LINKS) || Files.isDirectory(path, NOFOLLOW_LINKS)) {
+            "Non-directory workspace path"
         }
-        return current
+        return path
     }
 }
 
@@ -89,15 +106,32 @@ class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
 
     /** Registered worktrees under this root; outside checkouts remain untouched. */
     fun inventory(project: String): List<WorkspaceInfo> {
-        val projectRoot = layout.path(WorkspaceKey(project, "inventory", "placeholder")).parent.parent
+        val projectRoot = layout.projectPath(project)
         return allWorktrees().mapNotNull { item ->
             val p = item.path.toAbsolutePath().normalize()
             if (!p.startsWith(projectRoot)) return@mapNotNull null
             val relative = projectRoot.relativize(p)
             if (relative.nameCount != 2) return@mapNotNull null
-            val key = runCatching { WorkspaceKey(project, relative.getName(0).toString(),
-                relative.getName(1).toString()) }.getOrNull() ?: return@mapNotNull null
+            val key = try {
+                WorkspaceKey(project, relative.getName(0).toString(), relative.getName(1).toString())
+                    .also { layout.path(it) }
+            } catch (_: IllegalArgumentException) {
+                return@mapNotNull null
+            }
             WorkspaceInfo(key, item)
+        }.sortedWith(compareBy({ it.key.mission }, { it.key.participant }, { it.git.path.toString() }))
+    }
+
+    companion object {
+        /** Inspect a configured root without creating it. */
+        fun inventory(repository: Path, workspaceRoot: Path, project: String): List<WorkspaceInfo> {
+            require(validWorkspaceIdentifier(project)) { "Invalid workspace identifier" }
+            val layout = try {
+                WorkspaceLayout(workspaceRoot, create = false)
+            } catch (_: NoSuchFileException) {
+                return emptyList()
+            }
+            return GitWorkspaces(repository, layout).inventory(project)
         }
     }
 
