@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG inventory|status|run|wake-at|resume-due|release-for-retry|approve|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|release-for-retry|approve|answer|feedback|disposition|verification|stop [arguments]"
     }
     val config = Path.of(args.first()).toAbsolutePath().normalize()
     val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
@@ -71,7 +71,8 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         managedWorktree(value("project"), workspaces, { Checkout.Branch(value("implementationBranch")) }
         ) { workspace ->
             CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(path("implementorInstructions")), checkAccountQuota = true)
+                model, Files.readString(path("implementorInstructions")), checkAccountQuota = true,
+                readOnly = args[1] == "run-read-only")
         }.report(task)
     }))
     val runner = Runner(store, herd, clock)
@@ -87,7 +88,7 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     }
     when (args[1]) {
         "status" -> { expect(0); print(runner.output().render()) }
-        "run" -> { expect(0); print(runner.runWithOutput().render()) }
+        "run", "run-read-only" -> { expect(0); print(runner.runWithOutput().render()) }
         "wake-at" -> { expect(0); runner.status().quotaWait?.let { print(it.retryAt.toString()) } }
         "resume-due" -> { expect(0); runner.resumeDueQuota()?.let { print(it.render()) } }
         "release-for-retry" -> {

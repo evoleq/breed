@@ -51,6 +51,11 @@ private fun subprocessDispatch() {
         val usage = runner.status().usage.last().report.requests.single()
         check(usage.inputTokens == 800L && usage.outputTokens == 50L && usage.totalTokens == null)
         check(usage.model == "fixture-model")
+        val handoverAdapter = CodexEnvironment(executable, directory, emptyMap(), "fixture-model",
+            "Prepare source evidence for the existing commit", readOnly = true)
+        val implementationTask = checkNotNull(initial.task()).copy(
+            participant = implementor, phase = Phase.IMPLEMENT)
+        check(handoverAdapter.report(implementationTask).command is Command.Propose)
     } finally {
         directory.toFile().deleteRecursively()
     }
