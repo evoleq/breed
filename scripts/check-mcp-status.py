@@ -36,7 +36,7 @@ def initialize(url):
             break
         except HTTPError:
             raise
-        except URLError:
+        except (URLError, ConnectionError, TimeoutError):
             if time.monotonic() >= deadline:
                 raise
             time.sleep(0.5)
