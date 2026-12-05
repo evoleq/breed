@@ -34,6 +34,9 @@ Kotlin scenarios are executable without external dependencies. Gradle and Lean v
 
 See [pilot entry point](docs/runner.md#local-pilot-entry-point) to inspect, run or resume a persisted mission from the command line.
 
+The [Bees ’n’ Drones MCP pilot](docs/bees-n-drones-mcp.md) lets IntelliJ agents
+read the same mission status from a local Breed container.
+
 ## Adopt in another project
 
 See [project integration](docs/integration.md). Breed is a library, not a central service. Project-specific prompts, roles, approvals, configuration, CI, credentials and execution environments remain with the adopting project. The current slice can be included as a Gradle composite build; published modules and a language-independent CLI are planned, not available releases.

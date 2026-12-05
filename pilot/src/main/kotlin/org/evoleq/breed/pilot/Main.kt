@@ -5,7 +5,6 @@ import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Properties
 import java.time.Clock
 import kotlin.system.exitProcess
 
@@ -27,17 +26,12 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     require(args.size >= 2) {
         "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|release-for-retry|approve|answer|feedback|disposition|verification|stop [arguments]"
     }
-    val config = Path.of(args.first()).toAbsolutePath().normalize()
-    val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
-    fun value(key: String) = requireNotNull(settings.getProperty(key)?.takeIf(String::isNotBlank)) {
-        "Missing pilot setting: $key"
-    }
-    fun path(key: String) = config.parent.resolve(value(key)).normalize()
+    val config = PilotConfiguration.load(Path.of(args.first()))
     val request = args.drop(2)
     fun expect(count: Int) = require(request.size == count) { "Incorrect arguments for ${args[1]}" }
     if (args[1] == "inventory") {
         expect(0)
-        val entries = GitWorkspaces.inventory(path("repository"), path("workspaceRoot"), value("project"))
+        val entries = GitWorkspaces.inventory(config.path("repository"), config.path("workspaceRoot"), config.project)
         if (entries.isEmpty()) print("No managed worktrees.")
         for ((key, git) in entries) {
             print("mission=${key.mission} participant=${key.participant} path=${quotePath(git.path)} " +
@@ -46,32 +40,30 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         }
         return
     }
-    val mission = value("mission")
-    val owner = Participant("owner", Role.HUMAN)
-    val reviewer = Participant("reviewer", Role.REVIEWER)
-    val implementor = Participant("implementor", Role.IMPLEMENTOR)
-    val contract = VerificationContract(value("project"), value("verificationContract"),
-        verifierId = "verifier", requireCodeReview = true)
-    val genesis = Cooperation.start(mission, listOf(owner, reviewer, implementor),
-        verificationContract = contract)
-    val store = FileMissionStore(path("runtimeDirectory"), genesis)
+    val genesis = config.initialCooperation()
+    val mission = genesis.mission
+    val owner = genesis.participants.getValue(Role.HUMAN)
+    val reviewer = genesis.participants.getValue(Role.REVIEWER)
+    val implementor = genesis.participants.getValue(Role.IMPLEMENTOR)
+    val contract = checkNotNull(genesis.verificationContract)
+    val store = FileMissionStore(config.runtimeDirectory, genesis)
     val workspaces by lazy {
-        GitWorkspaces(path("repository"), WorkspaceLayout(path("workspaceRoot")))
+        GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
     }
-    val model = value("model")
+    val model = config.value("model")
     val authEnvironment = hostEnvironment.filterKeys { it in setOf("HOME", "PATH", "CODEX_HOME") }
     val herd = Herd(RunnerSpec("codex-review", reviewer, reporting { task ->
-        managedWorktree(value("project"), workspaces,
-            { Checkout.Detached(it.handover?.commit ?: value("baseCommit")) }
+        managedWorktree(config.project, workspaces,
+            { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
         ) { workspace ->
-            CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(path("reviewerInstructions")), checkAccountQuota = true)
+            CodexEnvironment(config.path("codexExecutable"), workspace, authEnvironment,
+                model, Files.readString(config.path("reviewerInstructions")), checkAccountQuota = true)
         }.report(task)
     }), RunnerSpec("codex-implement", implementor, reporting { task ->
-        managedWorktree(value("project"), workspaces, { Checkout.Branch(value("implementationBranch")) }
+        managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
         ) { workspace ->
-            CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(path("implementorInstructions")), checkAccountQuota = true,
+            CodexEnvironment(config.path("codexExecutable"), workspace, authEnvironment,
+                model, Files.readString(config.path("implementorInstructions")), checkAccountQuota = true,
                 readOnly = args[1] == "run-read-only")
         }.report(task)
     }))

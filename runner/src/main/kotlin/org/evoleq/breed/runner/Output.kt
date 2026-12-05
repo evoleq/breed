@@ -88,10 +88,34 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
         }
         listOf(commandNotice) + e.messages.map { Notice(OutputKind.MESSAGE, from, it.to, it.text, e.id) }
     }
+    val next = nextNotice(result)
+    val codeReview = s.journal.filter { it.id == s.handoverId || it.id == s.review?.id }
+        .flatMap { event ->
+            val evidence = when (val command = event.command) {
+                is Command.Handover -> command.evidence
+                is Command.Review -> command.evidence
+                else -> return@flatMap emptyList()
+            }
+            evidence.code.map { excerpt ->
+                val selection = excerpt.selection
+                val lines = excerpt.source.lineSequence().mapIndexed { index, text ->
+                    "${selection.firstLine + index}  $text"
+                }.joinToString("\n")
+                Notice(OutputKind.CODE_REVIEW, event.participant.role, Role.HUMAN,
+                    "${selection.aspect} · ${evidence.commit}:${selection.path}:" +
+                        "${selection.firstLine}–${selection.lastLine}\n${selection.note}\n$lines", event.id)
+            }
+        }
+    return RunOutput(s.mission, s.revision, s.phase, notices, next, usage, codeReview)
+}
+
+/** Current action without projecting journal history, source excerpts or usage. */
+fun Snapshot.nextNotice(result: Tick? = null): Notice {
+    val s = state
     fun approval(id: String?, text: String) = Notice(OutputKind.APPROVAL_REQUIRED, null, Role.HUMAN, text,
         targetId = id, requiresResponse = true)
     val blockingFeedback = s.feedbackBlockingApproval()
-    val next = when {
+    return when {
         s.phase == Phase.HALTED -> Notice(OutputKind.HALTED, null, null,
             if (claim == null) "Cooperation stopped." else "Cooperation stopped; external effect still requires reconciliation.")
         s.phase == Phase.DONE -> Notice(OutputKind.DONE, null, null, "Cooperation complete.")
@@ -119,22 +143,4 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
             else -> Notice(OutputKind.STATUS, null, s.phase.actor, "Next agent turn: ${s.phase}")
         }
     }
-    val codeReview = s.journal.filter { it.id == s.handoverId || it.id == s.review?.id }
-        .flatMap { event ->
-            val evidence = when (val command = event.command) {
-                is Command.Handover -> command.evidence
-                is Command.Review -> command.evidence
-                else -> return@flatMap emptyList()
-            }
-            evidence.code.map { excerpt ->
-                val selection = excerpt.selection
-                val lines = excerpt.source.lineSequence().mapIndexed { index, text ->
-                    "${selection.firstLine + index}  $text"
-                }.joinToString("\n")
-                Notice(OutputKind.CODE_REVIEW, event.participant.role, Role.HUMAN,
-                    "${selection.aspect} · ${evidence.commit}:${selection.path}:" +
-                        "${selection.firstLine}–${selection.lastLine}\n${selection.note}\n$lines", event.id)
-            }
-        }
-    return RunOutput(s.mission, s.revision, s.phase, notices, next, usage, codeReview)
 }

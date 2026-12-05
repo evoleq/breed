@@ -25,3 +25,44 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: formalization-lean
+  mcp-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Generate configuration from the Gradle plugin
+        run: |
+          gradle --no-daemon -p gradle-plugin check publishAllPublicationsToExperimentRepository
+          gradle --no-daemon -p examples/bees-n-drones -PbreedLocalRepository writeBreedPilotConfig
+      - name: Check MCP status through Compose
+        run: |
+          docker compose up --build -d
+          python3 scripts/check-mcp-status.py
+      - name: Record a test event in the same journal
+        run: |
+          docker compose exec -T breed sh -ec '
+            config=$(mktemp)
+            cat /config/pilot.properties > "$config"
+            printf "\nmodel=fixture\n" >> "$config"
+            exec java -cp "/opt/breed/lib/*" org.evoleq.breed.pilot.MainKt "$config" stop ci-stop "Compose persistence fixture"
+          '
+          python3 scripts/check-mcp-status.py --revision 1 --phase HALTED --next HALTED
+      - name: Check the recorded revision after replacing the container
+        run: |
+          docker compose up --no-build --force-recreate -d
+          python3 scripts/check-mcp-status.py --revision 1 --phase HALTED --next HALTED
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Remove the disposable CI project
+        if: always()
+        run: docker compose down --volumes

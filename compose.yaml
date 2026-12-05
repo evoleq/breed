@@ -1,0 +1,24 @@
+services:
+  breed:
+    build: .
+    image: ${BREED_MCP_IMAGE:-breed-mcp:dev}
+    init: true
+    ports:
+      - "127.0.0.1:8740:8740"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,nosuid,nodev,noexec
+    volumes:
+      - type: bind
+        source: ${BREED_PILOT_CONFIG:-./examples/bees-n-drones/build/breed/pilot.properties}
+        target: /config/pilot.properties
+        read_only: true
+        bind:
+          create_host_path: false
+      - breed-data:/var/lib/breed
+
+volumes:
+  breed-data:
