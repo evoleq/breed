@@ -1,0 +1,80 @@
+name: Verify Breed MCP with Compose
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Registry tag for the verified image on the alpha release branch
+        type: string
+        required: false
+        default: ''
+jobs:
+  mcp-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Generate configuration from the Gradle plugin
+        run: |
+          gradle --no-daemon -p gradle-plugin check publishAllPublicationsToExperimentRepository
+          gradle --no-daemon -p examples/bees-n-drones -PbreedLocalRepository writeBreedPilotConfig
+      - name: Check MCP status through Compose
+        run: |
+          docker compose up --build -d
+          python3 scripts/check-mcp-status.py
+      - name: Record a test event in the same journal
+        run: |
+          docker compose exec -T breed sh -ec '
+            config=$(mktemp)
+            cat /config/pilot.properties > "$config"
+            printf "\nmodel=fixture\n" >> "$config"
+            exec java -cp "/opt/breed/lib/*" org.evoleq.breed.pilot.MainKt "$config" stop ci-stop "Compose persistence fixture"
+          '
+          python3 scripts/check-mcp-status.py --revision 1 --phase HALTED --next HALTED
+      - name: Check the recorded revision after replacing the container
+        run: |
+          docker compose up --no-build --force-recreate -d
+          python3 scripts/check-mcp-status.py --revision 1 --phase HALTED --next HALTED
+      - name: Publish and pull back the verified image
+        if: inputs.image != ''
+        env:
+          BREED_RELEASE_IMAGE: ${{ inputs.image }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/breed-ghcr.XXXXXXXX")"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          if docker manifest inspect "$BREED_RELEASE_IMAGE" >/dev/null 2>&1; then
+            echo "::error::Release tag already exists. Inspect it before publishing again."
+            exit 1
+          fi
+          expected_id=$(docker image inspect --format '{{.Id}}' breed-mcp:dev)
+          docker image tag breed-mcp:dev "$BREED_RELEASE_IMAGE"
+          docker image push "$BREED_RELEASE_IMAGE"
+          docker image rm "$BREED_RELEASE_IMAGE"
+          docker image pull "$BREED_RELEASE_IMAGE"
+          test "$(docker image inspect --format '{{.Id}}' "$BREED_RELEASE_IMAGE")" = "$expected_id"
+          image_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BREED_RELEASE_IMAGE")
+          printf 'Verified registry image: %s\n' "$image_digest"
+          printf 'Verified registry image: `%s`\n' "$image_digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check Gradle Plugin Portal availability
+        if: always() && inputs.image != ''
+        run: |
+          marker='https://plugins.gradle.org/m2/org/evoleq/bees/n/drones/org.evoleq.bees.n.drones.gradle.plugin/0.1.0-alpha.1/org.evoleq.bees.n.drones.gradle.plugin-0.1.0-alpha.1.pom'
+          status=$(curl --silent --show-error --location --proto-redir '=https' --max-time 25 --output /dev/null --write-out '%{http_code}' "$marker") || status=unreachable
+          printf 'Gradle Plugin Portal marker: %s\n' "$status"
+          printf 'Gradle Plugin Portal marker: %s\n' "$status" >> "$GITHUB_STEP_SUMMARY"
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Remove the disposable CI project
+        if: always()
+        run: docker compose down --volumes

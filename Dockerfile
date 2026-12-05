@@ -10,6 +10,7 @@ COPY mcp mcp
 RUN gradle --no-daemon :mcp:installDist
 
 FROM eclipse-temurin:21-jre
+LABEL org.opencontainers.image.source="https://github.com/evoleq/breed"
 RUN groupadd --gid 10001 breed \
     && useradd --uid 10001 --gid breed breed \
     && install -d -m 0700 -o breed -g breed /var/lib/breed/state

@@ -29,6 +29,15 @@ and a dedicated writable volume. This pilot serves local native clients and
 rejects browser origins. Remote access and tools that dispatch agents or
 record decisions need a separate authorization design.
 
+## Use the alpha image
+
+The alpha release workflow publishes `ghcr.io/evoleq/breed:0.1.0-alpha.1` after
+the Compose verification and checks the registry download. Use the same
+Compose file with `BREED_MCP_IMAGE` pointing to the release tag or its digest.
+When starting from a registry image, select the image and start without a
+local build. The generated pilot configuration and its state volume are the
+same as in the build-based setup.
+
 ## Build verification
 
 The Compose job in **Verify Breed** resolves the versioned plugin from a
