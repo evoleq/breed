@@ -15,6 +15,10 @@ case "$PWD" in
     */implementor) role=IMPLEMENTOR ;;
     *) exit 1 ;;
 esac
+printf '%s\n' "$@" | grep -Fxq 'default_permissions="breed"'
+printf '%s\n' "$@" | grep -Fxq 'permissions.breed.extends=":read-only"'
+printf '%s\n' "$@" | grep -Fq '"/var/lib/breed/state/breed-gradle-example/gradle-mcp-01"="deny"'
+printf '%s\n' "$@" | grep -Fq '"/var/lib/breed-codex/auth.json"="deny"'
 task=$(cat)
 printf '%s\n' "$task" | grep -qx "Role: $role"
 case "$task" in

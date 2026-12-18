@@ -45,7 +45,9 @@ Breed pilot to the same Compose project as the MCP status service. Use the same
 Docker context, Compose project name and `BREED_PILOT_CONFIG` for both. They
 open the same `breed-data` volume. The pilot has separate volumes for its Git
 checkout, worktrees and Codex login. It uses a trusted Linux Codex executable
-from `BREED_PILOT_CODEX_EXECUTABLE`.
+from `BREED_PILOT_CODEX_EXECUTABLE` that supports named permission profiles.
+The role sandbox denies shell access to the mission journal and the Codex
+credential file.
 
 Set `BREED_PILOT_EXECUTION_DIR` to a directory with `execution.properties`
 and the two project-owned role instructions. Keep the Gradle-generated file
@@ -76,8 +78,13 @@ ChatGPT login. The command below uses the sandbox interface of Codex 0.172.0.
 ```sh
 compose=(docker compose -p breed-example -f compose.yaml -f compose.pilot.yaml)
 "${compose[@]}" build pilot
-"${compose[@]}" run --rm -T --entrypoint /usr/local/bin/codex pilot \
-  sandbox -P :read-only -- /bin/true
+"${compose[@]}" run --rm -T --entrypoint /bin/sh pilot -es <<'SH'
+probe=$(mktemp)
+printf 'breed-sandbox-probe\n' > "$probe"
+codex -c 'permissions.probe.extends=":read-only"' \
+  -c "permissions.probe.filesystem={\"$probe\"=\"deny\"}" \
+  sandbox -P probe -- /bin/sh -ec '! grep -Fxq breed-sandbox-probe "$1"' sh "$probe"
+SH
 ```
 
 If the kernel or Docker's security policy prevents the sandbox from starting,

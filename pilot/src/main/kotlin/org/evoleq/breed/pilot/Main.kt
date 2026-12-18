@@ -53,19 +53,25 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     }
     val model = config.value("model")
     val authEnvironment = hostEnvironment.filterKeys { it in setOf("HOME", "PATH", "CODEX_HOME") }
+    val protectedPaths = if (executionFile == null) emptyList() else {
+        val codexHome = authEnvironment["CODEX_HOME"]?.let(Path::of)
+            ?: authEnvironment["HOME"]?.let { Path.of(it).resolve(".codex") }
+        listOfNotNull(config.runtimeDirectory, codexHome?.normalize()?.resolve("auth.json"))
+    }
     val herd = Herd(RunnerSpec("codex-review", reviewer, reporting { task ->
         managedWorktree(config.project, workspaces,
             { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
         ) { workspace ->
             CodexEnvironment(config.path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(config.path("reviewerInstructions")), checkAccountQuota = true)
+                model, Files.readString(config.path("reviewerInstructions")), checkAccountQuota = true,
+                protectedPaths = protectedPaths)
         }.report(task)
     }), RunnerSpec("codex-implement", implementor, reporting { task ->
         managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
         ) { workspace ->
             CodexEnvironment(config.path("codexExecutable"), workspace, authEnvironment,
                 model, Files.readString(config.path("implementorInstructions")), checkAccountQuota = true,
-                readOnly = args[1] == "run-read-only")
+                readOnly = args[1] == "run-read-only", protectedPaths = protectedPaths)
         }.report(task)
     }))
     val runner = Runner(store, herd, clock)
