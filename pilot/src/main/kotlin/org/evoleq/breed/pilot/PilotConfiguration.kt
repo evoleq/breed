@@ -30,10 +30,35 @@ class PilotConfiguration private constructor(private val directory: Path, privat
     internal fun path(key: String): Path = directory.resolve(value(key)).normalize()
 
     companion object {
-        fun load(file: Path): PilotConfiguration {
+        private val executionPaths = setOf(
+            "repository", "workspaceRoot", "codexExecutable", "reviewerInstructions", "implementorInstructions"
+        )
+        private val executionKeys = executionPaths + setOf("baseCommit", "implementationBranch", "model")
+
+        fun load(file: Path, executionFile: Path? = null): PilotConfiguration {
             val config = file.toAbsolutePath().normalize()
-            val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
+            val settings = read(config)
+            if (executionFile != null) {
+                val execution = config.parent.resolve(executionFile).normalize()
+                val overrides = read(execution)
+                val keys = overrides.stringPropertyNames()
+                val unknownKeys = keys - executionKeys
+                require(unknownKeys.isEmpty()) {
+                    "Unsupported execution settings: ${unknownKeys.sorted().joinToString()}"
+                }
+                for (key in keys) {
+                    val value = overrides.getProperty(key)
+                    require(value.isNotBlank()) { "Empty execution setting: $key" }
+                    val resolved = if (key in executionPaths) execution.parent.resolve(value).normalize().toString()
+                        else value
+                    settings.setProperty(key, resolved)
+                }
+            }
             return PilotConfiguration(config.parent, settings)
+        }
+
+        private fun read(path: Path): Properties = Properties().apply {
+            Files.newBufferedReader(path).use(::load)
         }
     }
 }

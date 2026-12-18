@@ -30,19 +30,49 @@ jobs:
         run: |
           docker compose up --build -d
           python3 scripts/check-mcp-status.py
-      - name: Record a test event in the same journal
+      - name: Check local handoffs and their shared MCP journal
+        shell: bash
         run: |
-          docker compose exec -T breed sh -ec '
-            config=$(mktemp)
-            cat /config/pilot.properties > "$config"
-            printf "\nmodel=fixture\n" >> "$config"
-            exec java -cp "/opt/breed/lib/*" org.evoleq.breed.pilot.MainKt "$config" stop ci-stop "Compose persistence fixture"
-          '
-          python3 scripts/check-mcp-status.py --revision 1 --phase HALTED --next HALTED
-      - name: Check the recorded revision after replacing the container
-        run: |
+          execution_dir=$(mktemp -d)
+          chmod 755 "$execution_dir"
+          export BREED_PILOT_CONFIG="$PWD/examples/bees-n-drones/build/breed/pilot.properties"
+          export BREED_PILOT_EXECUTION_DIR="$execution_dir"
+          export BREED_PILOT_CODEX_EXECUTABLE="$execution_dir/codex"
+          install -m 755 scripts/fixtures/codex-cooperation.sh "$BREED_PILOT_CODEX_EXECUTABLE"
+          compose=(docker compose -f compose.yaml -f compose.pilot.yaml)
+          trap '"${compose[@]}" down --volumes' EXIT
+          "${compose[@]}" build pilot
+          base=$("${compose[@]}" run --rm -T --entrypoint /bin/sh pilot -ec '
+            test -w "$CODEX_HOME"
+            git init -q source
+            git -C source -c user.name=Breed -c user.email=ci@example.invalid \
+              commit -q --allow-empty -m "Compose fixture"
+            git -C source branch pilot/fixture
+            git -C source rev-parse HEAD
+          ')
+          cat > "$execution_dir/execution.properties" <<EOF
+          repository=/var/lib/breed-work/source
+          workspaceRoot=/var/lib/breed-work/worktrees
+          baseCommit=$base
+          implementationBranch=pilot/fixture
+          codexExecutable=/usr/local/bin/codex
+          model=fixture
+          reviewerInstructions=reviewer.md
+          implementorInstructions=implementor.md
+          EOF
+          printf 'Fixture reviewer\n' > "$execution_dir/reviewer.md"
+          printf 'Fixture implementor\n' > "$execution_dir/implementor.md"
+          pilot=("${compose[@]}" run --rm -T pilot /config/pilot.properties)
+          "${pilot[@]}" run-read-only | tee "$execution_dir/reviewer.txt"
+          python3 scripts/check-mcp-status.py --revision 1 --phase INITIAL_GATE --next APPROVAL_REQUIRED
+          target=$(sed -nE 's/^\[APPROVAL_REQUIRED\] to=HUMAN target=([^ ]+) .*$/\1/p' "$execution_dir/reviewer.txt")
+          test -n "$target"
+          "${pilot[@]}" approve ci-reviewer-plan "$target"
+          "${pilot[@]}" run-read-only
+          python3 scripts/check-mcp-status.py --revision 4 --phase QUESTION --next QUESTION
+          "${pilot[@]}" stop ci-stop "Compose persistence fixture"
           docker compose up --no-build --force-recreate -d
-          python3 scripts/check-mcp-status.py --revision 1 --phase HALTED --next HALTED
+          python3 scripts/check-mcp-status.py --revision 5 --phase HALTED --next HALTED
       - name: Publish and pull back the verified image
         if: inputs.image != ''
         env:

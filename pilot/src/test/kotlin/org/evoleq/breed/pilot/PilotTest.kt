@@ -98,7 +98,16 @@ fun main() {
                 echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":35}}}}'
                 exit 0
             fi
-            /bin/grep -q 'Mission: pilot-fixture'
+            task=$(/bin/cat)
+            printf '%s\n' "${'$'}task" | /bin/grep -q 'Mission: pilot-fixture'
+            if printf '%s\n' "${'$'}task" | /bin/grep -q 'Phase: REVIEWER_DIALOGUE'; then
+                /bin/cat <<'JSONL'
+            {"type":"thread.started","thread_id":"pilot-dialogue"}
+            {"type":"item.completed","item":{"type":"agent_message","text":"{\"command\":\"ASK\",\"text\":\"Which change is in scope?\",\"messages\":[],\"codeSelections\":[]}"}}
+            {"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}
+            JSONL
+                exit 0
+            fi
             /bin/cat <<'JSONL'
             {"type":"thread.started","thread_id":"pilot-fixture"}
             {"type":"turn.started"}
@@ -107,25 +116,33 @@ fun main() {
             JSONL
         """.trimIndent())
         check(executable.toFile().setExecutable(true))
-        Files.writeString(directory.resolve("review.md"), "Inspect the project independently")
-        Files.writeString(directory.resolve("implement.md"), "Implement the approved project plan")
+        val executionDirectory = Files.createDirectory(directory.resolve("runner"))
+        Files.writeString(executionDirectory.resolve("review.md"), "Inspect the project independently")
+        Files.writeString(executionDirectory.resolve("implement.md"), "Implement the approved project plan")
         val config = directory.resolve("mission.properties")
         Files.writeString(config, """
             mission=pilot-fixture
             project=sample
-            repository=source
-            workspaceRoot=workspaces
             runtimeDirectory=state
-            model=fixture-model
-            codexExecutable=codex-fixture
             verificationContract=sample-v1
+        """.trimIndent())
+        val executionFile = executionDirectory.resolve("execution.properties")
+        Files.writeString(executionFile, """
+            repository=../source
+            workspaceRoot=../workspaces
+            model=fixture-model
+            codexExecutable=../codex-fixture
             baseCommit=$commit
             implementationBranch=feature/pilot
             reviewerInstructions=review.md
             implementorInstructions=implement.md
         """.trimIndent())
+        val invalidExecutionFile = executionDirectory.resolve("invalid.properties")
+        Files.writeString(invalidExecutionFile, "mission=some-other-mission")
+        check(runCatching { PilotConfiguration.load(config, invalidExecutionFile) }.isFailure)
+        val environment = mapOf("BREED_PILOT_EXECUTION_CONFIG" to "runner/execution.properties")
         fun invoke(vararg args: String): String = buildString {
-            pilot(listOf(config.toString(), *args), emptyMap(), print = { appendLine(it) })
+            pilot(listOf(config.toString(), *args), environment, print = { appendLine(it) })
         }
         check(invoke("status").contains("Next agent turn: REVIEWER_PLAN"))
         check(!Files.exists(directory.resolve("workspaces")))
@@ -143,7 +160,7 @@ fun main() {
         check(deferred.next() is Tick.WaitingForQuota)
         check(invoke("wake-at").trim() == reset.toString())
         fun resumeAt(time: Instant) = buildString {
-            pilot(listOf(config.toString(), "resume-due"), emptyMap(), { appendLine(it) },
+            pilot(listOf(config.toString(), "resume-due"), environment, { appendLine(it) },
                 Clock.fixed(time, ZoneOffset.UTC))
         }
         check(resumeAt(reset.minusSeconds(1)).isEmpty())
@@ -157,7 +174,16 @@ fun main() {
         check(invoke("approve", "right-approval", target).contains("Next agent turn: IMPLEMENTOR_PLAN"))
         check(invoke("status").contains("Next agent turn: IMPLEMENTOR_PLAN"))
         check(Files.isRegularFile(directory.resolve("workspaces/sample/pilot-fixture/reviewer/example.txt")))
+        val dialogue = invoke("run-read-only")
+        check(dialogue.contains("Which change is in scope?"))
+        val statusConfig = PilotConfiguration.load(config)
+        val statusStore = FileMissionStore(statusConfig.runtimeDirectory, statusConfig.initialCooperation())
+        val state = statusStore.transact { Update(it, it.state) }
+        check(state.journal.takeLast(2).map { it.participant.role } == listOf(Role.IMPLEMENTOR, Role.REVIEWER))
+        check(state.phase == Phase.QUESTION)
+        check(Files.isRegularFile(directory.resolve("workspaces/sample/pilot-fixture/implementor/example.txt")))
         println("PASS pilot status, one-shot dispatch, scheduled quota resume and exact human approval")
+        println("PASS shared mission config, separate execution settings and automatic role handover")
     } finally {
         directory.toFile().deleteRecursively()
     }

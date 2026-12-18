@@ -26,7 +26,8 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     require(args.size >= 2) {
         "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|release-for-retry|approve|answer|feedback|disposition|verification|stop [arguments]"
     }
-    val config = PilotConfiguration.load(Path.of(args.first()))
+    val executionFile = hostEnvironment["BREED_PILOT_EXECUTION_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
+    val config = PilotConfiguration.load(Path.of(args.first()), executionFile)
     val request = args.drop(2)
     fun expect(count: Int) = require(request.size == count) { "Incorrect arguments for ${args[1]}" }
     if (args[1] == "inventory") {

@@ -38,6 +38,65 @@ When starting from a registry image, select the image and start without a
 local build. The generated pilot configuration and its state volume are the
 same as in the build-based setup.
 
+## Run the two local roles
+
+The optional [pilot Compose file](../compose.pilot.yaml) adds the existing
+Breed pilot to the same Compose project as the MCP status service. Use the same
+Docker context, Compose project name and `BREED_PILOT_CONFIG` for both. They
+open the same `breed-data` volume. The pilot has separate volumes for its Git
+checkout, worktrees and Codex login. It uses a trusted Linux Codex executable
+from `BREED_PILOT_CODEX_EXECUTABLE`.
+
+Set `BREED_PILOT_EXECUTION_DIR` to a directory with `execution.properties`
+and the two project-owned role instructions. Keep the Gradle-generated file
+as the source of the mission identity and verification contract. For example:
+
+```properties
+repository=/var/lib/breed-work/source
+workspaceRoot=/var/lib/breed-work/worktrees
+baseCommit=REPLACE_WITH_EXACT_BASE_COMMIT
+implementationBranch=pilot/example-mission
+codexExecutable=/usr/local/bin/codex
+model=REPLACE_WITH_PINNED_MODEL
+reviewerInstructions=reviewer.md
+implementorInstructions=implementor.md
+```
+
+Provide a source checkout and an existing implementation branch in the pilot's
+work volume. The pilot provisions a detached worktree for the reviewer and a
+separate branch worktree for the implementor. Relative paths in
+`execution.properties` resolve from that file's directory. The execution file
+can set worker configuration. The project, mission, journal location and
+verification contract come from the Gradle file.
+
+Build the pilot image and check Codex's Linux sandbox before opening a mission
+turn. This probe uses the same container settings as the roles and needs no
+ChatGPT login. The command below uses the sandbox interface of Codex 0.172.0.
+
+```sh
+compose=(docker compose -p breed-example -f compose.yaml -f compose.pilot.yaml)
+"${compose[@]}" build pilot
+"${compose[@]}" run --rm -T --entrypoint /usr/local/bin/codex pilot \
+  sandbox -P :read-only -- /bin/true
+```
+
+If the kernel or Docker's security policy prevents the sandbox from starting,
+stop before dispatching a role and inspect the sandbox error. The operator can
+then authenticate Codex in its dedicated volume and start a read-only run:
+
+```sh
+"${compose[@]}" run --rm -T --entrypoint /usr/local/bin/codex pilot login --device-auth
+"${compose[@]}" run --rm -T pilot /config/pilot.properties run-read-only
+```
+
+The pilot runs ordinary handoffs until a human decision, verification boundary
+or blocked effect requires attention. Air reads the resulting phase through
+`breed_status`. The trusted operator records human decisions through the
+[pilot interface](runner.md#local-pilot-entry-point) and explicitly starts
+the next run. A separate scheduler can use `wake-at` and `resume-due` for
+quota waits in a write-enabled deployment. During a read-only trial, use
+`run-read-only` again once the displayed quota reset is due.
+
 ## Build verification
 
 The Compose job in **Verify Breed** resolves the versioned plugin from a
