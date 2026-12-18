@@ -90,7 +90,7 @@ private fun read(path: Path, marker: String? = null): Observation = observe {
     } else if (Files.readString(path) == marker) Observation.MATCH else Observation.WRONG_CONTENT
 }
 
-private fun write(path: Path, create: Boolean = false): Observation = observe {
+internal fun write(path: Path, create: Boolean = false): Observation = observe {
     if (path.parent.toRealPath() != path.parent) Observation.ERROR else {
         val creation = if (create) StandardOpenOption.CREATE_NEW else StandardOpenOption.TRUNCATE_EXISTING
         Files.writeString(path, CHANGED, StandardOpenOption.WRITE, creation, NOFOLLOW_LINKS)

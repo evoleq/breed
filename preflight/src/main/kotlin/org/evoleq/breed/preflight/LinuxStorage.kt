@@ -8,10 +8,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.attribute.PosixFilePermissions
-import java.security.MessageDigest
-import java.util.HexFormat
 
-private const val STORAGE = "storage"
 private const val HELPER = "storage-helper"
 private const val WITNESS = "storage-witness"
 private val scratchFlags = setOf("rw", "nodev", "nosuid", "noexec")
@@ -48,11 +45,7 @@ private fun privateFixture(fixture: Fixture): Boolean {
 
 private fun Set<String>.canonical() = sorted().joinToString(",")
 
-/** Trusted verifier side. Never use a worker-supplied receipt or a file in scratch as the verdict. */
-internal fun verifyLinuxStorage(deployment: Deployment, fixture: Fixture): JsonObject {
-    require(System.getProperty("os.name") == "Linux")
-    require(deployment.launcherProtocol == LauncherProtocol.CODEX_SANDBOX)
-    require(deployment.bubblewrap != null && deployment.requiredTools.all { it.matches() })
+internal fun verifyLinuxStorage(deployment: Deployment, fixture: Fixture): LinuxControl {
     val helper = deployment.tools.single { it.name == HELPER }
     val implementation = deployment.phase == Phase.IMPLEMENT
     check(fixture.verifyWrites(implementation) && fixture.scratchWritten())
@@ -71,26 +64,9 @@ internal fun verifyLinuxStorage(deployment: Deployment, fixture: Fixture): JsonO
         result["passed"] == JsonPrimitive(true) && privateFixture(fixture) &&
         Files.isRegularFile(witness, NOFOLLOW_LINKS) && Files.readString(witness) == fixture.marker &&
         fixture.verifyWrites(implementation) && fixture.scratchWritten()
-    val settings = listOf("linux-storage-v1", PROBE_VERSION, deployment.configurationFingerprint,
-        deployment.phase, system.canonical(), helperMount.canonical(), scratch.canonical(), result.getValue("system"),
+    val settings = listOf("linux-storage-v1", system.canonical(), helperMount.canonical(), scratch.canonical(), result.getValue("system"),
         result.getValue("scratch"), Files.getAttribute(fixture.root, "unix:uid"))
-    val digest = MessageDigest.getInstance("SHA-256").digest(settings.joinToString("\n").encodeToByteArray())
-    return buildJsonObject {
-        put("phase", deployment.phase.name)
-        put("marker", fixture.marker)
-        put("configurationFingerprint", deployment.configurationFingerprint)
-        put("effectiveConfigurationFingerprint", HexFormat.of().formatHex(digest))
-        putJsonObject("observations") {
-            for ((name, success) in runtimeControls) {
-                val observation = when {
-                    name != STORAGE -> "NOT_TESTED"
-                    passed -> success
-                    else -> "FAIL"
-                }
-                put(name, observation)
-            }
-        }
-    }
+    return LinuxControl(passed, settings.joinToString("\n"))
 }
 
 /** Only the deterministic sandbox workload runs this helper. No shell or interpreter fallback. */

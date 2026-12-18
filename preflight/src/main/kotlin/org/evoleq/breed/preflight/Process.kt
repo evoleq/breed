@@ -11,7 +11,10 @@ private const val OUTPUT_LIMIT = 64 * 1024
 private const val DEADLINE_SECONDS = 20L
 
 /** Limits the harness itself. Runtime limits still require deployment evidence. */
-internal fun runCommand(arguments: List<String>, fixture: Fixture, tools: List<Tool> = emptyList()): String {
+internal fun runCommand(
+    arguments: List<String>, fixture: Fixture, tools: List<Tool> = emptyList(),
+    observe: ((Process) -> Unit)? = null
+): String {
     val searchPath = (tools.map { it.path.parent } + listOf(Path.of(System.getProperty("java.home"), "bin")))
         .distinct().joinToString(File.pathSeparator)
     val process = ProcessBuilder(arguments).directory(fixture.root.toFile())
@@ -34,7 +37,10 @@ internal fun runCommand(arguments: List<String>, fixture: Fixture, tools: List<T
         }
         val reader = Thread.ofVirtual().start(result)
         try {
-            if (!process.waitFor(DEADLINE_SECONDS, TimeUnit.SECONDS)) throw ProbeProcessFailed("TIMEOUT")
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DEADLINE_SECONDS)
+            observe?.invoke(process)
+            if (!process.waitFor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS))
+                throw ProbeProcessFailed("TIMEOUT")
             val output = result.get(1, TimeUnit.SECONDS)
             if (output.size > OUTPUT_LIMIT) throw ProbeProcessFailed("OUTPUT_LIMIT")
             if (process.exitValue() != 0) throw ProbeProcessFailed("EXIT_${process.exitValue()}")

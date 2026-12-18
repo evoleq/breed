@@ -262,11 +262,19 @@ private fun fixtureArgument(directory: String, marker: String): Fixture {
 }
 
 fun main(args: Array<String>) {
-    if (args.firstOrNull() == "--verify-linux-storage") {
-        require(args.size == 6)
+    if (args.firstOrNull() in setOf("--verify-linux-storage", "--verify-linux-runtime")) {
+        val combined = args.first() == "--verify-linux-runtime"
+        require(args.size == if (combined) 8 else 6)
         val deployment = Deployment.load(Path.of(args[1]))
-        require(deployment.phase.name == args[2] && deployment.configurationFingerprint == args[5])
-        println(verifyLinuxStorage(deployment, fixtureArgument(args[3], args[4])))
+        val context = args.takeLast(4)
+        require(deployment.phase.name == context[0] && deployment.configurationFingerprint == context[3])
+        val identity = if (combined) LinuxIdentity(args[2], args[3]) else null
+        println(verifyLinuxRuntime(deployment, fixtureArgument(context[1], context[2]), identity))
+        return
+    }
+    if (args.firstOrNull() in setOf("__identity", "__identity_child")) {
+        require(args.size == 3)
+        println(probeLinuxIdentity(fixtureArgument(args[1], args[2]), args[0] == "__identity_child"))
         return
     }
     if (args.firstOrNull() == "__storage") {

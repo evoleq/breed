@@ -180,7 +180,7 @@ report, and `2` for invalid setup. A file-only run reports `BLOCKED` with
 the deployment-specific controls open. Check the report for the intended
 phase before using it as deployment evidence.
 
-### Partial verification in probe version 3
+### Partial verification since probe version 3
 
 Keep all seven keys, even when only one control can be measured. For each
 key, send its exact success value, the string `"FAIL"` for a measured
@@ -211,7 +211,7 @@ for local paths and lowercase SHA-256 digests.
   ],
   "controlVerifier": {
     "name": "linux-storage",
-    "version": "3",
+    "version": "4",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": ["--verify-linux-storage", "/absolute/path/to/deployment.json"]
@@ -240,6 +240,57 @@ The effective digest binds the probe and adapter versions, deployment file
 digest, phase, observed mount options and fixture owner ID. It omits random
 fixture names. This is storage evidence only. Other adapters can implement
 the same control on different systems. See the [trial and limitations](experiments/linux-storage.md).
+
+### Optional Linux identity and storage verifier
+
+Probe version 4 adds a combined mode for deployments that can inspect a
+live process tree. Keep the [storage prerequisites](#optional-linux-storage-verifier),
+including the pinned native helper. Replace the verifier entry with the
+following binding. Supply the intended numeric user and primary group IDs
+as **strings** from trusted deployment configuration. Do not derive the
+expected values from the process being tested.
+
+```json
+{
+  "controlVerifier": {
+    "name": "linux-runtime",
+    "version": "4",
+    "path": "/absolute/path/to/preflight/bin/preflight",
+    "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
+    "arguments": [
+      "--verify-linux-runtime",
+      "/absolute/path/to/deployment.json",
+      "EXPECTED_UID",
+      "EXPECTED_GID"
+    ]
+  }
+}
+```
+
+Use the ordinary offline preflight entry point. The adapter requires positive
+decimal IDs without leading zeros. Root and the reserved all-ones value are
+invalid. The old `--verify-linux-storage` mode still reports only storage.
+The combined mode adds a synthetic parent and child under the same phase
+launcher. Both must match the configured real, effective, saved and
+filesystem IDs, have no supplementary groups, have empty capability sets
+and have no-new-privileges and seccomp filtering enabled. The child must
+retain at least the parent's filter count. Both must be unable to overwrite
+separate test markers that the verifier can modify.
+
+The observer needs ordinary access to its own launched descendants, their
+command arguments and their Linux status including `Seccomp_filters`.
+It matches both tasks to this run, verifies the direct parent relationship
+and compares their live status with their internal observations. A policy
+mismatch fails identity. An unavailable or ambiguous measurement cannot
+produce a successful receipt. Keep the protections intact if the runtime
+cannot supply this evidence.
+
+The combined fingerprint includes the normalized parent and child observations.
+The report excludes raw status, IDs, process arguments, PIDs and transient
+paths. Compare measurements only within the same probe version and deployment.
+These Linux checks belong to the optional adapter. Other deployments can
+provide equivalent evidence through the unchanged seven-control protocol.
+See the [identity trial and scope](experiments/linux-identity.md).
 
 ## When to rely on the result
 

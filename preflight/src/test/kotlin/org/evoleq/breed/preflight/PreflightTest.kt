@@ -107,6 +107,7 @@ private fun testStorageEvidence() {
 }
 
 private fun testPreflight() {
+    testLinuxIdentity()
     testStorageEvidence()
     testSandboxOptions()
     val directory = Files.createTempDirectory("breed-preflight-test-")
