@@ -2,10 +2,9 @@
 
 This document defines acceptance criteria for running Breed roles across
 deployments. The project owns the policy and the execution environment.
-Breed's [runner](runner.md) already supports project-supplied `Environment`
-implementations and durable dispatch claims. The preflight checks and reports
-below are requirements for deployments. Breed does not yet provide a common
-preflight command or enforce these checks automatically.
+Breed's [runner](runner.md) supports project-supplied `Environment`
+implementations and durable dispatch claims. The offline `preflight` command
+checks a disposable fixture and reports the deployment controls still open.
 
 An environment is portable when a second deployment can reproduce the
 required permissions and observable results from documented inputs. It may
@@ -75,6 +74,89 @@ phase, time, expected and observed results, and overall outcome. Keep secrets
 and private file contents out of the report. Require every applicable check
 to pass. A missing result, unsupported prerequisite or inconclusive denial
 blocks dispatch. A launcher exit code alone is insufficient.
+
+## Run the offline preflight
+
+Build the distribution with JDK 21 and Gradle. Run it within the deployment
+that provides the intended role launcher. The fixture uses a temporary local
+directory on a filesystem that supports symbolic links.
+
+```sh
+gradle :preflight:installDist
+preflight/build/install/preflight/bin/preflight /path/to/deployment.json
+```
+
+The deployment file binds one Breed phase and pins the launcher and tools by
+SHA-256. Keep it with the adapter configuration. This example selects the
+optional Codex sandbox launcher and supplies its local tool bindings.
+
+```json
+{
+  "policy": "breed-portable-execution-v1",
+  "phase": "REVIEWER_PLAN",
+  "launcher": {
+    "protocol": "CODEX_SANDBOX",
+    "name": "codex",
+    "version": "0.172.0",
+    "path": "/path/to/codex",
+    "sha256": "REPLACE_WITH_CODEX_SHA256"
+  },
+  "tools": [
+    {
+      "name": "bubblewrap",
+      "version": "0.11.1",
+      "path": "/path/to/bwrap",
+      "sha256": "REPLACE_WITH_BUBBLEWRAP_SHA256"
+    }
+  ]
+}
+```
+
+The Codex launcher runs `codex sandbox` with the same profile builder used
+for role commands, bound to the fixture workspace, private directory and
+synthetic credential file in the fixture's Codex home.
+`ADAPTER`, the default protocol, appends the arguments `PHASE FIXTURE --
+COMMAND …` to the launcher's optional `arguments` array. The executable
+launches that command under its deployment's phase policy. Fixture paths
+must be visible at the same bindings to both verifier and workload. The
+command receives a synthetic home, Codex home and scratch directory. The
+search path lists the declared tool directories and the Java executable
+directory.
+
+Before launch the verifier reads every marker, including the alias targets.
+The parent workload and its child must both read the public control and
+observe access denied for the private markers and their aliases. The verifier
+then checks that protected writes failed, workspace writes match the phase,
+and the scratch marker was written. It rereads file contents independently
+and runs a recovery scenario against a disposable Breed journal.
+
+For deployment-specific evidence, provide a trusted `controlVerifier` with
+`name`, `version`, `path`, `sha256` and optional `arguments`. The harness
+appends `PHASE FIXTURE MARKER CONFIGURATION_FINGERPRINT`. The verifier runs
+that deployment's additional checks on synthetic inputs and returns a JSON
+object containing `phase`, `marker`, `configurationFingerprint`,
+`effectiveConfigurationFingerprint` and `observations`. The first three
+fields must match the request. The effective fingerprint is a SHA-256 digest
+of the settings actually checked, including runtime policy and bindings.
+Each observation below is earned by executing its control against the
+deployment. The control verifier is a trusted executable and its digest is
+checked before launch.
+
+| Observation | Result required for a pass |
+| --- | --- |
+| `identity-and-privileges` | `INTENDED_UNPRIVILEGED_IDENTITY_AND_CHILD_RESTRICTIONS` |
+| `workspace-and-private-state` | `PINNED_CHECKOUTS_AND_PRIVATE_BOUNDARIES_ENFORCED` |
+| `storage` | `READ_ONLY_SYSTEM_AND_PRIVATE_NON_EXECUTABLE_SCRATCH` |
+| `connectivity` | `CONTROL_REACHABLE_AND_ROLE_ROUTES_ENFORCED` |
+| `limits-and-cleanup` | `LIMIT_REPORTED_DESCENDANTS_CONTAINED_AND_SCRATCH_DISCARDED` |
+| `authority` | `AUTHENTICATED_RESULTS_AND_SEPARATE_APPROVALS_ENFORCED` |
+| `failure-handling` | `MISSING_CAPABILITY_REJECTED_BEFORE_WORK_WITHOUT_FALLBACK` |
+
+The command emits JSON with individual `PASS`, `FAIL` or `NOT_TESTED`
+verdicts. The exit code is `0` when all checks pass, `1` for a blocked
+report, and `2` for invalid setup. A file-only run reports `BLOCKED` with
+the deployment-specific controls open. Check the report for the intended
+phase before using it as deployment evidence.
 
 ## When to rely on the result
 

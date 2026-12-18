@@ -71,27 +71,15 @@ separate branch worktree for the implementor. Relative paths in
 can set worker configuration. The project, mission, journal location and
 verification contract come from the Gradle file.
 
-Build the pilot image and check Codex's Linux sandbox before opening a mission
-turn. This probe uses the same container settings as the roles and needs no
-ChatGPT login. The command below uses the sandbox interface of Codex 0.172.0.
+Use the [offline preflight](portable-execution.md#run-the-offline-preflight)
+to check the intended environment with synthetic data before opening a
+mission turn. After verifying the report for the intended deployment and
+phase, the operator can authenticate Codex in its dedicated volume and
+start a read-only run.
 
 ```sh
 compose=(docker compose -p breed-example -f compose.yaml -f compose.pilot.yaml)
 "${compose[@]}" build pilot
-"${compose[@]}" run --rm -T --entrypoint /bin/sh pilot -es <<'SH'
-probe=$(mktemp)
-printf 'breed-sandbox-probe\n' > "$probe"
-codex -c 'permissions.probe.extends=":read-only"' \
-  -c "permissions.probe.filesystem={\"$probe\"=\"deny\"}" \
-  sandbox -P probe -- /bin/sh -ec '! grep -Fxq breed-sandbox-probe "$1"' sh "$probe"
-SH
-```
-
-If the kernel or Docker's security policy prevents the sandbox from starting,
-stop before dispatching a role and inspect the sandbox error. The operator can
-then authenticate Codex in its dedicated volume and start a read-only run:
-
-```sh
 "${compose[@]}" run --rm -T --entrypoint /usr/local/bin/codex pilot login --device-auth
 "${compose[@]}" run --rm -T pilot /config/pilot.properties run-read-only
 ```

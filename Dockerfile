@@ -7,6 +7,7 @@ COPY runner runner
 COPY codex codex
 COPY pilot pilot
 COPY mcp mcp
+COPY preflight/build.gradle.kts preflight/build.gradle.kts
 RUN gradle --no-daemon :mcp:installDist :pilot:installDist
 
 FROM eclipse-temurin:21-jre AS runtime

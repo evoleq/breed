@@ -40,22 +40,12 @@ class CodexEnvironment(
             val write = !readOnly && task.participant.role == Role.IMPLEMENTOR && task.phase == Phase.IMPLEMENT
             val argv = listOf(executable.toString(), "--ask-for-approval", "never", "exec",
                 "--json", "--ephemeral", "--ignore-user-config", "--color", "never", "--model", model) +
-                sandboxOptions(write) + listOf("--output-schema", schema.toString(), "-")
+                codexSandboxOptions(write, protectedPaths) + listOf("--output-schema", schema.toString(), "-")
             return ProcessEnvironment(argv, workspace, environment, CodexCodec(model, instructions),
                 timeoutSeconds, maxBytes = 8 * 1024 * 1024).report(task)
         } finally {
             Files.deleteIfExists(schema)
         }
-    }
-
-    private fun sandboxOptions(write: Boolean): List<String> {
-        if (protectedPaths.isEmpty()) return listOf("--sandbox", if (write) "workspace-write" else "read-only")
-        val parent = if (write) ":workspace" else ":read-only"
-        val denied = protectedPaths.distinct().joinToString(",", "{", "}") { path ->
-            "${JsonPrimitive(path.toString())}=\"deny\""
-        }
-        return listOf("-c", "default_permissions=\"breed\"", "-c", "permissions.breed.extends=\"$parent\"",
-            "-c", "permissions.breed.filesystem=$denied")
     }
 }
 
