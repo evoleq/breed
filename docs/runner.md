@@ -2,6 +2,8 @@
 
 Breed supplies the runner implementation; the adopting project supplies the herd, trust policy, configuration and execution environments. The runner module has no dependency on GitHub, Jira, an LLM SDK or a central service. Each mission has its own persisted history. The reference protocol currently schedules one agent turn per mission at a time; it does not yet compose independently concurrent missions.
 
+Before running live roles, review the [portable execution requirements](portable-execution.md) for deployment configuration, isolation, offline checks and recovery.
+
 ## Embed the library
 
 In a Gradle composite build (see [integration](integration.md)), add `implementation("org.evoleq.breed:runner:0.1.0-SNAPSHOT")`. The library is not published yet. A project can wire its own agents as follows (the passed environments are implemented by the adopting project):
