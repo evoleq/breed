@@ -114,7 +114,7 @@ optional Codex sandbox launcher and supplies its local tool bindings.
 
 ### Private scratch storage
 
-Probe version 2 and the Codex role adapter bind `TMPDIR` to a fresh scratch
+The preflight and the Codex role adapter bind `TMPDIR` to a fresh scratch
 directory. Both grant write access to that exact directory in the same
 named profile. Changing the environment variable alone grants no permission.
 Planning, dialogue, review and forced read-only turns inherit `:read-only`.
@@ -180,10 +180,66 @@ report, and `2` for invalid setup. A file-only run reports `BLOCKED` with
 the deployment-specific controls open. Check the report for the intended
 phase before using it as deployment evidence.
 
-Probe version 2 requires all seven observation keys. With a configured
-verifier, a literal `NOT_TESTED` observation currently counts as a failure.
-See the [control verifier study](experiments/control-verifier.md) for tested
-behavior, proposed partial reporting and deployment evidence requirements.
+### Partial verification in probe version 3
+
+Keep all seven keys, even when only one control can be measured. For each
+key, send its exact success value, the string `"FAIL"` for a measured
+violation, or the string `"NOT_TESTED"` for a control without evidence.
+Only the exact success value earns PASS. Unknown or mistyped observations
+fail their control. A missing or extra key, stale context, malformed envelope
+or failed verifier earns no credit for any of the seven controls. The harness
+uses fixed diagnostics and never relays verifier output in a failure reason.
+Both FAIL and NOT_TESTED block acceptance. See the [version 2 study](experiments/control-verifier.md)
+for the previous behavior and the trust boundary.
+
+### Optional Linux storage verifier
+
+For a `CODEX_SANDBOX` deployment, keep the launcher and Bubblewrap pins above.
+Append one tool named `storage-helper` to `tools` and add a top-level
+`controlVerifier`. These are the two additional bindings, with placeholders
+for local paths and lowercase SHA-256 digests.
+
+```json
+{
+  "tools": [
+    {
+      "name": "storage-helper",
+      "version": "9.7",
+      "path": "/absolute/path/to/true",
+      "sha256": "REPLACE_WITH_NATIVE_HELPER_SHA256"
+    }
+  ],
+  "controlVerifier": {
+    "name": "linux-storage",
+    "version": "3",
+    "path": "/absolute/path/to/preflight/bin/preflight",
+    "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
+    "arguments": ["--verify-linux-storage", "/absolute/path/to/deployment.json"]
+  }
+}
+```
+
+Use a trusted native ELF no-op that exits zero without arguments. Protect
+the full distribution, Java runtime, tool directories and deployment file
+against modification. The launcher pin covers the executable only. Pass
+the absolute path of the very same configuration file used by the outer
+preflight. Run the normal preflight command once. The harness supplies
+the remaining context and runs the verifier only after the six built-in
+checks pass. No login, host control socket or elevated privilege is needed.
+
+This adapter requires Linux mount information, a read-only root and
+helper mount, a private non-root fixture and writable scratch on storage
+with `nosuid,nodev,noexec` inside and outside the sandbox. It runs a second
+deterministic command with the same profile. The approved helper must
+succeed. Direct startup of its byte-identical scratch copy with owner execute
+permission must fail with Linux EACCES. A failed positive control or an
+unrecognized JVM error cannot count as a denial. The verifier checks the
+protected markers again and requires a fresh scratch witness.
+
+The effective digest binds the probe and adapter versions, deployment file
+digest, phase, observed mount options and fixture owner ID. It omits random
+fixture names. This is storage evidence only. Other adapters can implement
+the same control on different systems. See the [trial and limitations](experiments/linux-storage.md).
 
 ## When to rely on the result
 

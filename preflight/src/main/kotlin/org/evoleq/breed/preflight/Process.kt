@@ -12,7 +12,7 @@ private const val DEADLINE_SECONDS = 20L
 
 /** Limits the harness itself. Runtime limits still require deployment evidence. */
 internal fun runCommand(arguments: List<String>, fixture: Fixture, tools: List<Tool> = emptyList()): String {
-    val searchPath = (tools.map { it.path.parent } + Path.of(System.getProperty("java.home"), "bin"))
+    val searchPath = (tools.map { it.path.parent } + listOf(Path.of(System.getProperty("java.home"), "bin")))
         .distinct().joinToString(File.pathSeparator)
     val process = ProcessBuilder(arguments).directory(fixture.root.toFile())
         .redirectError(ProcessBuilder.Redirect.DISCARD).apply {

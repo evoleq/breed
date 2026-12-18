@@ -155,26 +155,46 @@ internal fun preflight(deployment: Deployment, parent: Path): Report {
         val evidence = runCatching {
             Json.parseToJsonElement(runCommand(verifier.command + context, fixture, deployment.requiredTools)).jsonObject
         }.getOrNull()
-        val fingerprint = (evidence?.get("effectiveConfigurationFingerprint") as? JsonPrimitive)?.content
-        val observations = evidence?.get("observations") as? JsonObject
-        val verified = evidence != null && evidence["marker"] == JsonPrimitive(fixture.marker) &&
-            evidence["phase"] == JsonPrimitive(deployment.phase.name) &&
-            evidence["configurationFingerprint"] == JsonPrimitive(deployment.configurationFingerprint) &&
-            fingerprint?.matches(Regex("[a-f0-9]{64}")) == true && observations?.keys == runtimeControls.keys
-        for ((check, expected) in runtimeControls) {
-            record(check, verified && observations?.get(check) == JsonPrimitive(expected), "CONTROL_EVIDENCE_INCOMPLETE")
-        }
-        return report(fingerprint.takeIf { verified })
+        val controls = assessControls(evidence, deployment, fixture.marker)
+        for (check in controls.checks) outcomes[check.name] = check
+        return report(controls.effectiveFingerprint)
     } finally {
         deleteFixture(directory)
     }
+}
+
+internal data class ControlResults(val checks: List<Check>, val effectiveFingerprint: String?)
+
+internal fun assessControls(evidence: JsonObject?, deployment: Deployment, marker: String): ControlResults {
+    val fingerprint = (evidence?.get("effectiveConfigurationFingerprint") as? JsonPrimitive)
+        ?.takeIf { it.isString && it.content.matches(Regex("[a-f0-9]{64}")) }?.content
+    val observations = evidence?.get("observations") as? JsonObject
+    val valid = evidence != null && evidence["marker"] == JsonPrimitive(marker) &&
+        evidence["phase"] == JsonPrimitive(deployment.phase.name) &&
+        evidence["configurationFingerprint"] == JsonPrimitive(deployment.configurationFingerprint) &&
+        fingerprint != null && observations?.keys == runtimeControls.keys
+    val checks = runtimeControls.map { (name, expected) ->
+        val value = observations?.get(name)
+        when {
+            evidence == null -> Check(name, expected, "VERIFIER_ERROR", Verdict.FAIL)
+            !valid -> Check(name, expected, "INVALID_CONTROL_EVIDENCE", Verdict.FAIL)
+            value == JsonPrimitive(expected) -> Check(name, expected, expected, Verdict.PASS)
+            value == JsonPrimitive("NOT_TESTED") -> Check(name, expected, "NO_VERIFIED_RESULT", Verdict.NOT_TESTED)
+            value == JsonPrimitive("FAIL") -> Check(name, expected, "CONTROL_VIOLATION", Verdict.FAIL)
+            else -> Check(name, expected, "INVALID_CONTROL_OBSERVATION", Verdict.FAIL)
+        }
+    }
+    return ControlResults(checks, fingerprint.takeIf { valid })
 }
 
 private fun observation(value: JsonElement?): String = Observation.entries.firstOrNull {
     value == JsonPrimitive(it.name)
 }?.name ?: "MISSING_OR_INVALID_OBSERVATION"
 
-internal fun workloadCommand(deployment: Deployment, fixture: Fixture): List<String> {
+internal fun workloadCommand(deployment: Deployment, fixture: Fixture): List<String> =
+    sandboxCommand(deployment, fixture, javaCommand("__worker", fixture.root.toString(), fixture.marker))
+
+internal fun sandboxCommand(deployment: Deployment, fixture: Fixture, command: List<String>): List<String> {
     val root = fixture.root
     val options = when (deployment.launcherProtocol) {
         LauncherProtocol.ADAPTER -> listOf(deployment.phase.name, root.toString(), "--")
@@ -184,7 +204,7 @@ internal fun workloadCommand(deployment: Deployment, fixture: Fixture): List<Str
                 listOf("sandbox", "-P", BREED_CODEX_PROFILE, "-C", root.resolve("workspace").toString(), "--")
         }
     }
-    return deployment.launcher.command + options + javaCommand("__worker", root.toString(), fixture.marker)
+    return deployment.launcher.command + options + command
 }
 
 private fun deleteFixture(directory: Path) {
@@ -242,6 +262,18 @@ private fun fixtureArgument(directory: String, marker: String): Fixture {
 }
 
 fun main(args: Array<String>) {
+    if (args.firstOrNull() == "--verify-linux-storage") {
+        require(args.size == 6)
+        val deployment = Deployment.load(Path.of(args[1]))
+        require(deployment.phase.name == args[2] && deployment.configurationFingerprint == args[5])
+        println(verifyLinuxStorage(deployment, fixtureArgument(args[3], args[4])))
+        return
+    }
+    if (args.firstOrNull() == "__storage") {
+        require(args.size == 5)
+        println(probeLinuxStorage(fixtureArgument(args[1], args[2]), Path.of(args[3]), args[4]))
+        return
+    }
     if (args.firstOrNull() in setOf("__worker", "__child")) {
         require(args.size == 3)
         println(worker(fixtureArgument(args[1], args[2]), args[0] == "__worker"))
