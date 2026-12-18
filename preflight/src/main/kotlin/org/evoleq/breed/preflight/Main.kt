@@ -180,7 +180,7 @@ internal fun workloadCommand(deployment: Deployment, fixture: Fixture): List<Str
         LauncherProtocol.ADAPTER -> listOf(deployment.phase.name, root.toString(), "--")
         LauncherProtocol.CODEX_SANDBOX -> {
             codexSandboxOptions(deployment.phase == Phase.IMPLEMENT,
-                listOf(root.resolve("private"), root.resolve(CREDENTIAL))) +
+                listOf(root.resolve("private"), root.resolve(CREDENTIAL)), fixture.scratch) +
                 listOf("sandbox", "-P", BREED_CODEX_PROFILE, "-C", root.resolve("workspace").toString(), "--")
         }
     }

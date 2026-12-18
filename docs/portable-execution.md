@@ -112,6 +112,28 @@ optional Codex sandbox launcher and supplies its local tool bindings.
 }
 ```
 
+### Private scratch storage
+
+Probe version 2 and the Codex role adapter bind `TMPDIR` to a fresh scratch
+directory. Both grant write access to that exact directory in the same
+named profile. Changing the environment variable alone grants no permission.
+Planning, dialogue, review and forced read-only turns inherit `:read-only`.
+Implementation inherits `:workspace` and overrides `:slash_tmp` to `read`
+so the shared temporary directory cannot expose other writable workspaces.
+The explicit private scratch rule remains writable. Existing journal and
+credential denials remain in effect.
+
+Supply trusted temporary storage via the JVM temporary directory, separate
+from workspaces and protected state. Enforce private access and prohibit
+execution, device use and privilege changes through the deployment. The
+adapter keeps the reply schema outside scratch and removes the per-call
+directory on return or exception. It does not handle host loss or prove
+that detached processes have stopped. The deployment must handle those
+cases. No new deployment field is needed. See the [synthetic trial and
+reports](experiments/portable-scratch.md).
+
+### Launcher and verification
+
 The Codex launcher runs `codex sandbox` with the same profile builder used
 for role commands, bound to the fixture workspace, private directory and
 synthetic credential file in the fixture's Codex home.

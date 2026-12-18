@@ -6,6 +6,7 @@ import org.evoleq.breed.runner.*
 import org.evoleq.breed.workflow.Task
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.deleteRecursively
 
 /** One fresh Codex turn. The project supplies a trusted workspace and an authenticated environment. */
 class CodexEnvironment(
@@ -29,22 +30,32 @@ class CodexEnvironment(
 
     override fun execute(task: Task): Command = report(task).command
 
+    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
     override fun report(task: Task): AgentOutput {
         if (checkAccountQuota) {
             val pause = CodexQuotaProbe(executable, workspace, environment).exhausted()
             if (pause != null) throw QuotaDeferred(pause.resetAt)
         }
-        val schema = Files.createTempFile("breed-codex-", ".json").toAbsolutePath()
+        // The schema stays outside the only writable directory in a read-only turn.
+        val temp = Files.createTempDirectory("breed-codex-")
         try {
+            val directory = temp.toRealPath()
+            val scratch = Files.createDirectory(directory.resolve("scratch"))
+            val checkout = workspace.toRealPath()
+            require(!scratch.startsWith(checkout) && !checkout.startsWith(scratch)) {
+                "Scratch and workspace must be disjoint"
+            }
+            val schema = directory.resolve("schema.json")
             Files.writeString(schema, replySchema)
             val write = !readOnly && task.participant.role == Role.IMPLEMENTOR && task.phase == Phase.IMPLEMENT
             val argv = listOf(executable.toString(), "--ask-for-approval", "never", "exec",
                 "--json", "--ephemeral", "--ignore-user-config", "--color", "never", "--model", model) +
-                codexSandboxOptions(write, protectedPaths) + listOf("--output-schema", schema.toString(), "-")
-            return ProcessEnvironment(argv, workspace, environment, CodexCodec(model, instructions),
+                codexSandboxOptions(write, protectedPaths, scratch) + listOf("--output-schema", schema.toString(), "-")
+            val processEnvironment = environment + ("TMPDIR" to scratch.toString())
+            return ProcessEnvironment(argv, workspace, processEnvironment, CodexCodec(model, instructions),
                 timeoutSeconds, maxBytes = 8 * 1024 * 1024).report(task)
         } finally {
-            Files.deleteIfExists(schema)
+            temp.deleteRecursively()
         }
     }
 }

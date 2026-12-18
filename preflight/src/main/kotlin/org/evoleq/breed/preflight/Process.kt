@@ -23,7 +23,7 @@ internal fun runCommand(arguments: List<String>, fixture: Fixture, tools: List<T
                 systemRoot?.let { put("SystemRoot", it) }
                 put("HOME", fixture.root.resolve("home").toString())
                 put("CODEX_HOME", fixture.root.resolve("codex-home").toString())
-                put("TMPDIR", fixture.root.resolve("scratch").toString())
+                put("TMPDIR", fixture.scratch.toString())
                 put("LC_ALL", "C")
             }
         }.start()

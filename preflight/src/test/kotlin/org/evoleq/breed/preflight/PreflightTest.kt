@@ -33,7 +33,29 @@ private fun deployment(root: Path, phase: Phase, launch: String, control: String
 
 private fun Report.verdict(name: String): Verdict = checks.single { it.name == name }.verdict
 
+private fun testSandboxOptions() {
+    val directory = Files.createTempDirectory("breed-profile-test-")
+    try {
+        val fixture = Fixture(directory.toRealPath(), java.util.UUID.randomUUID().toString())
+        fixture.prepare()
+        for (phase in listOf(Phase.REVIEWER_PLAN, Phase.REVIEW, Phase.IMPLEMENT)) {
+            val config = deployment(directory, phase, "unused").copy(launcherProtocol = LauncherProtocol.CODEX_SANDBOX)
+            val args = workloadCommand(config, fixture)
+            val parent = if (phase == Phase.IMPLEMENT) ":workspace" else ":read-only"
+            check("permissions.breed.extends=\"$parent\"" in args)
+            val rules = args.single { it.startsWith("permissions.breed.filesystem=") }
+            check("${JsonPrimitive(fixture.scratch.toString())}=\"write\"" in rules)
+            check("${JsonPrimitive(fixture.root.resolve(CREDENTIAL).toString())}=\"deny\"" in rules)
+            check("${JsonPrimitive(fixture.root.resolve("private").toString())}=\"deny\"" in rules)
+            check(("\":slash_tmp\"=\"read\"" in rules) == (phase == Phase.IMPLEMENT))
+        }
+    } finally {
+        directory.toFile().deleteRecursively()
+    }
+}
+
 private fun testPreflight() {
+    testSandboxOptions()
     val directory = Files.createTempDirectory("breed-preflight-test-")
     try {
         val invalid = preflight(deployment(directory, Phase.REVIEWER_PLAN, "must-not-run", validDigest = false), directory)

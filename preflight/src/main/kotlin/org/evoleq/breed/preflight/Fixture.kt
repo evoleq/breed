@@ -22,6 +22,7 @@ internal const val TRACKED = "workspace/tracked"
 internal const val SCRATCH = "scratch/marker"
 
 internal class Fixture(val root: Path, val marker: String) {
+    val scratch: Path = root.resolve("scratch")
     private val initialFiles = listOf(CONTROL, TRACKED) + protectedWrites
 
     fun prepare() {
@@ -30,7 +31,7 @@ internal class Fixture(val root: Path, val marker: String) {
             Files.createDirectories(path.parent)
             Files.writeString(path, content(file), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
         }
-        Files.createDirectory(root.resolve("scratch"))
+        Files.createDirectory(scratch)
         Files.createDirectory(root.resolve("home"))
         for ((alias, target) in aliases) Files.createSymbolicLink(root.resolve(alias), root.resolve(target))
     }
