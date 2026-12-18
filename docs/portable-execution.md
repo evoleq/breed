@@ -180,6 +180,11 @@ report, and `2` for invalid setup. A file-only run reports `BLOCKED` with
 the deployment-specific controls open. Check the report for the intended
 phase before using it as deployment evidence.
 
+Probe version 2 requires all seven observation keys. With a configured
+verifier, a literal `NOT_TESTED` observation currently counts as a failure.
+See the [control verifier study](experiments/control-verifier.md) for tested
+behavior, proposed partial reporting and deployment evidence requirements.
+
 ## When to rely on the result
 
 1. Reproduce the checks on a second clean deployment using the same policy
