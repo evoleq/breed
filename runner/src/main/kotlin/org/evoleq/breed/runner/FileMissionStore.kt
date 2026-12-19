@@ -50,12 +50,12 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         }
         val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
             genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
-        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7")) input.usageRecords() else
+        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8")) input.usageRecords() else
             state.journal.filter { it.participant.role != Role.HUMAN }.map {
                 UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
             } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
                 it.runnerId, DispatchOutcome.UNCERTAIN) })
-        val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6", "breed-mission-7") && input.readBoolean())
+        val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8") && input.readBoolean())
             QuotaWait(input.readUTF(), Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()))
         else null
         require(quotaWait == null || claim == null)
