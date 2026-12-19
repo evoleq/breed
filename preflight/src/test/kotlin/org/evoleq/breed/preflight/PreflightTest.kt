@@ -111,6 +111,7 @@ private fun testPreflight() {
     testConnectivityPolicy()
     testLimitPolicy()
     testAuthority()
+    testFailureHandling()
     if (System.getProperty("os.name") == "Linux") testWorkspaceCheckouts()
     testStorageEvidence()
     testSandboxOptions()

@@ -2,9 +2,17 @@ package org.evoleq.breed.codex
 
 import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
 const val BREED_CODEX_PROFILE = "breed"
+
+class MissingCodexScratch internal constructor() : IllegalArgumentException("Required Codex scratch is missing")
+
+/** Breed launches only with explicit scratch. A rejected profile never reaches the launcher. */
+fun <T> withCodexSandbox(
+    write: Boolean, protectedPaths: List<Path>, scratch: Path, launch: (List<String>) -> T
+): T = launch(codexSandboxOptions(write, protectedPaths, scratch))
 
 /**
  * Both callers supply a fresh private directory and bind TMPDIR to that exact path.
@@ -19,6 +27,7 @@ fun codexSandboxOptions(write: Boolean, protectedPaths: List<Path>, scratch: Pat
         "${JsonPrimitive(path.toString())}=\"deny\""
     }.toMutableList()
     if (scratch != null) {
+        if (Files.notExists(scratch, NOFOLLOW_LINKS)) throw MissingCodexScratch()
         require(scratch.parent != null && Files.isDirectory(scratch) && scratch == scratch.toRealPath())
         for (path in protectedPaths) {
             val protected = if (Files.exists(path)) path.toRealPath() else path.toAbsolutePath().normalize()

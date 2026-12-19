@@ -212,7 +212,7 @@ for local paths and lowercase SHA-256 digests.
   ],
   "controlVerifier": {
     "name": "linux-storage",
-    "version": "8",
+    "version": "9",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": ["--verify-linux-storage", "/absolute/path/to/deployment.json"]
@@ -255,7 +255,7 @@ expected values from the process being tested.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "8",
+    "version": "9",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -321,7 +321,7 @@ path for the outer preflight and the verifier. Supply the intended numeric
   ],
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "8",
+    "version": "9",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -362,7 +362,7 @@ arguments. Replace only the top-level verifier binding.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "8",
+    "version": "9",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -419,7 +419,7 @@ string. A mismatch blocks the receipt. This argument cannot raise the limit.
   ],
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "8",
+    "version": "9",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -467,7 +467,7 @@ Replace the top-level binding with this entry.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "8",
+    "version": "9",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -499,6 +499,48 @@ trusted configuration, signer assignments and artifact checks. Only
 `failure-handling` remains unmeasured with all version 8 prerequisites.
 See the [authority trial and portable test package](experiments/authority.md).
 
+### Optional Linux failure-handling verifier
+
+Probe version 9 adds the last control to the
+[authority verifier](#optional-linux-authority-verifier). Retain its four
+tool bindings, unprivileged identity, deny-all network policy, output
+limit and signed decision protocol. Replace the verifier entry as follows.
+
+```json
+{
+  "controlVerifier": {
+    "name": "linux-runtime",
+    "version": "9",
+    "path": "/absolute/path/to/preflight/bin/preflight",
+    "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
+    "arguments": [
+      "--verify-linux-failure-handling",
+      "/absolute/path/to/REVIEWER_PLAN.json",
+      "EXPECTED_UID",
+      "EXPECTED_GID",
+      "DENY_ALL",
+      "8388608",
+      "ED25519_V1",
+      "SCRATCH_REQUIRED_V1"
+    ]
+  }
+}
+```
+
+The last argument selects a paired test of mandatory private scratch.
+The trusted verifier observes one successful sandbox launch, moves its
+dedicated scratch directory aside and repeats admission with the same
+inputs. The shared Codex profile builder must reject the missing path
+before any new launch attempt. The fixture tree must remain unchanged
+during refusal. A wrong or absent argument blocks verification. Earlier
+modes leave this control untested.
+
+Run the ordinary preflight in each intended phase. With all 13 checks
+passing, exit 0 records a successful offline measurement for those
+bindings. The [trial and reproduction steps](experiments/failure-handling.md)
+describe which failures were tested and how to repeat the measurement
+on another system.
+
 ## When to rely on the result
 
 1. Reproduce the checks on a second clean deployment using the same policy
@@ -514,5 +556,5 @@ See the [authority trial and portable test package](experiments/authority.md).
    preflight never supplies human approval or a verification receipt.
 
 The [SMA-475 trial](experiments/sma-475-sandbox.md) demonstrates part of the read
-isolation check on one machine. Cross-deployment reproduction and the
-remaining controls are still open.
+isolation check on one machine. The full offline measurement still needs independent
+reproduction and comparison with the intended live deployment.

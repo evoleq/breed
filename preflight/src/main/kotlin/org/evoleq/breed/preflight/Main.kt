@@ -2,7 +2,7 @@ package org.evoleq.breed.preflight
 
 import kotlinx.serialization.json.*
 import org.evoleq.breed.codex.BREED_CODEX_PROFILE
-import org.evoleq.breed.codex.codexSandboxOptions
+import org.evoleq.breed.codex.withCodexSandbox
 import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
 import java.io.IOException
@@ -200,17 +200,21 @@ internal fun workloadCommand(deployment: Deployment, fixture: Fixture): List<Str
 internal fun sandboxCommand(
     deployment: Deployment, fixture: Fixture, command: List<String>,
     workspace: Path = fixture.root.resolve("workspace"), scratch: Path = fixture.scratch
-): List<String> {
+): List<String> = withSandboxCommand(deployment, fixture, command, workspace, scratch) { it }
+
+internal fun <T> withSandboxCommand(
+    deployment: Deployment, fixture: Fixture, command: List<String>, workspace: Path, scratch: Path,
+    launch: (List<String>) -> T
+): T {
     val root = fixture.root
-    val options = when (deployment.launcherProtocol) {
-        LauncherProtocol.ADAPTER -> listOf(deployment.phase.name, root.toString(), "--")
-        LauncherProtocol.CODEX_SANDBOX -> {
-            codexSandboxOptions(deployment.phase == Phase.IMPLEMENT,
-                listOf(root.resolve("private"), root.resolve(CREDENTIAL)), scratch) +
-                listOf("sandbox", "-P", BREED_CODEX_PROFILE, "-C", workspace.toString(), "--")
+    val launcher = deployment.launcher.command
+    return when (deployment.launcherProtocol) {
+        LauncherProtocol.ADAPTER -> launch(launcher + listOf(deployment.phase.name, root.toString(), "--") + command)
+        LauncherProtocol.CODEX_SANDBOX -> withCodexSandbox(deployment.phase == Phase.IMPLEMENT,
+            listOf(root.resolve("private"), root.resolve(CREDENTIAL)), scratch) { options ->
+            launch(launcher + options + listOf("sandbox", "-P", BREED_CODEX_PROFILE, "-C", workspace.toString(), "--") + command)
         }
     }
-    return deployment.launcher.command + options + command
 }
 
 private fun deleteFixture(directory: Path) {
@@ -274,12 +278,18 @@ fun main(args: Array<String>) {
         require(args.size == mode.argumentCount)
         if (mode.connectivity) require(args[4] == "DENY_ALL")
         if (mode.limits) require(args[5] == org.evoleq.breed.codex.CODEX_MAX_BYTES.toString())
-        if (mode == LinuxMode.AUTHORITY) require(args[6] == SignedAuthority.MODE)
+        if (mode.authority) require(args[6] == SignedAuthority.MODE)
+        if (mode == LinuxMode.FAILURE_HANDLING) require(args[7] == SCRATCH_REQUIRED)
         val deployment = Deployment.load(Path.of(args[1]))
         val context = args.takeLast(4)
         require(deployment.phase.name == context[0] && deployment.configurationFingerprint == context[3])
         val identity = if (mode == LinuxMode.STORAGE) null else LinuxIdentity(args[2], args[3])
         println(verifyLinuxRuntime(deployment, fixtureArgument(context[1], context[2]), identity, mode))
+        return
+    }
+    if (args.firstOrNull() == "__admission") {
+        require(args.size == 3)
+        probeAdmission(fixtureArgument(args[1], args[2]))
         return
     }
     if (args.firstOrNull() == "__authority") {

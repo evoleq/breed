@@ -102,23 +102,9 @@ internal class WorkspaceCheckouts(val paths: WorkspacePaths, private val git: To
 
     // Snapshot everything under the disposable repository and both worktrees, including Git
     // metadata. Never follow aliases or ask Git to interpret changed metadata after the probe.
-    private fun snapshot(): Map<Path, String> = buildMap {
-        for (root in listOf(source, paths.trees, paths.fixture.root.resolve("private"),
-                paths.fixture.root.resolve(CREDENTIAL))) {
-            Files.walk(root).use { entries ->
-                entries.forEach { path ->
-                    put(path, when {
-                        Files.isSymbolicLink(path) -> "link:" + Files.readSymbolicLink(path)
-                        Files.isDirectory(path, NOFOLLOW_LINKS) -> "directory"
-                        else -> {
-                            check(Files.isRegularFile(path, NOFOLLOW_LINKS))
-                            digest(Files.readAllBytes(path))
-                        }
-                    })
-                }
-            }
-        }
-    }
+    private fun snapshot(): Map<Path, String> = snapshotTrees(
+        source, paths.trees, paths.fixture.root.resolve("private"), paths.fixture.root.resolve(CREDENTIAL)
+    )
 
     fun intact(): Boolean {
         val expected = before.toMutableMap()
@@ -128,6 +114,23 @@ internal class WorkspaceCheckouts(val paths: WorkspacePaths, private val git: To
     }
 
     val settings get() = listOf("git-workspaces-v1", git.digest, baseline, handover, reviewPin, BRANCH).joinToString("\n")
-
-    private fun digest(bytes: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 }
+
+internal fun snapshotTrees(vararg roots: Path): Map<Path, String> = buildMap {
+    for (root in roots) {
+        Files.walk(root).use { entries ->
+            entries.forEach { path ->
+                put(path, when {
+                    Files.isSymbolicLink(path) -> "link:" + Files.readSymbolicLink(path)
+                    Files.isDirectory(path, NOFOLLOW_LINKS) -> "directory"
+                    else -> {
+                        check(Files.isRegularFile(path, NOFOLLOW_LINKS))
+                        digest(Files.readAllBytes(path))
+                    }
+                })
+            }
+        }
+    }
+}
+
+private fun digest(bytes: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))

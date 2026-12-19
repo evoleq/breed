@@ -15,9 +15,11 @@ internal enum class LinuxMode(val option: String, val argumentCount: Int) {
     WORKSPACE("--verify-linux-workspace", 8),
     CONNECTIVITY("--verify-linux-connectivity", 9),
     LIMITS("--verify-linux-limits", 10),
-    AUTHORITY("--verify-linux-authority", 11);
+    AUTHORITY("--verify-linux-authority", 11),
+    FAILURE_HANDLING("--verify-linux-failure-handling", 12);
 
-    val limits get() = this == LIMITS || this == AUTHORITY
+    val authority get() = this == AUTHORITY || this == FAILURE_HANDLING
+    val limits get() = this == LIMITS || authority
     val connectivity get() = this == CONNECTIVITY || limits
     val workspace get() = this == WORKSPACE || connectivity
 
@@ -51,8 +53,11 @@ internal fun verifyLinuxRuntime(
     if (mode.limits)
         controls["limits-and-cleanup"] = verifyLimits(deployment, fixture, requireNotNull(identity))
 
-    if (mode == LinuxMode.AUTHORITY)
+    if (mode.authority)
         controls["authority"] = verifyAuthority(deployment, fixture, controls.getValue("identity-and-privileges").passed)
+
+    if (mode == LinuxMode.FAILURE_HANDLING)
+        controls["failure-handling"] = verifyFailureHandling(deployment, fixture, controls.getValue("identity-and-privileges").passed)
 
     val settings = listOf(PROBE_VERSION, deployment.configurationFingerprint, deployment.phase) +
         controls.values.map { it.settings }

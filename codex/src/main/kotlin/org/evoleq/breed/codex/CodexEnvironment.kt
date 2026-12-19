@@ -40,12 +40,14 @@ class CodexEnvironment(
             val schema = directory.resolve("schema.json")
             Files.writeString(schema, replySchema)
             val write = !readOnly && task.participant.role == Role.IMPLEMENTOR && task.phase == Phase.IMPLEMENT
-            val argv = listOf(executable.toString(), "--ask-for-approval", "never", "exec",
-                "--json", "--ephemeral", "--ignore-user-config", "--color", "never", "--model", model) +
-                codexSandboxOptions(write, protectedPaths, scratch) + listOf("--output-schema", schema.toString(), "-")
-            val processEnvironment = environment + ("TMPDIR" to scratch.toString())
-            ProcessEnvironment(argv, workspace, processEnvironment, CodexCodec(model, instructions),
-                timeoutSeconds, maxBytes = CODEX_MAX_BYTES).report(task)
+            withCodexSandbox(write, protectedPaths, scratch) { options ->
+                val argv = listOf(executable.toString(), "--ask-for-approval", "never", "exec",
+                    "--json", "--ephemeral", "--ignore-user-config", "--color", "never", "--model", model) +
+                    options + listOf("--output-schema", schema.toString(), "-")
+                val processEnvironment = environment + ("TMPDIR" to scratch.toString())
+                ProcessEnvironment(argv, workspace, processEnvironment, CodexCodec(model, instructions),
+                    timeoutSeconds, maxBytes = CODEX_MAX_BYTES).report(task)
+            }
         }
     }
 }
