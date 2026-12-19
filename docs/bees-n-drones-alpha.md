@@ -3,10 +3,15 @@
 This alpha exposes the Gradle configuration task for the Breed MCP pilot.
 The Gradle plugin and the running Breed service are separate components.
 
-Version `0.1.0-alpha.3` is published on Maven Central, including its
-Gradle plugin marker. Add the following inside the consuming build's
-existing `pluginManagement.repositories` in `settings.gradle.kts`.
-Keep the repositories required by the other plugins.
+Version [`0.1.0-alpha.3`](https://plugins.gradle.org/plugin/org.evoleq.bees.n.drones/0.1.0-alpha.3)
+is available from the Gradle Plugin Portal and Maven Central. With Gradle's
+default plugin repositories, use the `plugins` block below directly.
+If you maintain a custom `pluginManagement.repositories` block, include
+`gradlePluginPortal()` there for Portal resolution.
+
+To select Maven Central exclusively for Breed, use this filter inside
+`pluginManagement.repositories` in `settings.gradle.kts`. It takes
+precedence over the other plugin repositories for both Breed groups.
 
 ```kotlin
 exclusiveContent {
@@ -38,9 +43,11 @@ breed {
 ```
 
 To verify plugin resolution without writing a pilot configuration, run
-`./gradlew help --task writeBreedPilotConfig`. The standalone Breed example
-uses `gradle -p examples/bees-n-drones -PbreedCentral help --task writeBreedPilotConfig`.
-See the [release and consumer evidence](experiments/sma-475-maven-central-resolution-test.md).
+`./gradlew help --task writeBreedPilotConfig`. To test the standalone Breed
+example, use `gradle -p examples/bees-n-drones -PbreedPortal help --task writeBreedPilotConfig`
+or substitute `-PbreedCentral` for Maven Central. See the
+[Portal release](experiments/bees-n-drones-portal-alpha-3.md) and
+[Central release](experiments/sma-475-maven-central-resolution-test.md) reports.
 
 Reload the Gradle project in IntelliJ and run `breed > writeBreedPilotConfig`
 in the Gradle tool window. If the task tree is disabled, use **Execute Gradle
