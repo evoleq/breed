@@ -1,0 +1,169 @@
+# SMA-475: Maven-Central-Auflösungstest
+
+## Zweck
+
+Prüfen, ob `solawi-bid` den bekannten Breed-Plugin-Stand
+`0.1.0-alpha.3` ohne GitHub-Package-Repository und ohne GitHub-Package-
+Zugangsdaten auflösen kann. Es wurde keine neue Version veröffentlicht.
+
+## Ablauf
+
+1. Eine Wegwerfkopie von `solawi-bid` wurde unter `/tmp` erstellt. Die
+   Originalarbeitskopie blieb unverändert.
+2. In der Wegwerfkopie wurde das Repository
+   `https://maven.pkg.github.com/evoleq/breed` durch `mavenCentral()` ersetzt.
+3. Die bereits festgelegte Version `0.1.0-alpha.3` wurde verwendet.
+4. Korrektur zum ersten Test: Die Kopie enthielt eine lokale, unversionierte
+   `local.properties` mit Zugangsdatenfeldern. Das zugehörige Repository
+   war entfernt. Die Abwesenheit von Zugangsdaten war damit nicht belegt.
+   Die Zugriffsrechte der Kopie wurden nachträglich auf den Eigentümer
+   beschränkt. Der Folgetest verwendet nur versionierte Dateien.
+5. Ausgeführt wurde:
+
+   ```text
+   GRADLE_USER_HOME=<wegwerfverzeichnis> ./gradlew --no-daemon --refresh-dependencies help --stacktrace
+   ```
+
+   Der erste Aufruf mit dem standardmäßigen Gradle-Home wurde vor der
+   Projektauflösung wegen eines schreibgeschützten lokalen Gradle-Verzeichnisses
+   abgebrochen. Der reproduzierbare Test wurde anschließend mit einem
+   wegwerfbaren `GRADLE_USER_HOME` und freigegebenem Netzwerkzugriff ausgeführt.
+
+## Ergebnis
+
+Exitcode: **1**
+
+Gradle suchte den Plugin-Marker
+`org.evoleq.bees.n.drones:org.evoleq.bees.n.drones.gradle.plugin:0.1.0-alpha.3`
+unter anderem in:
+
+- Gradle Central Plugin Repository
+- Maven Central (`MavenRepo`)
+- JitPack
+- Google
+- Maven Local
+
+und meldete anschließend:
+
+```text
+Plugin [id: 'org.evoleq.bees.n.drones', version: '0.1.0-alpha.3'] was not found
+```
+
+## Schlussfolgerung
+
+Der Test belegt nicht, dass die Implementierungsbibliothek grundsätzlich nicht
+in Maven Central liegt. Er belegt jedoch, dass der für `plugins { ... }`
+benötigte Gradle-Plugin-Marker für `0.1.0-alpha.3` über Maven Central/Plugin
+Portal nicht auflösbar ist. Für diesen Consumer-Test reicht eine Veröffentlichung
+der Implementierungsbibliothek allein daher nicht aus; der Plugin-Marker muss
+ebenfalls in einer vom Consumer konfigurierten Repository-Quelle vorhanden sein.
+
+Es wurde keine Rolle gestartet und kein E2E-Test ausgeführt.
+
+## 19.12.2026 – Central-Veröffentlichung und isolierte Wiederholung
+
+Breed basiert auf `c0899c9` (gleicher Dateibaum wie `87b5905`).
+Der Consumer ist `doctor-smith/solawi-bid` bei `9efa144d`. Beide Module
+sollen zusammen unter der vorhandenen Version `0.1.0-alpha.3` erscheinen.
+
+### Ausgangslage
+
+- [Alpha.1 im Gradle Plugin Portal](https://github.com/evoleq/breed/actions/runs/49981955516)
+  und [Alpha.3 in GitHub Packages](https://github.com/evoleq/breed/actions/runs/50510869602)
+  hatten jeweils einen erfolgreichen Workflow. Das sind getrennte Ziele.
+- Anonyme GETs auf `https://repo.maven.apache.org/maven2/` ergaben HTTP 404
+  für das Marker-POM und das Implementierungs-POM sowie die Implementierungs-JAR.
+- Org-Secrets für Breed zum Zeitpunkt der Vorbereitung waren
+  `GRADLE_PUBLISH_KEY` und `GRADLE_PUBLISH_SECRET`. Keine Central-Secrets
+  im Repository oder in einem Breed-Environment. Die ToolKit-Vorlage nutzt
+  separate Central-Zugangsdaten. Die SemVer-Läufe 45699105776 und 45686566357
+  haben `publish-central` übersprungen. Eine lokale Veröffentlichung ist offen.
+
+### Reproduzierbarer Consumer-Test
+
+1. Mit `git archive 9efa144d` aus dem Consumer eine private Wegwerfkopie
+   erzeugen. Keine lokalen Dateien, keine Gradle-Init-Skripte übernehmen.
+2. Im Versionskatalog `bees-n-drones` von Alpha.2 auf Alpha.3 setzen.
+   In `pluginManagement.repositories` den GitHub-Packages-Block und
+   `mavenLocal()` entfernen. Für die beiden Breed-Gruppen ausschließlich
+   Maven Central zulassen. Die Quellen der übrigen Plugins bleiben bestehen.
+
+   ```kotlin
+   exclusiveContent {
+       forRepository { mavenCentral() }
+       filter {
+           includeGroup("org.evoleq.bees.n.drones")
+           includeGroup("org.evoleq.breed")
+       }
+   }
+   ```
+
+3. Auf fehlende `local.properties` und GitHub-Packages-Verweise in den
+   Gradle-Dateien prüfen. Mit Gradle 8.14.5, Java 21, leerer Umgebung
+   und neuem Cache starten. Im Test wurde die bereits heruntergeladene
+   Wrapper-Distribution direkt verwendet. Äquivalent mit dem Wrapper:
+
+   ```bash
+   env -i PATH="$PATH" LANG=C.UTF-8 GRADLE_USER_HOME="$(mktemp -d)" \
+     ./gradlew --no-daemon --refresh-dependencies --no-configuration-cache --info help
+   ```
+
+4. Vor dem Upload endete der Lauf nach 55 s mit Exitcode **1**. Gradle
+   meldete `Resource missing` für das Marker-POM auf `repo.maven.apache.org`
+   und anschließend `UnknownPluginException` im Root-Build.
+
+### Lokales Staging
+
+Der erste Producer-Lauf brach mit Exitcode 1 ab, da die gewählte Java-21-
+Installation keinen Compiler enthielt. Mit vollständigem JDK 21 und Gradle
+8.14.5 liefen beide Befehle im Breed-Checkout mit Exitcode **0** durch.
+
+```bash
+gradle --no-daemon -p gradle-plugin -PcentralStaging check publishAllPublicationsToCentralStagingRepository
+gradle --no-daemon -p examples/bees-n-drones -PbreedCentralStaging help --task writeBreedPilotConfig
+```
+
+- `validatePlugins` erfolgreich, `test` meldete `NO-SOURCE`, Javadoc 14 Warnungen.
+  Keine Änderungen am Java-Code oder an der Versionsnummer.
+- Der generierte Marker hat Packaging `pom` und verweist auf
+  `org.evoleq.breed:bees-n-drones:0.1.0-alpha.3`. Beide POMs enthalten
+  Lizenz, Projekt, Entwickler und SCM. Zu den beiden POMs kommen JAR,
+  Sources, Javadoc und Gradle-Modulmetadaten.
+- `bash scripts/bundle-gradle-plugin.sh 0.1.0-alpha.3` in einer isolierten
+  Kopie des Stagings mit kurzlebigem Testschlüssel: sechs Signaturen
+  verifiziert, vier Prüfsummen je Datei, ZIP-Prüfung erfolgreich, Exitcode
+  **0**. Dieses Testarchiv darf nicht hochgeladen werden.
+- Lokale Gegenprobe im gleichen Consumer mit exklusiver Quelle
+  `forRepository { maven { url = uri("<Breed>/gradle-plugin/build/central-staging") } }`
+  und `help --task writeBreedPilotConfig` lieferte den Typ
+  `org.evoleq.breed.gradle.WriteBreedPilotConfig`, Exitcode **0** nach 74 s.
+  Anschließend wurde die Testkopie auf die exklusive Central-Quelle zurückgestellt.
+- YAML-Parsing und Bash-Syntaxprüfungen erfolgreich. Der Upload-Schritt lief
+  lokal mit simulierten Portal-Antworten und Platzhalterdaten. `PUBLISHED`
+  ergab Exitcode 0, `FAILED` erwartungsgemäß 1. Kein Netzwerkzugriff in
+  dieser Simulation. Der Original-Checkout von Solawi blieb unverändert.
+
+### Veröffentlichung und Abnahme
+
+Der [Workflow](../../.github/workflows/bees-n-drones-central.yml) verwendet
+die vier für Breed freigegebenen Org-Secrets `CENTRAL_SIGNING_KEY`
+(ASCII-armored PGP-Schlüssel), `CENTRAL_SIGNING_PASSWORD`, `CENTRAL_USERNAME`
+und `CENTRAL_PASSWORD` (Sonatype-Portal-Token). Die Berechtigung muss beide
+Gruppen abdecken. Der öffentliche Signaturschlüssel muss auffindbar sein.
+Siehe [Sonatype-Anforderungen](https://central.sonatype.org/publish/requirements/)
+und [Publisher API](https://central.sonatype.org/publish/publish-portal-api/).
+
+1. Der erste Push auf `release/central-0.1.0-alpha.3` löst die Veröffentlichung
+   aus. Branchversion und Buildversion müssen übereinstimmen. Nur HTTP 404 an
+   allen drei Zielpfaden erlaubt das Staging. Die CI baut neu und signiert
+   ausschließlich im Signaturschritt.
+2. Der Workflow übermittelt das Bundle einmal im Modus `AUTOMATIC` und
+   protokolliert die Deployment-ID. Bei unklarem Uploadstatus zuerst den
+   Portal-Eintrag prüfen. Keinen weiteren Upload auf Verdacht auslösen.
+3. Nach `PUBLISHED` lädt der Beispiel-Build das Plugin mit `-PbreedCentral`
+   aus einem leeren Cache. Für die Abnahme den Consumer-Test mit neuem Cache
+   wiederholen und die Herkunft beider Module in der Gradle-Ausgabe prüfen.
+
+**Stand vor dem Upload:** Die vier Central-Secrets sind für Breed noch
+nicht verfügbar. Es gibt keine Deployment-ID und keinen öffentlichen
+Erfolgsnachweis. Keine Rolle, keine Mission und kein E2E-Lauf gestartet.
