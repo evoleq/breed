@@ -543,6 +543,9 @@ on another system.
 
 ## When to rely on the result
 
+Use the [deployment review checklist](deployment-review.md) to compare
+the tested fixture with the intended environment before the first turn.
+
 1. Reproduce the checks on a second clean deployment using the same policy
    and fixtures. Change only documented bindings and supported platform
    inputs. Compare outcomes and review any difference in enforcement.
