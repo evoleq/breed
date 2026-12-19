@@ -94,3 +94,30 @@ Als erste technische Nachschärfung wird der bestehende Verification Contract um
 5. Flaky-Befunde mit Folge-Ticket statt Retry-Schleife übergeben.
 
 Erst danach folgen die sieben ControlVerifier-Checks und weitere Provider-/IDE-Integrationen. Alle Implementierungstests bleiben synthetisch und rollenfrei, bis ein menschliches Start-Gate sie freigibt.
+
+## 9. Versuchsprotokoll: Breed-Nachschärfung und Abschluss
+
+Am 19.12.2026 wurde der kleinste freigegebene Breed-Nachschärfungsschritt auf
+`feature/breed-close-decision` umgesetzt und veröffentlicht. Der Scope blieb auf
+Breed beschränkt; es wurde keine Rolle gestartet.
+
+- PR: [#7 — Persist risk-aware Breed closure decisions](https://github.com/evoleq/breed/pull/7)
+- Basis: `release/bees-n-drones-alpha-1`
+- geprüfter Head: `17da66b3091e64e9d1efbf92cb031012325cc581`
+- Inhalt: persistierter `CloseDecision` mit gebundener `CiReceipt`, sichtbare Zustände
+  `DONE`/`DONE_WITH_ACCEPTED_RISK`, Journal-Replay für Format v8 und Regressionstest
+  für die akzeptierte Risikobeendigung.
+
+Der erfolgreiche CI-Nachlauf war Workflow `Verify Breed`, Run `50496696111`
+(Run-Nr. 61). Beide Jobs waren erfolgreich:
+
+- `lean`: `success`
+- `kotlin` (`gradle --no-daemon check`): `success`
+
+Nach dem grünen CI-Nachlauf wurde PR #7 per Squash-Merge angenommen. Der resultierende
+Merge-Commit ist `caa18f18ecec843134c36df8458f918a1cd87032`; GitHub meldete
+`merged: true` und den PR-Zustand `closed`.
+
+Der lokale, unabhängige `.gitignore`-Eintrag (`/local.properties`) war ausdrücklich
+nicht Teil des PRs. Damit sind Implementierung, CI-Nachweis und Merge reproduzierbar
+über Branch, vollständige SHAs und die CI-Run-ID dokumentiert.
