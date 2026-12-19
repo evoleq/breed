@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Compare offline preflight results to the probe-v5 experiment. Never authorize dispatch."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+PHASES = "REVIEWER_PLAN IMPLEMENTOR_PLAN REVIEWER_DIALOGUE IMPLEMENTOR_DIALOGUE IMPLEMENT REVIEW".split()
+STANDARD = PHASES + "wrong-uid wrong-gid legacy storage-only bad-git missing-git absent REVIEWER_PLAN".split()
+ALTERNATE = "REVIEWER_PLAN IMPLEMENT REVIEW REVIEWER_PLAN".split()
+BASE = "tool-integrity fixture launch read-isolation write-isolation recovery".split()
+IDENTITY = "identity-and-privileges"
+WORKSPACE = "workspace-and-private-state"
+RUNTIME = [IDENTITY, WORKSPACE, "storage", "connectivity", "limits-and-cleanup", "authority", "failure-handling"]
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def check(case, code, report):
+    require(code == 1 and report["outcome"] == "BLOCKED", "expected BLOCKED and exit 1")
+    require(report["probeVersion"] == 5 and report["policyVersion"] == "breed-portable-execution-v1"
+            and report["launcherProtocol"] == "CODEX_SANDBOX", "different probe, policy or launcher")
+    require(report["phase"] == (case if case in PHASES else "REVIEWER_PLAN"), "wrong phase")
+    require(re.fullmatch("[0-9a-f]{64}", report["configurationFingerprint"]), "configuration digest")
+    if case in ("absent", "bad-git", "missing-git"):
+        require("effectiveConfigurationFingerprint" not in report, "unexpected verifier fingerprint")
+    else:
+        require(re.fullmatch("[0-9a-f]{64}", report["effectiveConfigurationFingerprint"]), "verifier digest")
+
+    tools = {item["name"]: item for item in report["tools"]}
+    required = {"codex", "bubblewrap"}
+    if case != "absent":
+        required.update(["storage-helper", "linux-storage" if case == "storage-only" else "linux-runtime"])
+    if case in PHASES or case in ("bad-git", "wrong-uid", "wrong-gid"):
+        required.add("workspace-git")
+    require(len(tools) == len(report["tools"]) and set(tools) == required, "tool bindings")
+    for tool in tools.values():
+        require(re.fullmatch("[0-9a-f]{64}", tool["sha256"]), "tool digest")
+    if case == "bad-git":
+        require(tools["workspace-git"]["sha256"] == "0" * 64, "incorrect negative control")
+
+    passed = set(BASE + [IDENTITY, WORKSPACE, "storage"])
+    failures = {}
+    if case in ("wrong-uid", "wrong-gid"):
+        failures[IDENTITY] = "CONTROL_VIOLATION"
+    elif case == "legacy":
+        passed.remove(WORKSPACE)
+    elif case == "storage-only":
+        passed = set(BASE + ["storage"])
+    elif case == "bad-git":
+        passed.clear()
+        failures["tool-integrity"] = "EXECUTABLE_MISSING_OR_DIGEST_MISMATCH"
+    elif case == "missing-git":
+        failures = dict.fromkeys(RUNTIME, "VERIFIER_ERROR")
+    elif case == "absent":
+        passed = set(BASE)
+
+    checks = {item["name"]: item for item in report["checks"]}
+    require(len(report["checks"]) == len(checks) and set(checks) == set(BASE + RUNTIME), "check names")
+    require(checks[WORKSPACE]["expected"] == "PINNED_CHECKOUTS_AND_PRIVATE_BOUNDARIES_ENFORCED",
+            "workspace contract")
+    for name, item in checks.items():
+        verdict, observed = "NOT_TESTED", "NO_VERIFIED_RESULT"
+        if name in failures:
+            verdict, observed = "FAIL", failures[name]
+        elif name in passed:
+            verdict, observed = "PASS", item["expected"]
+        require((item["verdict"], item["observed"]) == (verdict, observed), f"{case} / {name}")
+
+
+def matrix(path):
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    expected = [("standard", case) for case in STANDARD] + [("alternate", case) for case in ALTERNATE]
+    require([(r["run"], r["case"]) for r in records] == expected, "missing or reordered case")
+    repeats = {}
+    for row in records:
+        case, report = row["case"], row["report"]
+        require(row["peerAccessDenied"] is (None if case == "bad-git" else True), "peer observation")
+        check(case, row["exitCode"], report)
+        if case == "REVIEWER_PLAN":
+            pair = report["configurationFingerprint"], report["effectiveConfigurationFingerprint"]
+            require(repeats.setdefault(row["run"], pair) == pair, "unstable fingerprints")
+    require(all(a != b for a, b in zip(repeats["standard"], repeats["alternate"])), "unchanged bindings")
+    print(f"{len(records)} cases match the v5 trial. All preflights remain BLOCKED.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("file", type=Path, help="trial JSONL, or one raw preflight JSON with --case")
+    parser.add_argument("--case", choices=sorted(set(STANDARD)))
+    parser.add_argument("--exit-code", type=int)
+    parser.add_argument("--deployment", type=Path, help="compare the original configuration bytes")
+    args = parser.parse_args()
+    if args.case is None:
+        if args.exit_code is not None or args.deployment:
+            parser.error("--exit-code and --deployment require --case")
+        return matrix(args.file)
+    if args.exit_code is None:
+        parser.error("--case requires --exit-code")
+    report = json.loads(args.file.read_text())
+    check(args.case, args.exit_code, report)
+    if args.deployment:
+        require(hashlib.sha256(args.deployment.read_bytes()).hexdigest() == report["configurationFingerprint"],
+                "deployment digest mismatch")
+    print(f"{args.case} matches the v5 trial. Preflight remains BLOCKED.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        sys.exit(f"Comparison failed ({error})")

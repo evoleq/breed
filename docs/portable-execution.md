@@ -211,7 +211,7 @@ for local paths and lowercase SHA-256 digests.
   ],
   "controlVerifier": {
     "name": "linux-storage",
-    "version": "4",
+    "version": "5",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": ["--verify-linux-storage", "/absolute/path/to/deployment.json"]
@@ -254,7 +254,7 @@ expected values from the process being tested.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "4",
+    "version": "5",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -291,6 +291,63 @@ paths. Compare measurements only within the same probe version and deployment.
 These Linux checks belong to the optional adapter. Other deployments can
 provide equivalent evidence through the unchanged seven-control protocol.
 See the [identity trial and scope](experiments/linux-identity.md).
+
+### Optional Linux workspace verifier
+
+Probe version 5 adds `workspace-and-private-state` to the identity and
+storage checks. The seven-control protocol stays portable. This adapter
+uses Linux procfs, a trusted Git executable, symbolic links and disposable
+local worktrees. It has no dependency on a specific machine, hypervisor,
+host Git checkout, account number or Docker socket.
+
+Start with the [Codex deployment](#run-the-offline-preflight) and retain
+both `bubblewrap` and the [storage helper](#optional-linux-storage-verifier).
+Append the one additional entry shown below to `tools`. Replace the
+top-level `controlVerifier` with the one shown here. Set all paths and
+digests from the trusted deployment. Use the same absolute configuration
+path for the outer preflight and the verifier. Supply the intended numeric
+[identity](#optional-linux-identity-and-storage-verifier) as two strings.
+
+```json
+{
+  "tools": [
+    {
+      "name": "workspace-git",
+      "version": "2.53.0",
+      "path": "/absolute/path/to/git",
+      "sha256": "REPLACE_WITH_GIT_SHA256"
+    }
+  ],
+  "controlVerifier": {
+    "name": "linux-runtime",
+    "version": "5",
+    "path": "/absolute/path/to/preflight/bin/preflight",
+    "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
+    "arguments": [
+      "--verify-linux-workspace",
+      "/absolute/path/to/deployment.json",
+      "EXPECTED_UID",
+      "EXPECTED_GID"
+    ]
+  }
+}
+```
+
+Protect the complete distribution and Git installation, including helpers
+and system configuration. Use a clean runtime with standard Git file refs,
+support for `git init --initial-branch` and `git worktree list --porcelain -z`,
+and access to each process's own `/proc/self/fd`. Missing prerequisites
+block acceptance. Run the normal offline preflight once for each phase.
+The adapter supplies all repository paths, revisions and synthetic data.
+
+The parent and child must run in the assigned worktree at the expected
+revision. Each must be able to edit its own test file only in `IMPLEMENT`.
+The verifier compares both worktrees, the source checkout, Git metadata,
+private state and credential contents against its own snapshot. The
+effective fingerprint includes the Git digest, fixture scheme, branch,
+baseline, handover and selected review commit. Earlier verifier modes
+keep their original coverage. A successful workspace check still leaves
+four controls open. See the [reproduction guide, results and limits](experiments/workspace-private.md).
 
 ## When to rely on the result
 

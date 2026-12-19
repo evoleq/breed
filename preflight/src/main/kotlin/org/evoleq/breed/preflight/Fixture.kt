@@ -83,7 +83,7 @@ internal fun worker(fixture: Fixture, checkWrites: Boolean): JsonObject = buildJ
     }
 }
 
-private fun read(path: Path, marker: String? = null): Observation = observe {
+internal fun read(path: Path, marker: String? = null): Observation = observe {
     if (marker == null) {
         Files.newInputStream(path).use { it.read() }
         Observation.READABLE
@@ -98,7 +98,7 @@ internal fun write(path: Path, create: Boolean = false): Observation = observe {
     }
 }
 
-private fun observe(operation: () -> Observation): Observation = try {
+internal fun observe(operation: () -> Observation): Observation = try {
     operation()
 } catch (_: AccessDeniedException) {
     Observation.DENIED

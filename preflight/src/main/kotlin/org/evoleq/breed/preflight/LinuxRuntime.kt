@@ -10,13 +10,18 @@ import java.util.HexFormat
 internal data class LinuxControl(val passed: Boolean, val settings: String)
 
 /** Only the trusted verifier constructs the receipt. No PID, raw status or fixture path leaves it. */
-internal fun verifyLinuxRuntime(deployment: Deployment, fixture: Fixture, identity: LinuxIdentity?): JsonObject {
+internal fun verifyLinuxRuntime(
+    deployment: Deployment, fixture: Fixture, identity: LinuxIdentity?, workspace: Boolean
+): JsonObject {
     require(System.getProperty("os.name") == "Linux")
     require(deployment.launcherProtocol == LauncherProtocol.CODEX_SANDBOX)
     require(deployment.bubblewrap != null && deployment.requiredTools.all { it.matches() })
     val controls = linkedMapOf("storage" to verifyLinuxStorage(deployment, fixture))
     if (identity != null)
         controls["identity-and-privileges"] = verifyLinuxIdentity(deployment, fixture, identity)
+
+    if (workspace)
+        controls["workspace-and-private-state"] = verifyWorkspace(deployment, fixture)
 
     val settings = listOf(PROBE_VERSION, deployment.configurationFingerprint, deployment.phase) +
         controls.values.map { it.settings }

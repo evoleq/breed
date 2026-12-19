@@ -108,6 +108,7 @@ private fun testStorageEvidence() {
 
 private fun testPreflight() {
     testLinuxIdentity()
+    if (System.getProperty("os.name") == "Linux") testWorkspaceCheckouts()
     testStorageEvidence()
     testSandboxOptions()
     val directory = Files.createTempDirectory("breed-preflight-test-")
