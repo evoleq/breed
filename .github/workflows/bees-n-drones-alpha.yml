@@ -46,10 +46,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
-      - run: gradle --no-daemon -p gradle-plugin publishAllPublicationsToGitHubPackagesRepository
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify published Gradle plugin marker
+      - name: Publish or reuse exact Gradle plugin version
         shell: bash
         env:
           GITHUB_ACTOR: ${{ github.actor }}
@@ -59,10 +56,25 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' gradle-plugin/build.gradle.kts)
           test -n "$version"
           marker="https://maven.pkg.github.com/evoleq/breed/org/evoleq/bees/n/drones/org.evoleq.bees.n.drones.gradle.plugin/${version}/org.evoleq.bees.n.drones.gradle.plugin-${version}.pom"
+          if curl --fail-with-body --silent --show-error --location \
+              --user "$GITHUB_ACTOR:$GITHUB_TOKEN" \
+              "$marker" >/dev/null; then
+            echo "Breed marker already exists; reusing immutable version $version"
+          else
+            gradle --no-daemon -p gradle-plugin publishAllPublicationsToGitHubPackagesRepository
+          fi
+          printf 'BREED_PLUGIN_VERSION=%s\nBREED_PLUGIN_MARKER=%s\n' "$version" "$marker" >> "$GITHUB_ENV"
+      - name: Verify published Gradle plugin marker
+        shell: bash
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
           curl --fail-with-body --silent --show-error --location \
             --user "$GITHUB_ACTOR:$GITHUB_TOKEN" \
-            "$marker" >/dev/null
-          echo "Verified authenticated Breed marker: $version"
+            "$BREED_PLUGIN_MARKER" >/dev/null
+          echo "Verified authenticated Breed marker: $BREED_PLUGIN_VERSION"
       - run: gradle --no-daemon -p examples/bees-n-drones writeBreedPilotConfig
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
