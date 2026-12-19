@@ -167,3 +167,19 @@ und [Publisher API](https://central.sonatype.org/publish/publish-portal-api/).
 **Stand vor dem Upload:** Die vier Central-Secrets sind für Breed noch
 nicht verfügbar. Es gibt keine Deployment-ID und keinen öffentlichen
 Erfolgsnachweis. Keine Rolle, keine Mission und kein E2E-Lauf gestartet.
+
+### GitHub und Zugangsvorbereitung
+
+- [Commit 3e5ea9d](https://github.com/evoleq/breed/commit/3e5ea9dd6382344c5aae63637e8abd9d7061d0f5)
+  auf `release/breed-central-alpha3` gepusht (Exitcode 0).
+  [Verify Breed 50513661354](https://github.com/evoleq/breed/actions/runs/50513661354)
+  meldete Erfolg für Kotlin und Lean. Der Vorbereitungsbranch löst
+  keinen Upload aus.
+- Die GitHub-Organisation erlaubt die Verwaltung von Actions-Secrets.
+  Für die neuen Einträge ist die Auswahl auf das Repository `breed`
+  beschränkt. Keine neuen Zugriffsrechte für den Consumer erforderlich.
+- In den geprüften lokalen Gradle-, Maven- und Evoleq-Konfigurationsdateien
+  wurden keine Central-Zugangsdaten gefunden. Der lokale GnuPG-Standardordner
+  enthielt keine privaten Schlüsseldateien. Es wurden keine Werte protokolliert.
+  Ein bestehender [Portal-Token](https://central.sonatype.org/publish/generate-portal-token/)
+  ist in Sonatype nach Schließen des Dialogs nicht erneut abrufbar.
