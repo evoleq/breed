@@ -9,6 +9,12 @@ launch. No matching version 9 report exists for that deployment. The
 guests. No live role, model call, login, claim, approval or migration was
 performed. There is no new live preflight exit code.
 
+## Follow-up measurement
+
+The [synthetic REVIEWER_PLAN rehearsal](reviewer-plan-rehearsal.md)
+completed the next experiment described below. The live decision remains
+blocked pending evidence for the intended deployment.
+
 ## Smallest useful next step
 
 Prepare a repeatable, isolated rehearsal of **REVIEWER_PLAN only**.
