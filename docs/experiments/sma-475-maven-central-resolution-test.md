@@ -1,6 +1,12 @@
 # SMA-475: Maven-Central-Auflösungstest
 
-## Zweck
+**Stand 19.12.2026** – Maven Central hat beide Module für
+`0.1.0-alpha.3` veröffentlicht. Solawi hat die öffentliche Version ohne
+GitHub-Packages-Zugang geladen (Exitcode **0**). Die ersten Abschnitte halten die
+Fehlversuche vor der Veröffentlichung fest. Das Ergebnis steht unter
+[Öffentliche Abnahme](#öffentliche-abnahme).
+
+## Erster Versuch
 
 Prüfen, ob `solawi-bid` den bekannten Breed-Plugin-Stand
 `0.1.0-alpha.3` ohne GitHub-Package-Repository und ohne GitHub-Package-
@@ -245,3 +251,55 @@ Erfolgsnachweis. Keine Rolle, keine Mission und kein E2E-Lauf gestartet.
   muss der Fingerabdruck im Workflow aktualisiert werden. Der lokale Test
   mit dem öffentlichen Testschlüssel ergab sechs gültige Signaturen,
   Exitcode 0. Die Wiederholungslogik bestand die drei Statusprüfungen erneut.
+
+## Öffentliche Abnahme
+
+Nach einer Wartezeit bestätigten beide Schlüsselserver nochmals denselben
+Fingerabdruck. Der Push von `e9e187c393968798c581f24ed3b37fb82da40a09`
+auf den Wiederholungsbranch für `ba2befed-78a8-4f95-9542-6c1dd2fe083f`
+hatte Exitcode 0. [Kotlin und Lean](https://github.com/evoleq/breed/actions/runs/50517062667)
+und der [dritte Release-Lauf](https://github.com/evoleq/breed/actions/runs/50517062675)
+waren erfolgreich. Der Runner verifizierte alle sechs Signaturen mit dem
+frisch von Ubuntu geladenen Schlüssel. Deployment
+`98bb3672-93d1-4dfe-8815-441b36250cbe` ging am 19.12.2026 von
+`VALIDATING` (17:26:32 UTC) über `PUBLISHING` zu `PUBLISHED` (17:33:53 UTC).
+Die beiden anonymen Zwischenabrufe während `PUBLISHING` ergaben HTTP 404
+(curl 22). Der anschließende öffentliche Gradle-Beispielbuild war mit
+Exitcode 0 erfolgreich. Welche Verzögerung oder welcher Schlüsselserver
+für die vorherigen Fehler maßgeblich war, ist damit nicht geklärt.
+
+Alle sechs Dateien samt `.asc` wurden nach der Veröffentlichung anonym
+von `repo.maven.apache.org` heruntergeladen und unabhängig geprüft.
+GnuPG bestätigte bei allen sechs `VALIDSIG` für den freigegebenen
+Fingerabdruck (Exitcode 0). SHA-256 der veröffentlichten Dateien:
+
+| Datei | SHA-256 |
+|---|---|
+| [Marker-POM](https://repo.maven.apache.org/maven2/org/evoleq/bees/n/drones/org.evoleq.bees.n.drones.gradle.plugin/0.1.0-alpha.3/org.evoleq.bees.n.drones.gradle.plugin-0.1.0-alpha.3.pom) | `856fbbb63b953807777d47567b87a4aa6d421d0f478c33b96087b5b80a6f44b3` |
+| [Implementierungs-POM](https://repo.maven.apache.org/maven2/org/evoleq/breed/bees-n-drones/0.1.0-alpha.3/bees-n-drones-0.1.0-alpha.3.pom) | `be33a5985309b77ed909cf3b35533084c44ed79b261aff30b080a6988e1ef91b` |
+| [Plugin-JAR](https://repo.maven.apache.org/maven2/org/evoleq/breed/bees-n-drones/0.1.0-alpha.3/bees-n-drones-0.1.0-alpha.3.jar) | `14d22ceea993a0c59a51acf62817d7e98b50855b2fadd5c3ab8da3a8d0773d88` |
+| Modulmetadaten | `a503ee6195384ffbc321235d7356a6aa8cb5d736575c53fe9a0125afaa14f3ec` |
+| Sources | `5db5343b0c8f64844ba91f5ded5ef317c244210dab0a646b6cfefa4a5b91dac4` |
+| Javadoc | `28647501fcf2766db1dad39d7c6d08a8ec87ffd3e623e89d55714438317adf12` |
+
+### Abnahme in solawi-bid
+
+Für den abschließenden Lauf wurde die oben beschriebene Testkopie mit
+`exclusiveContent` für Maven Central, einem neuen Gradle-Home und neuem
+Projektcache verwendet. Die Umgebung enthielt nur PATH, JAVA_HOME, LANG
+und GRADLE_USER_HOME. Reproduktion mit JDK 21 und Gradle 8.14.5 im PATH:
+
+```bash
+env -i PATH="$PATH" JAVA_HOME="$JAVA_HOME" LANG=C.UTF-8 GRADLE_USER_HOME="$(mktemp -d)" \
+  gradle --no-daemon --refresh-dependencies --project-cache-dir "$(mktemp -d)" \
+  --no-configuration-cache --info help --task writeBreedPilotConfig
+```
+
+Gradle lud Marker-POM, Implementierungs-POM, Modulmetadaten und Plugin-JAR
+von `repo.maven.apache.org`. Der zusätzliche HEAD auf eine Marker-JAR ergab
+erwartungsgemäß keinen Treffer, denn der Marker hat Packaging `pom`.
+Die SHA-256 der Plugin-JAR im frischen Cache stimmt mit der oben geprüften
+JAR überein. Die Hilfe meldete den Typ
+`org.evoleq.breed.gradle.WriteBreedPilotConfig` und `BUILD SUCCESSFUL in 1m 51s`.
+**Exitcode 0**. Der Original-Checkout blieb bei `9efa144d` mit Alpha.2
+unverändert. Kein Aufruf der Konfigurationsaufgabe, kein Rollenstart, kein E2E.
