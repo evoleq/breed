@@ -15,6 +15,11 @@ The [synthetic REVIEWER_PLAN rehearsal](reviewer-plan-rehearsal.md)
 completed the next experiment described below. The live decision remains
 blocked pending evidence for the intended deployment.
 
+A [subsequent two-boot trial](reviewer-plan-operations.md) exercised the
+installed MCP software, durable test storage and resource containment.
+The operator selected a local baseline and deferred the second machine.
+The dedicated login inventory reported no session.
+
 ## Smallest useful next step
 
 Prepare a repeatable, isolated rehearsal of **REVIEWER_PLAN only**.
