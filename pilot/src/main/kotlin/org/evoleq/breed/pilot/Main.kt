@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|release-for-retry|approve|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
     }
     val config = Path.of(args.first()).toAbsolutePath().normalize()
     val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
@@ -97,6 +97,20 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
             print(runner.output().render())
         }
         "approve" -> { expect(2); decide(Command.Approve(request[1])) }
+        "close" -> {
+            require(request.size in 7..8) {
+                "Expected EVENT_ID RUN_ID JOB_ID passed|failed ENVIRONMENT ARTIFACT RATIONALE [FOLLOW_UPS]"
+            }
+            val state = runner.status().state
+            val handover = requireNotNull(state.handover) { "No candidate to close" }
+            val review = requireNotNull(state.review) { "No final review to close" }
+            val outcome = request[3]
+            require(outcome == "passed" || outcome == "failed") { "Expected passed or failed" }
+            val followUps = request.getOrNull(7)?.split(',')?.filter(String::isNotBlank).orEmpty()
+            decide(Command.Close(review.id, CiReceipt(
+                contract.repository, contract.id, handover.commit, request[1], request[2],
+                outcome == "passed", request[4], request[5]), request[6], followUps))
+        }
         "answer" -> { expect(2); decide(Command.Resolve(request[1])) }
         "stop" -> { expect(2); decide(Command.Stop(request[1])) }
         "feedback" -> {
