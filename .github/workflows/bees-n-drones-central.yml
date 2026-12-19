@@ -58,6 +58,23 @@ jobs:
           CENTRAL_SIGNING_KEY: ${{ secrets.CENTRAL_SIGNING_KEY }}
           CENTRAL_SIGNING_PASSWORD: ${{ secrets.CENTRAL_SIGNING_PASSWORD }}
         run: bash scripts/bundle-gradle-plugin.sh "$VERSION"
+      - name: Verify the bundle independently with the published signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          fingerprint=49914C4B0FD66521BDBA721F4E7B5784B781AA4A
+          export GNUPGHOME="$(mktemp -d)"
+          curl -qfsS --retry 2 --max-time 30 \
+            "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$fingerprint" |
+            gpg --batch --import
+          unzip -q "gradle-plugin/build/breed-$VERSION.zip" -d "$GNUPGHOME/check"
+          shopt -s globstar nullglob
+          signatures=("$GNUPGHOME"/check/**/*.asc)
+          test "${#signatures[@]}" = 6
+          for sig in "${signatures[@]}"; do
+            gpg --batch --status-fd 1 --verify "$sig" "${sig%.asc}" |
+              grep -F "[GNUPG:] VALIDSIG $fingerprint "
+          done
       - name: Submit once and await publication
         shell: bash
         env:

@@ -232,3 +232,16 @@ Erfolgsnachweis. Keine Rolle, keine Mission und kein E2E-Lauf gestartet.
   betroffenen Koordinaten vor dem erneuten Upload. Simulation mit der
   Fehlermeldungsstruktur des ersten Versuchs: `FAILED` erlaubt den Upload,
   `PUBLISHED` und `VALIDATING` sperren ihn. YAML- und Bash-Prüfungen erfolgreich.
+- [Zweiter Versuch](https://github.com/evoleq/breed/actions/runs/50515748637)
+  von `d3a2444` am 19.12.2026 um 17:13 UTC. Die
+  [CI](https://github.com/evoleq/breed/actions/runs/50515748615) war grün.
+  Staging, Beispiel, sechs Signaturen und die Prüfung des vorigen Fehlers
+  waren erfolgreich. Deployment `ba2befed-78a8-4f95-9542-6c1dd2fe083f`
+  ging von `VALIDATING` auf `FAILED` (Exitcode 1). Dieselbe Meldung zur
+  Schlüsselsuche betraf alle sechs Dateien. Die Ursache ist nicht bestätigt.
+- Als zusätzliche Prüfung lädt der Runner den öffentlichen Schlüssel von
+  Ubuntu in einen eigenen Schlüsselbund und verifiziert jede Signatur
+  im fertigen ZIP gegen den freigegebenen Fingerabdruck. Bei Rotation
+  muss der Fingerabdruck im Workflow aktualisiert werden. Der lokale Test
+  mit dem öffentlichen Testschlüssel ergab sechs gültige Signaturen,
+  Exitcode 0. Die Wiederholungslogik bestand die drei Statusprüfungen erneut.
