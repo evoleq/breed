@@ -28,7 +28,7 @@ Add the plugin and mission configuration to the root `build.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("org.evoleq.bees.n.drones") version "0.1.0-alpha.2"
+    id("org.evoleq.bees.n.drones") version "0.1.0-alpha.3"
 }
 
 breed {
