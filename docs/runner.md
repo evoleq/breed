@@ -75,6 +75,8 @@ Pass an immutable `VerificationContract` to `Cooperation.start` to make handover
 
 A failed receipt returns to implementation with the failure available in the agent task. A passing receipt enables independent review. A new handover requires its own receipt, even if it uses the same commit. Final approval still belongs to the human. Missions started without a verification contract retain their existing flow.
 
+At the final gate of a mission with a verification contract, closure uses `Command.Close` rather than a bare approval. The command persists a `CloseDecision` containing the candidate commit, CI run/job, outcome, environment, artifact and human rationale. A passed receipt exposes `DONE`; a failed receipt requires at least one follow-up ID and exposes `DONE_WITH_ACCEPTED_RISK`. The local pilot accepts `close EVENT_ID RUN_ID JOB_ID passed|failed ENVIRONMENT ARTIFACT RATIONALE [FOLLOW_UPS]`. A risk-accepted closure is explicit evidence of deferral, not a green verification result.
+
 ## Local pilot entry point
 
 Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. The host supplies the saved Codex CLI authentication. The implementation branch must already exist and be available for a worktree.
@@ -86,6 +88,7 @@ Run `pilot CONFIG inventory` to list registered worktrees under the configured `
 - `status` reads the persisted handoff and reports the exact next action without invoking an agent.
 - `wake-at` prints only the UTC time of a pending quota retry, if any. A host scheduler can call `resume-due` periodically. It exits without invoking Codex unless a saved quota wait is due. Competing invocations can consume that wait only once. The pilot command does not install a host scheduler.
 - `approve EVENT_ID TARGET_ID` and `answer EVENT_ID TEXT` enter human decisions. Use `feedback EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]` to record a human input and `disposition EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]` to record its resolution or explicit deferral. `stop EVENT_ID REASON` stops the mission.
+- `close EVENT_ID RUN_ID JOB_ID passed|failed ENVIRONMENT ARTIFACT RATIONALE [FOLLOW_UPS]` records a bound CI receipt and closes at `DONE` or `DONE_WITH_ACCEPTED_RISK` (comma-separated follow-up IDs for a failed receipt).
 - `verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT` is a local operator import after authenticating the external verifier and checking the artifact. Use a private mission directory and restrict the command to the designated operator.
 
 ### Host layout for a pilot mission

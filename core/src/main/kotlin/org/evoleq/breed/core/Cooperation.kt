@@ -10,7 +10,7 @@ enum class Phase(val actor: Role?) {
     IMPLEMENTOR_PLAN(Role.IMPLEMENTOR), REVIEWER_DIALOGUE(Role.REVIEWER),
     IMPLEMENTOR_DIALOGUE(Role.IMPLEMENTOR), PLAN_GATE(Role.HUMAN),
     IMPLEMENT(Role.IMPLEMENTOR), VERIFICATION(Role.VERIFIER), REVIEW(Role.REVIEWER), FINAL_GATE(Role.HUMAN),
-    QUESTION(Role.HUMAN), DONE(null), HALTED(null)
+    QUESTION(Role.HUMAN), DONE(null), DONE_WITH_ACCEPTED_RISK(null), HALTED(null)
 }
 
 data class Plan(val id: String, val author: Role, val text: String)
@@ -67,6 +67,47 @@ data class VerificationReceipt(
             listOf(environment, artifact).all { it.isNotBlank() && it.length <= 10_000 }
 }
 
+/** A project/CI receipt bound to the exact candidate being closed. */
+data class CiReceipt(
+    val repository: String,
+    val contractId: String,
+    val commit: String,
+    val runId: String,
+    val jobId: String,
+    val passed: Boolean,
+    val environment: String,
+    val artifact: String
+) {
+    init {
+        require(listOf(repository, contractId, commit, runId, jobId, environment, artifact)
+            .all { it.isNotBlank() && it.length <= 10_000 })
+    }
+
+    fun matches(contract: VerificationContract, candidate: Evidence): Boolean =
+        repository == contract.repository && contractId == contract.id && commit == candidate.commit
+}
+
+/** Human closure decision retained in the journal through Command.Close. */
+data class CloseDecision(
+    val eventId: String,
+    val targetId: String,
+    val decidedBy: Participant,
+    val candidateCommit: String,
+    val ciReceipt: CiReceipt,
+    val acceptedRisk: Boolean,
+    val rationale: String,
+    val followUps: List<String>
+) {
+    init {
+        require(eventId.isNotBlank() && targetId.isNotBlank() && candidateCommit.isNotBlank())
+        require(rationale.isNotBlank() && rationale.length <= 10_000)
+        require(followUps.size <= 100 && followUps.all { it.isNotBlank() && it.length <= 512 })
+        require(acceptedRisk == !ciReceipt.passed)
+        require(ciReceipt.commit == candidateCommit)
+        if (acceptedRisk) require(followUps.isNotEmpty())
+    }
+}
+
 data class Question(val phase: Phase, val from: Role, val text: String)
 data class Answer(val question: Question, val text: String)
 
@@ -109,6 +150,8 @@ sealed interface Command {
     data class Handover(val evidence: Evidence) : Command
     data class Review(val evidence: Evidence, val accepted: Boolean, val explanation: String) : Command
     data class Verify(val receipt: VerificationReceipt) : Command
+    data class Close(val targetId: String, val receipt: CiReceipt,
+                     val rationale: String, val followUps: List<String>) : Command
     data class Stop(val reason: String) : Command
 }
 
@@ -143,7 +186,8 @@ data class Cooperation internal constructor(
     val feedback: Map<String, HumanFeedback> = emptyMap(),
     val verificationContract: VerificationContract? = null,
     val handoverId: String? = null,
-    val verification: VerificationReceipt? = null
+    val verification: VerificationReceipt? = null,
+    val closeDecision: CloseDecision? = null
 ) {
     fun feedbackBlockingApproval(): List<HumanFeedback> =
         feedback.values.filter { it.pending && (it.input.gate == phase || phase == Phase.FINAL_GATE) }
@@ -248,6 +292,8 @@ fun evolve(state: Cooperation, input: Event): Transition {
     }
     if (human && command is Command.Approve && state.feedbackBlockingApproval().isNotEmpty())
         return reject("Open human feedback for this approval")
+    if (human && command is Command.Close && state.feedbackBlockingApproval().isNotEmpty())
+        return reject("Open human feedback for this closure")
     val isHumanStop = actor.role == Role.HUMAN && command is Command.Stop
     if (!isHumanStop && state.phase.actor != actor.role) return reject("Wrong role")
     if (actor.role != Role.HUMAN && state.turns >= state.turnLimit) return reject("Turn budget")
@@ -292,8 +338,19 @@ fun evolve(state: Cooperation, input: Event): Transition {
                 review = ReviewRecord(event.id, command))
         state.phase == Phase.FINAL_GATE && command is Command.Approve &&
             command.targetId == state.review?.id && state.review.command.accepted == true &&
-            (state.verificationContract == null || state.verification?.passed == true) ->
+            state.verificationContract == null ->
             state.copy(phase = Phase.DONE)
+        state.phase == Phase.FINAL_GATE && command is Command.Close &&
+            command.targetId == state.review?.id && state.review.command.accepted == true &&
+            state.verificationContract != null && state.handover != null &&
+            command.receipt.matches(state.verificationContract, state.handover) &&
+            command.rationale.isNotBlank() && command.followUps.all(String::isNotBlank) -> {
+            val decision = CloseDecision(event.id, command.targetId, actor,
+                state.handover.commit, command.receipt, !command.receipt.passed,
+                command.rationale, command.followUps)
+            state.copy(phase = if (command.receipt.passed) Phase.DONE else Phase.DONE_WITH_ACCEPTED_RISK,
+                closeDecision = decision)
+        }
         else -> return reject("Invalid transition or target")
     }
     val turns = state.turns + if (actor.role == Role.HUMAN) 0 else 1

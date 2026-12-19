@@ -329,9 +329,19 @@ private fun verificationBindsContractAndCandidate() = withStore { dir ->
     val rendered = output.render()
     check(rendered.contains("1  val export = true"))
     check(rendered.indexOf("[CODE_REVIEW]") in 0 until rendered.indexOf("[APPROVAL_REQUIRED]"))
-    runner.decide(Command.Approve(checkNotNull(reviewed.review).id))
-    check(reopen().status().state.phase == Phase.DONE)
-    println("PASS verificationBindsContractAndCandidate")
+    check(runner.human(Event("verification", "missing-ci-close", reviewed.revision, human,
+        Command.Approve(checkNotNull(reviewed.review).id))) is Transition.Rejected)
+    val ciReceipt = CiReceipt(contract.repository, contract.id, corrected.commit,
+        "ci-run-42", "e2e-job-7", false, "github-actions", "artifacts/e2e.xml")
+    runner.decide(Command.Close(checkNotNull(reviewed.review).id, ciReceipt,
+        "The remaining CI failures are flaky and tracked separately.", listOf("SMA-631", "SMA-632")))
+    val closed = reopen().status().state
+    check(closed.phase == Phase.DONE_WITH_ACCEPTED_RISK)
+    check(closed.closeDecision?.ciReceipt == ciReceipt)
+    check(closed.closeDecision?.decidedBy == human)
+    check(reopen().output().render().contains("DONE_WITH_ACCEPTED_RISK"))
+    check(reopen().output().render().contains("SMA-631, SMA-632"))
+    println("PASS verificationBindsContractAndCandidate and persists accepted-risk closure")
 }
 
 fun main(args: Array<String>) {
