@@ -17,7 +17,7 @@ interface TaskCodec {
     fun failed(exitCode: Int, output: ByteArray): Nothing = throw ProcessFailed()
 }
 
-class ProcessFailed(val usage: UsageReport = UsageReport(),
+open class ProcessFailed(val usage: UsageReport = UsageReport(),
                     detail: String = "Process failed") : Exception(detail)
 
 /**
@@ -26,10 +26,31 @@ class ProcessFailed(val usage: UsageReport = UsageReport(),
  * A failed or interrupted process may have caused effects; the runner retains its claim.
  */
 class ProcessEnvironment(
-    argv: List<String>, private val workingDirectory: Path,
+    argv: List<String>, workingDirectory: Path,
     environment: Map<String, String>, private val codec: TaskCodec,
-    private val timeoutSeconds: Long = 120, private val maxBytes: Int = 1_048_576
+    timeoutSeconds: Long = 120, maxBytes: Int = 1_048_576
 ) : Environment {
+    private val process = BoundedProcess(argv, workingDirectory, environment, timeoutSeconds, maxBytes)
+
+    override fun execute(task: Task): Command = report(task).command
+
+    override fun report(task: Task): AgentOutput {
+        val result = process.run(codec.encode(task))
+        if (result.exitCode != 0) codec.failed(result.exitCode, result.output)
+        return codec.decodeReport(result.output)
+    }
+}
+
+class ProcessOutputLimitExceeded(val channel: String, val maxBytes: Int) :
+    ProcessFailed(detail = "Process $channel exceeded $maxBytes bytes")
+
+data class ProcessResult(val exitCode: Int, val output: ByteArray)
+
+/** Shared process supervision for task execution and deterministic offline workloads. */
+class BoundedProcess(
+    argv: List<String>, private val workingDirectory: Path, environment: Map<String, String>,
+    private val timeoutSeconds: Long, private val maxBytes: Int
+) {
     private val argv = argv.toList()
     private val environment = environment.toMap()
     init {
@@ -37,10 +58,7 @@ class ProcessEnvironment(
         require(timeoutSeconds in 1..86_400 && maxBytes in 1..16_777_216)
     }
 
-    override fun execute(task: Task): Command = report(task).command
-
-    override fun report(task: Task): AgentOutput {
-        val input = codec.encode(task)
+    fun run(input: ByteArray, observe: (Process) -> Unit = {}): ProcessResult {
         require(input.size <= maxBytes)
         val temp = Files.createTempFile("breed-task-", ".bin")
         try {
@@ -58,7 +76,7 @@ class ProcessEnvironment(
                         val bytes = it.readNBytes(maxBytes + 1)
                         if (bytes.size > maxBytes) {
                             kill()
-                            throw ProcessFailed(detail = "Process $channel exceeded $maxBytes bytes")
+                            throw ProcessOutputLimitExceeded(channel, maxBytes)
                         }
                         bytes
                     }
@@ -78,12 +96,13 @@ class ProcessEnvironment(
             val stdout = drain(process.inputStream, "stdout")
             val stderr = drain(process.errorStream, "stderr")
             try {
-                if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS))
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+                observe(process)
+                if (!process.waitFor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS))
                     throw ProcessFailed(detail = "Process exceeded ${timeoutSeconds}s")
                 val out = collect(stdout, "stdout")
                 collect(stderr, "stderr")
-                if (process.exitValue() != 0) codec.failed(process.exitValue(), out)
-                return codec.decodeReport(out)
+                return ProcessResult(process.exitValue(), out)
             } finally {
                 if (process.isAlive) kill()
                 stdout.cancel(true); stderr.cancel(true)

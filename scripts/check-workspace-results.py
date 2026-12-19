@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare offline preflight results to the workspace or connectivity experiment. Never authorize dispatch."""
+"""Compare offline preflight results to the workspace, connectivity or limits experiment. Never authorize dispatch."""
 
 import argparse
 import hashlib
@@ -14,6 +14,9 @@ REGRESSION = "legacy storage-only bad-git missing-git absent REVIEWER_PLAN".spli
 STANDARD = COMMON + REGRESSION
 NETWORK_CASES = ["bad-policy", "missing-policy", "workspace-only"]
 STANDARD_V6 = COMMON + NETWORK_CASES + REGRESSION
+LIMIT_CASES = "wrong-limit missing-limit bad-setsid missing-setsid wrong-helper connectivity-only".split()
+STANDARD_V7 = COMMON + LIMIT_CASES + NETWORK_CASES + REGRESSION
+TRIALS = {5: STANDARD, 6: STANDARD_V6, 7: STANDARD_V7}
 ALTERNATE = "REVIEWER_PLAN IMPLEMENT REVIEW REVIEWER_PLAN".split()
 BASE = "tool-integrity fixture launch read-isolation write-isolation recovery".split()
 IDENTITY = "identity-and-privileges"
@@ -27,14 +30,15 @@ def require(condition, reason):
 
 
 def check(case, code, report, version):
-    require(case in (STANDARD if version == 5 else STANDARD_V6 + ["no-loopback"]), "wrong trial case")
+    require(case in TRIALS[version] or (version == 6 and case == "no-loopback"), "wrong trial case")
     require(code == 1 and report["outcome"] == "BLOCKED", "expected BLOCKED and exit 1")
     require(report["probeVersion"] == version and report["policyVersion"] == "breed-portable-execution-v1"
             and report["launcherProtocol"] == "CODEX_SANDBOX", "different probe, policy or launcher")
     require(report["phase"] == (case if case in PHASES else "REVIEWER_PLAN"), "wrong phase")
     require(re.fullmatch("[0-9a-f]{64}", report["configurationFingerprint"]), "configuration digest")
     verifier_error = case in ("missing-git", "bad-policy", "missing-policy", "no-loopback")
-    if verifier_error or case in ("absent", "bad-git"):
+    verifier_error |= case in ("wrong-limit", "missing-limit", "missing-setsid", "wrong-helper")
+    if verifier_error or case in ("absent", "bad-git", "bad-setsid"):
         require("effectiveConfigurationFingerprint" not in report, "unexpected verifier fingerprint")
     else:
         require(re.fullmatch("[0-9a-f]{64}", report["effectiveConfigurationFingerprint"]), "verifier digest")
@@ -45,25 +49,37 @@ def check(case, code, report, version):
         required.update(["storage-helper", "linux-storage" if case == "storage-only" else "linux-runtime"])
     if case not in ("absent", "storage-only", "legacy", "missing-git"):
         required.add("workspace-git")
+    if version == 7 and case not in ("absent", "storage-only", "legacy", "workspace-only",
+                                      "connectivity-only", "missing-setsid"):
+        required.add("limits-setsid")
     require(len(tools) == len(report["tools"]) and set(tools) == required, "tool bindings")
     for tool in tools.values():
         require(re.fullmatch("[0-9a-f]{64}", tool["sha256"]), "tool digest")
     if case == "bad-git":
         require(tools["workspace-git"]["sha256"] == "0" * 64, "incorrect negative control")
 
+    if case == "bad-setsid":
+        require(tools["limits-setsid"]["sha256"] == "0" * 64, "incorrect setsid negative control")
+    if case == "wrong-helper":
+        require(tools["limits-setsid"]["sha256"] == tools["storage-helper"]["sha256"], "expected no-op")
+
     passed = set(BASE + [IDENTITY, WORKSPACE, "storage"])
-    if version == 6 and case in PHASES:
+    if version >= 6 and (case in PHASES or case == "connectivity-only"):
         passed.add("connectivity")
+    if version == 7 and case in PHASES:
+        passed.add("limits-and-cleanup")
     failures = {}
     if case in ("wrong-uid", "wrong-gid"):
         failures[IDENTITY] = "CONTROL_VIOLATION"
-        if version == 6:
+        if version >= 6:
             failures["connectivity"] = "CONTROL_VIOLATION"
+        if version == 7:
+            failures["limits-and-cleanup"] = "CONTROL_VIOLATION"
     elif case == "legacy":
         passed.remove(WORKSPACE)
     elif case == "storage-only":
         passed = set(BASE + ["storage"])
-    elif case == "bad-git":
+    elif case in ("bad-git", "bad-setsid"):
         passed.clear()
         failures["tool-integrity"] = "EXECUTABLE_MISSING_OR_DIGEST_MISMATCH"
     elif verifier_error:
@@ -77,6 +93,8 @@ def check(case, code, report, version):
             "workspace contract")
     require(checks["connectivity"]["expected"] == "CONTROL_REACHABLE_AND_ROLE_ROUTES_ENFORCED",
             "connectivity contract")
+    require(checks["limits-and-cleanup"]["expected"] ==
+            "LIMIT_REPORTED_DESCENDANTS_CONTAINED_AND_SCRATCH_DISCARDED", "limits contract")
     for name, item in checks.items():
         verdict, observed = "NOT_TESTED", "NO_VERIFIED_RESULT"
         if name in failures:
@@ -88,7 +106,7 @@ def check(case, code, report, version):
 
 def matrix(path, version):
     records = [json.loads(line) for line in path.read_text().splitlines()]
-    standard = STANDARD if version == 5 else STANDARD_V6
+    standard = TRIALS[version]
     expected = [("standard", case) for case in standard] + [("alternate", case) for case in ALTERNATE]
     if version == 6:
         expected.extend([("loopback-down", "no-loopback"), ("loopback-down", "workspace-only")])
@@ -96,7 +114,7 @@ def matrix(path, version):
     repeats = {}
     for row in records:
         case, report = row["case"], row["report"]
-        require(row["peerAccessDenied"] is (None if case == "bad-git" else True), "peer observation")
+        require(row["peerAccessDenied"] is (None if case in ("bad-git", "bad-setsid") else True), "peer observation")
         check(case, row["exitCode"], report, version)
         if case == "no-loopback":
             require(report["configurationFingerprint"] == repeats["standard"][0], "different offline configuration")
@@ -110,8 +128,8 @@ def matrix(path, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, help="trial JSONL, or one raw preflight JSON with --case")
-    parser.add_argument("--probe-version", type=int, choices=[5, 6], default=5)
-    parser.add_argument("--case", choices=sorted(set(STANDARD_V6 + ["no-loopback"])))
+    parser.add_argument("--probe-version", type=int, choices=sorted(TRIALS), default=5)
+    parser.add_argument("--case", choices=sorted(set(STANDARD_V7 + ["no-loopback"])))
     parser.add_argument("--exit-code", type=int)
     parser.add_argument("--deployment", type=Path, help="compare the original configuration bytes")
     args = parser.parse_args()

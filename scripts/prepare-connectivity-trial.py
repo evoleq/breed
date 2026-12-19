@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive disposable offline test configurations from a pinned, synthetic v6 deployment."""
+"""Derive disposable offline test configurations from a synthetic v6 or v7 deployment."""
 
 import argparse
 from copy import deepcopy
@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 PHASES = "REVIEWER_PLAN IMPLEMENTOR_PLAN REVIEWER_DIALOGUE IMPLEMENTOR_DIALOGUE IMPLEMENT REVIEW".split()
 CASES = PHASES + ("wrong-uid wrong-gid bad-policy missing-policy workspace-only legacy "
                   "storage-only bad-git missing-git absent").split()
+LIMIT_CASES = "wrong-limit missing-limit bad-setsid missing-setsid wrong-helper connectivity-only".split()
 
 
 def variation(template, case):
@@ -17,15 +18,29 @@ def variation(template, case):
     args = verifier["arguments"]
     args[1] = str(PurePosixPath(args[1]).with_name(case + ".json"))
     tools = {t["name"]: t for t in doc["tools"]}
+    if case in ("workspace-only", "legacy", "storage-only", "connectivity-only"):
+        tools.pop("limits-setsid", None)
     if case in PHASES:
         doc["phase"] = case
     elif case in ("wrong-uid", "wrong-gid"):
         index = 2 if case == "wrong-uid" else 3
         args[index] = "1" if args[index] == "4294967294" else str(int(args[index]) + 1)
     elif case == "bad-policy":
-        args[-1] = "UNKNOWN"
+        args[4] = "UNKNOWN"
     elif case == "missing-policy":
-        args.pop()
+        del args[4]
+    elif case == "wrong-limit":
+        args[5] = str(int(args[5]) - 1)
+    elif case == "missing-limit":
+        del args[5]
+    elif case == "bad-setsid":
+        tools["limits-setsid"]["sha256"] = "0" * 64
+    elif case == "missing-setsid":
+        del tools["limits-setsid"]
+    elif case == "wrong-helper":
+        tools["limits-setsid"] = dict(tools["storage-helper"], name="limits-setsid")
+    elif case == "connectivity-only":
+        args[:] = ["--verify-linux-connectivity", *args[1:5]]
     elif case == "workspace-only":
         args[:] = ["--verify-linux-workspace", *args[1:4]]
     elif case == "legacy":
@@ -53,12 +68,19 @@ def main():
     options = parser.parse_args()
     template = json.loads(options.template.read_text())
     args = template["controlVerifier"]["arguments"]
+    limits = args[:1] == ["--verify-linux-limits"]
+    names = ["bubblewrap", "storage-helper", "workspace-git"]
+    if limits:
+        names.append("limits-setsid")
     if (template["phase"] != "REVIEWER_PLAN" or template["launcher"]["protocol"] != "CODEX_SANDBOX"
-            or template["launcher"].get("arguments") or len(args) != 5 or args[0] != "--verify-linux-connectivity"
-            or args[-1] != "DENY_ALL" or not PurePosixPath(args[1]).is_absolute()
-            or sorted(t["name"] for t in template["tools"]) != ["bubblewrap", "storage-helper", "workspace-git"]):
-        parser.error("expected a v6 REVIEWER_PLAN connectivity deployment with absolute guest configuration path")
-    documents = {case: variation(template, case) for case in CASES}
+            or template["launcher"].get("arguments") or len(args) != (6 if limits else 5)
+            or (not limits and args[0] != "--verify-linux-connectivity")
+            or args[4] != "DENY_ALL" or (limits and args[5] != "8388608")
+            or not PurePosixPath(args[1]).is_absolute()
+            or sorted(t["name"] for t in template["tools"]) != sorted(names)):
+        parser.error("expected a REVIEWER_PLAN connectivity or limits deployment with absolute guest path")
+    cases = CASES + LIMIT_CASES if limits else CASES
+    documents = {case: variation(template, case) for case in cases}
     options.output.mkdir(mode=0o700)
     for case, doc in documents.items():
         (options.output / (case + ".json")).write_text(json.dumps(doc, indent=2) + "\n")

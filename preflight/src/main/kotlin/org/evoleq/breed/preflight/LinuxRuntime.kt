@@ -13,9 +13,11 @@ internal enum class LinuxMode(val option: String, val argumentCount: Int) {
     STORAGE("--verify-linux-storage", 6),
     RUNTIME("--verify-linux-runtime", 8),
     WORKSPACE("--verify-linux-workspace", 8),
-    CONNECTIVITY("--verify-linux-connectivity", 9);
+    CONNECTIVITY("--verify-linux-connectivity", 9),
+    LIMITS("--verify-linux-limits", 10);
 
-    val workspace get() = this == WORKSPACE || this == CONNECTIVITY
+    val connectivity get() = this == CONNECTIVITY || this == LIMITS
+    val workspace get() = this == WORKSPACE || connectivity
 
     companion object {
         fun from(option: String?) = entries.singleOrNull { it.option == option }
@@ -30,7 +32,7 @@ internal fun verifyLinuxRuntime(
     require(deployment.launcherProtocol == LauncherProtocol.CODEX_SANDBOX)
     require(deployment.bubblewrap != null && deployment.requiredTools.all { it.matches() })
     val controls = linkedMapOf("storage" to verifyLinuxStorage(deployment, fixture))
-    if (mode == LinuxMode.CONNECTIVITY) {
+    if (mode.connectivity) {
         require(identity != null && deployment.launcher.arguments.isEmpty())
         val (observed, network) = verifyConnectivity { port ->
             verifyLinuxIdentity(deployment, fixture, identity, port)
@@ -43,6 +45,9 @@ internal fun verifyLinuxRuntime(
 
     if (mode.workspace)
         controls["workspace-and-private-state"] = verifyWorkspace(deployment, fixture)
+
+    if (mode == LinuxMode.LIMITS)
+        controls["limits-and-cleanup"] = verifyLimits(deployment, fixture, requireNotNull(identity))
 
     val settings = listOf(PROBE_VERSION, deployment.configurationFingerprint, deployment.phase) +
         controls.values.map { it.settings }

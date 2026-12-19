@@ -211,7 +211,7 @@ for local paths and lowercase SHA-256 digests.
   ],
   "controlVerifier": {
     "name": "linux-storage",
-    "version": "6",
+    "version": "7",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": ["--verify-linux-storage", "/absolute/path/to/deployment.json"]
@@ -254,7 +254,7 @@ expected values from the process being tested.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "6",
+    "version": "7",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -320,7 +320,7 @@ path for the outer preflight and the verifier. Supply the intended numeric
   ],
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "6",
+    "version": "7",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -361,7 +361,7 @@ arguments. Replace only the top-level verifier binding.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "6",
+    "version": "7",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -396,6 +396,62 @@ the declared policy, protocol, denial stages and listener observation.
 Ephemeral ports and challenges stay local. For the reproducible matrix,
 negative controls and coverage limits see the
 [connectivity trial](experiments/connectivity.md).
+
+### Optional Linux limits and cleanup verifier
+
+Probe version 7 adds `limits-and-cleanup`. Retain the
+[connectivity prerequisites](#optional-linux-connectivity-verifier)
+and the existing Bubblewrap, native helper and Git pins. Append the
+additional entry below to `tools`. Replace the top-level verifier binding.
+The final argument is the expected Codex adapter byte limit as a decimal
+string. A mismatch blocks the receipt. This argument cannot raise the limit.
+
+```json
+{
+  "tools": [
+    {
+      "name": "limits-setsid",
+      "version": "2.41.3",
+      "path": "/absolute/path/to/setsid",
+      "sha256": "REPLACE_WITH_SETSID_SHA256"
+    }
+  ],
+  "controlVerifier": {
+    "name": "linux-runtime",
+    "version": "7",
+    "path": "/absolute/path/to/preflight/bin/preflight",
+    "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
+    "arguments": [
+      "--verify-linux-limits",
+      "/absolute/path/to/REVIEWER_PLAN.json",
+      "EXPECTED_UID",
+      "EXPECTED_GID",
+      "DENY_ALL",
+      "8388608"
+    ]
+  }
+}
+```
+
+This Linux adapter requires a trusted `setsid` supporting `--`, visibility
+of the complete launched process tree and its sessions through procfs,
+and access to its own file descriptors and Unix link counts. The verifier
+uses the pinned helper to distinguish the test session from unrelated
+work. The runner enforces its normal output cap. Use the same private
+temporary storage policy for the harness and the inner Codex directories.
+
+Exactly 8 MiB of standard output must succeed. One additional byte must
+trigger the runner's typed stdout limit event while a synthetic child
+is present. The observer checks both identities, process and session
+disappearance, scratch removal and the original marker's link count
+before the outer fixture is deleted. A generic timeout or exit code
+cannot earn a pass. Earlier modes leave this control open.
+
+The portable receipt and policy are unchanged. Other runtimes can
+provide equivalent observations using their own supervision mechanisms.
+This measurement covers the stdout limit path. See the [limits trial
+and coverage boundaries](experiments/limits-and-cleanup.md) for reproduction,
+negative controls and remaining risks.
 
 ## When to rely on the result
 

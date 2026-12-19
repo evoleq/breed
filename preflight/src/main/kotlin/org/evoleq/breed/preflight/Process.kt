@@ -16,19 +16,11 @@ internal fun runCommand(
     directory: Path = fixture.root, bindings: Map<String, String> = emptyMap(),
     observe: ((Process) -> Unit)? = null
 ): String {
-    val searchPath = (tools.map { it.path.parent } + listOf(Path.of(System.getProperty("java.home"), "bin")))
-        .distinct().joinToString(File.pathSeparator)
     val process = ProcessBuilder(arguments).directory(directory.toFile())
         .redirectError(ProcessBuilder.Redirect.DISCARD).apply {
-            val systemRoot = environment()["SystemRoot"]
             environment().apply {
                 clear()
-                put("PATH", searchPath)
-                systemRoot?.let { put("SystemRoot", it) }
-                put("HOME", fixture.root.resolve("home").toString())
-                put("CODEX_HOME", fixture.root.resolve("codex-home").toString())
-                put("TMPDIR", fixture.scratch.toString())
-                put("LC_ALL", "C")
+                putAll(commandEnvironment(fixture, tools))
                 putAll(bindings)
             }
         }.start()
@@ -54,4 +46,15 @@ internal fun runCommand(
         process.descendants().use { children -> children.forEach { it.destroyForcibly() } }
         if (process.isAlive) process.destroyForcibly()
     }
+}
+
+internal fun commandEnvironment(fixture: Fixture, tools: List<Tool>, scratch: Path = fixture.scratch) = buildMap {
+    val searchPath = (tools.map { it.path.parent } + listOf(Path.of(System.getProperty("java.home"), "bin")))
+        .distinct().joinToString(File.pathSeparator)
+    put("PATH", searchPath)
+    System.getenv("SystemRoot")?.let { put("SystemRoot", it) }
+    put("HOME", fixture.root.resolve("home").toString())
+    put("CODEX_HOME", fixture.root.resolve("codex-home").toString())
+    put("TMPDIR", scratch.toString())
+    put("LC_ALL", "C")
 }

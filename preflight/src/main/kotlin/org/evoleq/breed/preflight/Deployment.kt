@@ -9,7 +9,7 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 internal const val POLICY_VERSION = "breed-portable-execution-v1"
-internal const val PROBE_VERSION = 6
+internal const val PROBE_VERSION = 7
 
 internal data class Tool(val name: String, val version: String, val path: Path, val digest: String) {
     fun matches(): Boolean = Files.isRegularFile(path) && Files.isExecutable(path) && runCatching {

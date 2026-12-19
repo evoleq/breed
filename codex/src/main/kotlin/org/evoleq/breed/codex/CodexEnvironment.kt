@@ -30,21 +30,13 @@ class CodexEnvironment(
 
     override fun execute(task: Task): Command = report(task).command
 
-    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
     override fun report(task: Task): AgentOutput {
         if (checkAccountQuota) {
             val pause = CodexQuotaProbe(executable, workspace, environment).exhausted()
             if (pause != null) throw QuotaDeferred(pause.resetAt)
         }
-        // The schema stays outside the only writable directory in a read-only turn.
-        val temp = Files.createTempDirectory("breed-codex-")
-        try {
-            val directory = temp.toRealPath()
-            val scratch = Files.createDirectory(directory.resolve("scratch"))
-            val checkout = workspace.toRealPath()
-            require(!scratch.startsWith(checkout) && !checkout.startsWith(scratch)) {
-                "Scratch and workspace must be disjoint"
-            }
+        return withCodexScratch(workspace) { scratch ->
+            val directory = scratch.parent
             val schema = directory.resolve("schema.json")
             Files.writeString(schema, replySchema)
             val write = !readOnly && task.participant.role == Role.IMPLEMENTOR && task.phase == Phase.IMPLEMENT
@@ -52,11 +44,27 @@ class CodexEnvironment(
                 "--json", "--ephemeral", "--ignore-user-config", "--color", "never", "--model", model) +
                 codexSandboxOptions(write, protectedPaths, scratch) + listOf("--output-schema", schema.toString(), "-")
             val processEnvironment = environment + ("TMPDIR" to scratch.toString())
-            return ProcessEnvironment(argv, workspace, processEnvironment, CodexCodec(model, instructions),
-                timeoutSeconds, maxBytes = 8 * 1024 * 1024).report(task)
-        } finally {
-            temp.deleteRecursively()
+            ProcessEnvironment(argv, workspace, processEnvironment, CodexCodec(model, instructions),
+                timeoutSeconds, maxBytes = CODEX_MAX_BYTES).report(task)
         }
+    }
+}
+
+const val CODEX_MAX_BYTES = 8 * 1024 * 1024
+
+/** Keep the schema outside writable scratch and discard both on every exit path. */
+@OptIn(kotlin.io.path.ExperimentalPathApi::class)
+fun <T> withCodexScratch(workspace: Path, operation: (Path) -> T): T {
+    val temp = Files.createTempDirectory("breed-codex-")
+    try {
+        val scratch = Files.createDirectory(temp.toRealPath().resolve("scratch"))
+        val checkout = workspace.toRealPath()
+        require(!scratch.startsWith(checkout) && !checkout.startsWith(scratch)) {
+            "Scratch and workspace must be disjoint"
+        }
+        return operation(scratch)
+    } finally {
+        temp.deleteRecursively()
     }
 }
 
