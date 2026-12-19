@@ -84,6 +84,10 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
                 if (c.receipt.passed) Role.REVIEWER else Role.IMPLEMENTOR,
                 "${if (c.receipt.passed) "Passed" else "Failed"}: ${c.receipt.commit} · ${c.receipt.contractId} · ${c.receipt.artifact}",
                 e.id, c.receipt.handoverId)
+            is Command.Close -> Notice(OutputKind.DONE, from, null,
+                "${if (c.receipt.passed) "Closed" else "Closed with accepted risk"}: " +
+                    "${c.receipt.commit} · CI ${c.receipt.runId}/${c.receipt.jobId}\n${c.rationale}",
+                e.id, c.targetId)
             is Command.Stop -> Notice(OutputKind.HALTED, from, null, c.reason, e.id)
         }
         listOf(commandNotice) + e.messages.map { Notice(OutputKind.MESSAGE, from, it.to, it.text, e.id) }
@@ -95,6 +99,9 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
         s.phase == Phase.HALTED -> Notice(OutputKind.HALTED, null, null,
             if (claim == null) "Cooperation stopped." else "Cooperation stopped; external effect still requires reconciliation.")
         s.phase == Phase.DONE -> Notice(OutputKind.DONE, null, null, "Cooperation complete.")
+        s.phase == Phase.DONE_WITH_ACCEPTED_RISK -> Notice(OutputKind.DONE, null, null,
+            "Cooperation complete with accepted risk. Follow-ups: " +
+                (s.closeDecision?.followUps?.joinToString().orEmpty()))
         result is Tick.Blocked -> Notice(OutputKind.BLOCKED, result.claim?.participant?.role, Role.HUMAN,
             result.reason, result.claim?.id, requiresResponse = true)
         quotaWait != null -> Notice(OutputKind.WAITING_FOR_QUOTA, null, null,
@@ -115,7 +122,13 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
                 "Waiting for ${s.verificationContract?.id} on ${s.handover?.commit}.", targetId = s.handoverId)
             Phase.INITIAL_GATE -> approval(s.reviewerPlan?.id, "Review the independent reviewer plan.\n${s.reviewerPlan?.text.orEmpty()}")
             Phase.PLAN_GATE -> approval(s.proposal?.id, "Review the shared cooperation plan.\n${s.proposal?.text.orEmpty()}")
-            Phase.FINAL_GATE -> approval(s.review?.id, "Review the final evidence and approve completion.\n${s.review?.command?.explanation.orEmpty()}")
+            Phase.FINAL_GATE -> approval(s.review?.id,
+                if (s.verificationContract == null)
+                    "Review the final evidence and approve completion.\n${s.review?.command?.explanation.orEmpty()}"
+                else
+                    "Close with a CI receipt bound to ${s.handover?.commit}. " +
+                        "Use DONE or DONE_WITH_ACCEPTED_RISK and record any follow-up tickets.\n" +
+                        s.review?.command?.explanation.orEmpty())
             else -> Notice(OutputKind.STATUS, null, s.phase.actor, "Next agent turn: ${s.phase}")
         }
     }

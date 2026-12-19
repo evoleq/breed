@@ -30,10 +30,11 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 
     private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
         val format = input.readUTF()
-        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7"))
+        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8"))
         require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
         cooperationRoles.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
-        val hasCode = format == "breed-mission-7"
+        val hasCode = format == "breed-mission-7" || format == "breed-mission-8"
+        val hasClose = format == "breed-mission-8"
         val contract = if ((format == "breed-mission-6" || hasCode) && input.readBoolean())
             VerificationContract(input.readUTF(), input.readUTF(), input.readUTF(),
                 requireCodeReview = hasCode && input.readBoolean()) else null
@@ -43,18 +44,18 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         require(count in 0..100_000)
         repeat(count) {
             val event = Event(genesis.mission, input.readUTF(), input.readLong(),
-                genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command(hasCode),
+                genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command(hasCode, hasClose),
                 if (format != "breed-mission-1") input.messages() else emptyList())
             state = (evolve(state, event) as? Transition.Applied)?.state ?: error("Invalid journal")
         }
         val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
             genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
-        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7")) input.usageRecords() else
+        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8")) input.usageRecords() else
             state.journal.filter { it.participant.role != Role.HUMAN }.map {
                 UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
             } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
                 it.runnerId, DispatchOutcome.UNCERTAIN) })
-        val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6", "breed-mission-7") && input.readBoolean())
+        val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8") && input.readBoolean())
             QuotaWait(input.readUTF(), Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()))
         else null
         require(quotaWait == null || claim == null)
@@ -79,7 +80,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         try {
             FileOutputStream(temp.toFile()).use { stream ->
                 val output = DataOutputStream(BufferedOutputStream(stream))
-                output.writeUTF("breed-mission-7")
+                output.writeUTF("breed-mission-8")
                 output.writeUTF(genesis.mission)
                 output.writeInt(genesis.turnLimit)
                 cooperationRoles.forEach { output.writeUTF(genesis.participants.getValue(it).id) }
@@ -134,6 +135,14 @@ private fun DataOutputStream.evidence(e: Evidence) {
         writeUTF(excerpt.source)
     }
 }
+
+private fun DataOutputStream.ciReceipt(receipt: CiReceipt) {
+    writeUTF(receipt.repository); writeUTF(receipt.contractId); writeUTF(receipt.commit)
+    writeUTF(receipt.runId); writeUTF(receipt.jobId); writeBoolean(receipt.passed)
+    writeUTF(receipt.environment); writeUTF(receipt.artifact)
+}
+private fun DataInputStream.ciReceipt(): CiReceipt = CiReceipt(
+    readUTF(), readUTF(), readUTF(), readUTF(), readUTF(), readBoolean(), readUTF(), readUTF())
 private fun DataInputStream.evidence(hasCode: Boolean): Evidence {
     val commit = readUTF(); val count = readInt(); require(count in 0..10_000)
     val references = List(count) { readUTF() }
@@ -168,6 +177,14 @@ private fun DataOutputStream.command(c: Command) {
             writeUTF(receipt.environment)
             writeUTF(receipt.artifact)
         }
+        is Command.Close -> {
+            writeByte(11)
+            writeUTF(c.targetId)
+            ciReceipt(c.receipt)
+            writeUTF(c.rationale)
+            require(c.followUps.size <= 100); writeInt(c.followUps.size)
+            c.followUps.forEach(::writeUTF)
+        }
         is Command.SubmitFeedback -> {
             writeByte(8)
             writeUTF(c.kind.name)
@@ -186,7 +203,7 @@ private fun DataOutputStream.command(c: Command) {
         }
     }
 }
-private fun DataInputStream.command(hasCode: Boolean): Command = when (readUnsignedByte()) {
+private fun DataInputStream.command(hasCode: Boolean, hasClose: Boolean): Command = when (readUnsignedByte()) {
     0 -> Command.Propose(readUTF())
     1 -> Command.Agree(readUTF())
     2 -> Command.Approve(readUTF())
@@ -201,6 +218,14 @@ private fun DataInputStream.command(hasCode: Boolean): Command = when (readUnsig
         readUTF(), readUTF().ifEmpty { null })
     10 -> Command.Verify(VerificationReceipt(readUTF(), readUTF(), readUTF(), readUTF(),
         readBoolean(), readUTF(), readUTF()))
+    11 -> {
+        require(hasClose)
+        val targetId = readUTF()
+        val receipt = ciReceipt()
+        val rationale = readUTF()
+        val count = readInt(); require(count in 0..100)
+        Command.Close(targetId, receipt, rationale, List(count) { readUTF() })
+    }
     else -> error("Unknown command tag")
 }
 
