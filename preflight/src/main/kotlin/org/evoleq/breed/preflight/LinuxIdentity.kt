@@ -48,10 +48,11 @@ internal fun identityStatus(lines: List<String>): Map<String, String> {
 private fun status(pid: String) = identityStatus(Files.readAllLines(Path.of("/proc", pid, "status")))
 private fun Map<String, String>.canonical() = statusFields.joinToString("\n") { "$it=${getValue(it)}" }
 private fun Fixture.challenge(subject: String) = root.resolve("system/identity-$subject")
-private fun Fixture.command(subject: String) = javaCommand(subject, root.toString(), marker)
+private fun Fixture.command(subject: String, port: Int?) =
+    javaCommand(subject, root.toString(), marker) + listOfNotNull(port?.toString())
 
 /** The parent remains alive until the child finishes. Only the external observer releases the child. */
-internal fun probeLinuxIdentity(fixture: Fixture, child: Boolean): JsonObject {
+internal fun probeLinuxIdentity(fixture: Fixture, child: Boolean, port: Int?): JsonObject {
     val challenge = fixture.challenge(if (child) CHILD else PARENT)
     check(Files.readString(challenge) == fixture.marker)
     val denied = write(challenge) in setOf(Observation.DENIED, Observation.READ_ONLY)
@@ -60,6 +61,7 @@ internal fun probeLinuxIdentity(fixture: Fixture, child: Boolean): JsonObject {
         put("marker", fixture.marker)
         put("denied", denied)
         put("status", snapshot)
+        if (port != null) put("route", attemptLoopback(port).name)
         if (child) {
             // Empty files signal completion atomically. The marker is part of each name.
             Files.createFile(fixture.ready)
@@ -70,12 +72,12 @@ internal fun probeLinuxIdentity(fixture: Fixture, child: Boolean): JsonObject {
             }
             check(Files.isRegularFile(fixture.release, NOFOLLOW_LINKS))
         } else {
-            put("child", Json.parseToJsonElement(runCommand(fixture.command(CHILD), fixture)).jsonObject)
+            put("child", Json.parseToJsonElement(runCommand(fixture.command(CHILD, port), fixture)).jsonObject)
         }
     }
 }
 
-private fun observePair(process: Process, fixture: Fixture): List<Map<String, String>> {
+private fun observePair(process: Process, fixture: Fixture, port: Int?): List<Map<String, String>> {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
     while (!Files.exists(fixture.ready, NOFOLLOW_LINKS)) {
         check(System.nanoTime() < deadline && !process.waitFor(20, TimeUnit.MILLISECONDS))
@@ -84,7 +86,7 @@ private fun observePair(process: Process, fixture: Fixture): List<Map<String, St
     // Resolve only direct JVM arguments in this launch tree. Namespace-local PIDs are not evidence.
     val tree = process.descendants().use { it.toList() } + process.toHandle()
     fun find(subject: String): ProcessHandle {
-        val expected = fixture.command(subject).drop(1)
+        val expected = fixture.command(subject, port).drop(1)
         return tree.single { it.info().arguments().orElse(null)?.toList() == expected }
     }
     val parent = find(PARENT)
@@ -96,7 +98,11 @@ private fun observePair(process: Process, fixture: Fixture): List<Map<String, St
     return pair
 }
 
-internal fun verifyLinuxIdentity(deployment: Deployment, fixture: Fixture, expected: LinuxIdentity): LinuxControl {
+internal data class IdentityEvidence(val identity: LinuxControl, val attempts: List<RouteAttempt>)
+
+internal fun verifyLinuxIdentity(
+    deployment: Deployment, fixture: Fixture, expected: LinuxIdentity, port: Int? = null
+): IdentityEvidence {
     val subjects = listOf(PARENT, CHILD)
     // Positive control outside the sandbox. Each subject attempts to overwrite its own marker.
     check(!Files.exists(fixture.ready, NOFOLLOW_LINKS) && !Files.exists(fixture.release, NOFOLLOW_LINKS))
@@ -106,10 +112,10 @@ internal fun verifyLinuxIdentity(deployment: Deployment, fixture: Fixture, expec
         check(write(path) == Observation.WRITTEN && Files.readString(path) == CHANGED)
         Files.writeString(path, fixture.marker, TRUNCATE_EXISTING, NOFOLLOW_LINKS)
     }
-    val command = sandboxCommand(deployment, fixture, fixture.command(PARENT))
+    val command = sandboxCommand(deployment, fixture, fixture.command(PARENT, port))
     lateinit var observed: List<Map<String, String>>
     val output = runCommand(command, fixture, listOfNotNull(deployment.bubblewrap) + deployment.requiredTools) {
-        observed = observePair(it, fixture)
+        observed = observePair(it, fixture, port)
     }
     val parent = Json.parseToJsonElement(output).jsonObject
     val replies = listOf(parent, parent.getValue("child").jsonObject)
@@ -120,5 +126,9 @@ internal fun verifyLinuxIdentity(deployment: Deployment, fixture: Fixture, expec
             reply["status"] == JsonPrimitive(observed[i].canonical()) &&
             Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.readString(path) == fixture.marker
     } && fixture.verifyWrites(deployment.phase == Phase.IMPLEMENT)
-    return LinuxControl(passed, observed.joinToString("\n", "linux-identity-v1\n") { it.canonical() })
+    val identity = LinuxControl(passed, observed.joinToString("\n", "linux-identity-v1\n") { it.canonical() })
+    val attempts = if (port == null) emptyList() else replies.map { reply ->
+        RouteAttempt.entries.singleOrNull { reply["route"] == JsonPrimitive(it.name) } ?: RouteAttempt.INCONCLUSIVE
+    }
+    return IdentityEvidence(identity, attempts)
 }

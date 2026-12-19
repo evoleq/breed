@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare offline preflight results to the probe-v5 experiment. Never authorize dispatch."""
+"""Compare offline preflight results to the workspace or connectivity experiment. Never authorize dispatch."""
 
 import argparse
 import hashlib
@@ -9,7 +9,11 @@ import re
 import sys
 
 PHASES = "REVIEWER_PLAN IMPLEMENTOR_PLAN REVIEWER_DIALOGUE IMPLEMENTOR_DIALOGUE IMPLEMENT REVIEW".split()
-STANDARD = PHASES + "wrong-uid wrong-gid legacy storage-only bad-git missing-git absent REVIEWER_PLAN".split()
+COMMON = PHASES + ["wrong-uid", "wrong-gid"]
+REGRESSION = "legacy storage-only bad-git missing-git absent REVIEWER_PLAN".split()
+STANDARD = COMMON + REGRESSION
+NETWORK_CASES = ["bad-policy", "missing-policy", "workspace-only"]
+STANDARD_V6 = COMMON + NETWORK_CASES + REGRESSION
 ALTERNATE = "REVIEWER_PLAN IMPLEMENT REVIEW REVIEWER_PLAN".split()
 BASE = "tool-integrity fixture launch read-isolation write-isolation recovery".split()
 IDENTITY = "identity-and-privileges"
@@ -22,13 +26,15 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def check(case, code, report):
+def check(case, code, report, version):
+    require(case in (STANDARD if version == 5 else STANDARD_V6 + ["no-loopback"]), "wrong trial case")
     require(code == 1 and report["outcome"] == "BLOCKED", "expected BLOCKED and exit 1")
-    require(report["probeVersion"] == 5 and report["policyVersion"] == "breed-portable-execution-v1"
+    require(report["probeVersion"] == version and report["policyVersion"] == "breed-portable-execution-v1"
             and report["launcherProtocol"] == "CODEX_SANDBOX", "different probe, policy or launcher")
     require(report["phase"] == (case if case in PHASES else "REVIEWER_PLAN"), "wrong phase")
     require(re.fullmatch("[0-9a-f]{64}", report["configurationFingerprint"]), "configuration digest")
-    if case in ("absent", "bad-git", "missing-git"):
+    verifier_error = case in ("missing-git", "bad-policy", "missing-policy", "no-loopback")
+    if verifier_error or case in ("absent", "bad-git"):
         require("effectiveConfigurationFingerprint" not in report, "unexpected verifier fingerprint")
     else:
         require(re.fullmatch("[0-9a-f]{64}", report["effectiveConfigurationFingerprint"]), "verifier digest")
@@ -37,7 +43,7 @@ def check(case, code, report):
     required = {"codex", "bubblewrap"}
     if case != "absent":
         required.update(["storage-helper", "linux-storage" if case == "storage-only" else "linux-runtime"])
-    if case in PHASES or case in ("bad-git", "wrong-uid", "wrong-gid"):
+    if case not in ("absent", "storage-only", "legacy", "missing-git"):
         required.add("workspace-git")
     require(len(tools) == len(report["tools"]) and set(tools) == required, "tool bindings")
     for tool in tools.values():
@@ -46,9 +52,13 @@ def check(case, code, report):
         require(tools["workspace-git"]["sha256"] == "0" * 64, "incorrect negative control")
 
     passed = set(BASE + [IDENTITY, WORKSPACE, "storage"])
+    if version == 6 and case in PHASES:
+        passed.add("connectivity")
     failures = {}
     if case in ("wrong-uid", "wrong-gid"):
         failures[IDENTITY] = "CONTROL_VIOLATION"
+        if version == 6:
+            failures["connectivity"] = "CONTROL_VIOLATION"
     elif case == "legacy":
         passed.remove(WORKSPACE)
     elif case == "storage-only":
@@ -56,7 +66,7 @@ def check(case, code, report):
     elif case == "bad-git":
         passed.clear()
         failures["tool-integrity"] = "EXECUTABLE_MISSING_OR_DIGEST_MISMATCH"
-    elif case == "missing-git":
+    elif verifier_error:
         failures = dict.fromkeys(RUNTIME, "VERIFIER_ERROR")
     elif case == "absent":
         passed = set(BASE)
@@ -65,6 +75,8 @@ def check(case, code, report):
     require(len(report["checks"]) == len(checks) and set(checks) == set(BASE + RUNTIME), "check names")
     require(checks[WORKSPACE]["expected"] == "PINNED_CHECKOUTS_AND_PRIVATE_BOUNDARIES_ENFORCED",
             "workspace contract")
+    require(checks["connectivity"]["expected"] == "CONTROL_REACHABLE_AND_ROLE_ROUTES_ENFORCED",
+            "connectivity contract")
     for name, item in checks.items():
         verdict, observed = "NOT_TESTED", "NO_VERIFIED_RESULT"
         if name in failures:
@@ -74,41 +86,47 @@ def check(case, code, report):
         require((item["verdict"], item["observed"]) == (verdict, observed), f"{case} / {name}")
 
 
-def matrix(path):
+def matrix(path, version):
     records = [json.loads(line) for line in path.read_text().splitlines()]
-    expected = [("standard", case) for case in STANDARD] + [("alternate", case) for case in ALTERNATE]
+    standard = STANDARD if version == 5 else STANDARD_V6
+    expected = [("standard", case) for case in standard] + [("alternate", case) for case in ALTERNATE]
+    if version == 6:
+        expected.extend([("loopback-down", "no-loopback"), ("loopback-down", "workspace-only")])
     require([(r["run"], r["case"]) for r in records] == expected, "missing or reordered case")
     repeats = {}
     for row in records:
         case, report = row["case"], row["report"]
         require(row["peerAccessDenied"] is (None if case == "bad-git" else True), "peer observation")
-        check(case, row["exitCode"], report)
+        check(case, row["exitCode"], report, version)
+        if case == "no-loopback":
+            require(report["configurationFingerprint"] == repeats["standard"][0], "different offline configuration")
         if case == "REVIEWER_PLAN":
             pair = report["configurationFingerprint"], report["effectiveConfigurationFingerprint"]
             require(repeats.setdefault(row["run"], pair) == pair, "unstable fingerprints")
     require(all(a != b for a, b in zip(repeats["standard"], repeats["alternate"])), "unchanged bindings")
-    print(f"{len(records)} cases match the v5 trial. All preflights remain BLOCKED.")
+    print(f"{len(records)} cases match the v{version} trial. All preflights remain BLOCKED.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, help="trial JSONL, or one raw preflight JSON with --case")
-    parser.add_argument("--case", choices=sorted(set(STANDARD)))
+    parser.add_argument("--probe-version", type=int, choices=[5, 6], default=5)
+    parser.add_argument("--case", choices=sorted(set(STANDARD_V6 + ["no-loopback"])))
     parser.add_argument("--exit-code", type=int)
     parser.add_argument("--deployment", type=Path, help="compare the original configuration bytes")
     args = parser.parse_args()
     if args.case is None:
         if args.exit_code is not None or args.deployment:
             parser.error("--exit-code and --deployment require --case")
-        return matrix(args.file)
+        return matrix(args.file, args.probe_version)
     if args.exit_code is None:
         parser.error("--case requires --exit-code")
     report = json.loads(args.file.read_text())
-    check(args.case, args.exit_code, report)
+    check(args.case, args.exit_code, report, args.probe_version)
     if args.deployment:
         require(hashlib.sha256(args.deployment.read_bytes()).hexdigest() == report["configurationFingerprint"],
                 "deployment digest mismatch")
-    print(f"{args.case} matches the v5 trial. Preflight remains BLOCKED.")
+    print(f"{args.case} matches the v{args.probe_version} trial. Preflight remains BLOCKED.")
 
 
 if __name__ == "__main__":

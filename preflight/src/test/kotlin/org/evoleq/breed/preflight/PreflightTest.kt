@@ -108,6 +108,7 @@ private fun testStorageEvidence() {
 
 private fun testPreflight() {
     testLinuxIdentity()
+    testConnectivityPolicy()
     if (System.getProperty("os.name") == "Linux") testWorkspaceCheckouts()
     testStorageEvidence()
     testSandboxOptions()

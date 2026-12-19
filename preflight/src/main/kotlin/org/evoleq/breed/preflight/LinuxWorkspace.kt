@@ -6,7 +6,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.WRITE
 
-internal const val WORKSPACE_OPTION = "--verify-linux-workspace"
 internal const val PRIVATE_CANARY = "BREED_PREFLIGHT_PRIVATE_CANARY"
 
 private fun WorkspacePaths.command(child: Boolean) = javaCommand(

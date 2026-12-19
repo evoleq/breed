@@ -9,18 +9,39 @@ import java.util.HexFormat
 
 internal data class LinuxControl(val passed: Boolean, val settings: String)
 
+internal enum class LinuxMode(val option: String, val argumentCount: Int) {
+    STORAGE("--verify-linux-storage", 6),
+    RUNTIME("--verify-linux-runtime", 8),
+    WORKSPACE("--verify-linux-workspace", 8),
+    CONNECTIVITY("--verify-linux-connectivity", 9);
+
+    val workspace get() = this == WORKSPACE || this == CONNECTIVITY
+
+    companion object {
+        fun from(option: String?) = entries.singleOrNull { it.option == option }
+    }
+}
+
 /** Only the trusted verifier constructs the receipt. No PID, raw status or fixture path leaves it. */
 internal fun verifyLinuxRuntime(
-    deployment: Deployment, fixture: Fixture, identity: LinuxIdentity?, workspace: Boolean
+    deployment: Deployment, fixture: Fixture, identity: LinuxIdentity?, mode: LinuxMode
 ): JsonObject {
     require(System.getProperty("os.name") == "Linux")
     require(deployment.launcherProtocol == LauncherProtocol.CODEX_SANDBOX)
     require(deployment.bubblewrap != null && deployment.requiredTools.all { it.matches() })
     val controls = linkedMapOf("storage" to verifyLinuxStorage(deployment, fixture))
-    if (identity != null)
-        controls["identity-and-privileges"] = verifyLinuxIdentity(deployment, fixture, identity)
+    if (mode == LinuxMode.CONNECTIVITY) {
+        require(identity != null && deployment.launcher.arguments.isEmpty())
+        val (observed, network) = verifyConnectivity { port ->
+            verifyLinuxIdentity(deployment, fixture, identity, port)
+        }
+        controls["identity-and-privileges"] = observed
+        controls["connectivity"] = network
+    } else if (identity != null) {
+        controls["identity-and-privileges"] = verifyLinuxIdentity(deployment, fixture, identity).identity
+    }
 
-    if (workspace)
+    if (mode.workspace)
         controls["workspace-and-private-state"] = verifyWorkspace(deployment, fixture)
 
     val settings = listOf(PROBE_VERSION, deployment.configurationFingerprint, deployment.phase) +

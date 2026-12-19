@@ -153,7 +153,7 @@ internal fun preflight(deployment: Deployment, parent: Path): Report {
         val context = listOf(deployment.phase.name, directory.toString(), fixture.marker,
             deployment.configurationFingerprint)
         val evidence = runCatching {
-            val bindings = if (verifier.arguments.firstOrNull() == WORKSPACE_OPTION)
+            val bindings = if (LinuxMode.from(verifier.arguments.firstOrNull())?.workspace == true)
                 mapOf(PRIVATE_CANARY to UUID.randomUUID().toString()) else emptyMap()
             Json.parseToJsonElement(runCommand(verifier.command + context, fixture, deployment.requiredTools,
                 bindings = bindings)).jsonObject
@@ -269,15 +269,15 @@ private fun fixtureArgument(directory: String, marker: String): Fixture {
 }
 
 fun main(args: Array<String>) {
-    if (args.firstOrNull() in setOf("--verify-linux-storage", "--verify-linux-runtime", WORKSPACE_OPTION)) {
-        val combined = args.first() != "--verify-linux-storage"
-        require(args.size == if (combined) 8 else 6)
+    val mode = LinuxMode.from(args.firstOrNull())
+    if (mode != null) {
+        require(args.size == mode.argumentCount)
+        if (mode == LinuxMode.CONNECTIVITY) require(args[4] == "DENY_ALL")
         val deployment = Deployment.load(Path.of(args[1]))
         val context = args.takeLast(4)
         require(deployment.phase.name == context[0] && deployment.configurationFingerprint == context[3])
-        val identity = if (combined) LinuxIdentity(args[2], args[3]) else null
-        println(verifyLinuxRuntime(deployment, fixtureArgument(context[1], context[2]), identity,
-            workspace = args.first() == WORKSPACE_OPTION))
+        val identity = if (mode == LinuxMode.STORAGE) null else LinuxIdentity(args[2], args[3])
+        println(verifyLinuxRuntime(deployment, fixtureArgument(context[1], context[2]), identity, mode))
         return
     }
     if (args.firstOrNull() in setOf("__workspace", "__workspace_child")) {
@@ -286,8 +286,9 @@ fun main(args: Array<String>) {
         return
     }
     if (args.firstOrNull() in setOf("__identity", "__identity_child")) {
-        require(args.size == 3)
-        println(probeLinuxIdentity(fixtureArgument(args[1], args[2]), args[0] == "__identity_child"))
+        require(args.size in 3..4)
+        println(probeLinuxIdentity(fixtureArgument(args[1], args[2]), args[0] == "__identity_child",
+            args.getOrNull(3)?.toInt()))
         return
     }
     if (args.firstOrNull() == "__storage") {

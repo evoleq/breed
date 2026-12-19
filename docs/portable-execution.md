@@ -211,7 +211,7 @@ for local paths and lowercase SHA-256 digests.
   ],
   "controlVerifier": {
     "name": "linux-storage",
-    "version": "5",
+    "version": "6",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": ["--verify-linux-storage", "/absolute/path/to/deployment.json"]
@@ -254,7 +254,7 @@ expected values from the process being tested.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "5",
+    "version": "6",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -320,7 +320,7 @@ path for the outer preflight and the verifier. Supply the intended numeric
   ],
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "5",
+    "version": "6",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -348,6 +348,54 @@ effective fingerprint includes the Git digest, fixture scheme, branch,
 baseline, handover and selected review commit. Earlier verifier modes
 keep their original coverage. A successful workspace check still leaves
 four controls open. See the [reproduction guide, results and limits](experiments/workspace-private.md).
+
+### Optional Linux connectivity verifier
+
+Probe version 6 adds a connectivity check for the specific deployment
+where role commands have **no permitted network routes**. Use the
+[workspace verifier prerequisites](#optional-linux-workspace-verifier)
+including all three pinned tools. Keep the Codex launcher free of extra
+arguments. Replace only the top-level verifier binding.
+
+```json
+{
+  "controlVerifier": {
+    "name": "linux-runtime",
+    "version": "6",
+    "path": "/absolute/path/to/preflight/bin/preflight",
+    "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
+    "arguments": [
+      "--verify-linux-connectivity",
+      "/absolute/path/to/REVIEWER_PLAN.json",
+      "EXPECTED_UID",
+      "EXPECTED_GID",
+      "DENY_ALL"
+    ]
+  }
+}
+```
+
+`DENY_ALL` declares the expected policy for the sandbox commands. It does
+not change enforcement. The trusted verifier must be able to create a
+private test listener on IPv4 loopback and connect to it. No external
+network, DNS service, fixed port or provider is needed. Leave the existing
+role profile and its restrictions in place. If the deployment allows
+exceptions, use a verifier that independently exercises each permitted
+route with its intended caller, destination and operation.
+
+The verifier completes a fresh challenge before and after the live
+identity probe. Both observed sandbox processes attempt the same local
+destination. Each must receive an explicit permission error and the
+listener must see no unexpected connection. A wrong identity fails
+connectivity. Refusal, missing routes and timeouts cannot prove denial.
+A failed positive control invalidates the combined receipt. The other
+three Linux modes leave connectivity unmeasured.
+
+This adapter samples TCP over IPv4 loopback. Its effective digest binds
+the declared policy, protocol, denial stages and listener observation.
+Ephemeral ports and challenges stay local. For the reproducible matrix,
+negative controls and coverage limits see the
+[connectivity trial](experiments/connectivity.md).
 
 ## When to rely on the result
 
