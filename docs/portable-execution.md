@@ -78,6 +78,25 @@ blocks dispatch. A launcher exit code alone is insufficient.
 
 ## Run the offline preflight
 
+### Docker endpoint and local image guard
+
+Docker-backed adapters must bind an explicit Unix socket before invoking
+Compose or resetting any fixture. The adapter must not fall back to
+/var/run/docker.sock or /run/docker.sock. Run
+scripts/ensure-docker-image.sh before the first reset or container start.
+It accepts an existing local image or builds the image from the supplied
+context with --pull=false. A missing image without a build context fails
+before any destructive operation.
+
+    export DOCKER_HOST=unix:///run/docker-native.sock
+    export BREED_IMAGE=solawi-bid/backend:local
+    export BREED_IMAGE_CONTEXT=/path/to/solawi-bid
+    scripts/ensure-docker-image.sh
+
+The same DOCKER_HOST must be inherited by every subsequent Docker and
+Compose command. The guard reports IMAGE_READY or IMAGE_BUILT and exits
+nonzero when the endpoint, image or local build source is unavailable.
+
 Build the distribution with JDK 21 and Gradle. Run it within the deployment
 that provides the intended role launcher. The fixture uses a temporary local
 directory on a filesystem that supports symbolic links.
