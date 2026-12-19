@@ -3,7 +3,7 @@ plugins {
     `maven-publish`
 }
 group = "org.evoleq.breed"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
