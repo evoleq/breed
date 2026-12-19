@@ -1,19 +1,16 @@
 pluginManagement {
     repositories {
-        maven {
-            val useLocal = providers.gradleProperty("breedLocalRepository").isPresent
-            when {
-                providers.gradleProperty("breedCentral").isPresent ->
-                    url = uri("https://repo.maven.apache.org/maven2/")
-                providers.gradleProperty("breedCentralStaging").isPresent ->
-                    url = uri("../../gradle-plugin/build/central-staging")
-                useLocal -> url = uri("../../gradle-plugin/build/experiment-repository")
-                else -> {
-                    url = uri("https://maven.pkg.github.com/evoleq/breed")
-                    credentials {
-                        username = providers.environmentVariable("GITHUB_ACTOR").orNull
-                        password = providers.environmentVariable("GITHUB_TOKEN").orNull
-                    }
+        when {
+            providers.gradleProperty("breedPortal").isPresent -> gradlePluginPortal()
+            providers.gradleProperty("breedCentral").isPresent -> mavenCentral()
+            providers.gradleProperty("breedCentralStaging").isPresent ->
+                maven("../../gradle-plugin/build/central-staging")
+            providers.gradleProperty("breedLocalRepository").isPresent ->
+                maven("../../gradle-plugin/build/experiment-repository")
+            else -> maven("https://maven.pkg.github.com/evoleq/breed") {
+                credentials {
+                    username = providers.environmentVariable("GITHUB_ACTOR").orNull
+                    password = providers.environmentVariable("GITHUB_TOKEN").orNull
                 }
             }
         }
