@@ -49,6 +49,20 @@ jobs:
       - run: gradle --no-daemon -p gradle-plugin publishAllPublicationsToGitHubPackagesRepository
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify published Gradle plugin marker
+        shell: bash
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' gradle-plugin/build.gradle.kts)
+          test -n "$version"
+          marker="https://maven.pkg.github.com/evoleq/breed/org/evoleq/bees/n/drones/org.evoleq.bees.n.drones.gradle.plugin/${version}/org.evoleq.bees.n.drones.gradle.plugin-${version}.pom"
+          curl --fail-with-body --silent --show-error --location \
+            --user "$GITHUB_ACTOR:$GITHUB_TOKEN" \
+            "$marker" >/dev/null
+          echo "Verified authenticated Breed marker: $version"
       - run: gradle --no-daemon -p examples/bees-n-drones writeBreedPilotConfig
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
