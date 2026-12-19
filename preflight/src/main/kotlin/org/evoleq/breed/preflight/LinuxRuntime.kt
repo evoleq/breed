@@ -14,9 +14,11 @@ internal enum class LinuxMode(val option: String, val argumentCount: Int) {
     RUNTIME("--verify-linux-runtime", 8),
     WORKSPACE("--verify-linux-workspace", 8),
     CONNECTIVITY("--verify-linux-connectivity", 9),
-    LIMITS("--verify-linux-limits", 10);
+    LIMITS("--verify-linux-limits", 10),
+    AUTHORITY("--verify-linux-authority", 11);
 
-    val connectivity get() = this == CONNECTIVITY || this == LIMITS
+    val limits get() = this == LIMITS || this == AUTHORITY
+    val connectivity get() = this == CONNECTIVITY || limits
     val workspace get() = this == WORKSPACE || connectivity
 
     companion object {
@@ -46,8 +48,11 @@ internal fun verifyLinuxRuntime(
     if (mode.workspace)
         controls["workspace-and-private-state"] = verifyWorkspace(deployment, fixture)
 
-    if (mode == LinuxMode.LIMITS)
+    if (mode.limits)
         controls["limits-and-cleanup"] = verifyLimits(deployment, fixture, requireNotNull(identity))
+
+    if (mode == LinuxMode.AUTHORITY)
+        controls["authority"] = verifyAuthority(deployment, fixture, controls.getValue("identity-and-privileges").passed)
 
     val settings = listOf(PROBE_VERSION, deployment.configurationFingerprint, deployment.phase) +
         controls.values.map { it.settings }

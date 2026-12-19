@@ -48,6 +48,7 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val implementor = genesis.participants.getValue(Role.IMPLEMENTOR)
     val contract = checkNotNull(genesis.verificationContract)
     val store = FileMissionStore(config.runtimeDirectory, genesis)
+    val authority = config.authority(store, contract)
     val workspaces by lazy {
         GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
     }
@@ -85,6 +86,11 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         val revision = state.journal.firstOrNull { it.id == eventId }?.revision ?: state.revision
         render(runner.human(Event(mission, eventId, revision, owner, command)))
     }
+    fun signed(participant: Participant, command: Command) {
+        val (revision, phase, signature) = request.takeLast(3)
+        val event = Event(mission, request.first(), revision.toLong(), participant, command)
+        render(checkNotNull(authority).submit(Phase.valueOf(phase), event, java.util.Base64.getDecoder().decode(signature)))
+    }
     when (args[1]) {
         "status" -> { expect(0); print(runner.output().render()) }
         "run", "run-read-only" -> { expect(0); print(runner.runWithOutput().render()) }
@@ -95,7 +101,11 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
             check(runner.releaseForRetry(owner, request[0])) { "No matching uncertain dispatch to release" }
             print(runner.output().render())
         }
-        "approve" -> { expect(2); decide(Command.Approve(request[1])) }
+        "approve" -> {
+            expect(if (authority == null) 2 else 5)
+            val approval = Command.Approve(request[1])
+            if (authority == null) decide(approval) else signed(owner, approval)
+        }
         "answer" -> { expect(2); decide(Command.Resolve(request[1])) }
         "stop" -> { expect(2); decide(Command.Stop(request[1])) }
         "feedback" -> {
@@ -109,13 +119,14 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
                 request[3], request.getOrNull(4)))
         }
         "verification" -> {
-            expect(7)
+            expect(if (authority == null) 7 else 10)
             val (eventId, handoverId, commit, outcome, environment) = request
             require(outcome in setOf("passed", "failed")) { "Expected passed or failed" }
             require(request[5] == contract.id) { "Unexpected verification contract" }
-            render(runner.verified(contract.verifier, eventId, VerificationReceipt(
-                contract.repository, request[5], handoverId, commit,
-                outcome == "passed", environment, request[6])))
+            val receipt = VerificationReceipt(contract.repository, request[5], handoverId, commit,
+                outcome == "passed", environment, request[6])
+            if (authority == null) render(runner.verified(contract.verifier, eventId, receipt))
+            else signed(contract.verifier, Command.Verify(receipt))
         }
         else -> throw IllegalArgumentException("Unknown pilot command: ${args[1]}")
     }

@@ -92,6 +92,65 @@ Run `pilot CONFIG inventory` to list registered worktrees under the configured `
 - `approve EVENT_ID TARGET_ID` and `answer EVENT_ID TEXT` enter human decisions. Use `feedback EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]` to record a human input and `disposition EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]` to record its resolution or explicit deferral. `stop EVENT_ID REASON` stops the mission.
 - `verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT` is a local operator import after authenticating the external verifier and checking the artifact. Use a private mission directory and restrict the command to the designated operator.
 
+### Signed approvals and verification
+
+The optional [SignedAuthority](../runner/src/main/kotlin/org/evoleq/breed/runner/SignedAuthority.kt)
+adapter checks detached Ed25519 signatures for `approve` and `verification`.
+To require it, provision three settings in the protected mission file.
+Use distinct public keys in standard Base64-encoded X.509 SubjectPublicKeyInfo
+format. Keep the corresponding private keys with separate external signers.
+
+```properties
+authorityMode=ED25519_V1
+authorityHumanKey=REPLACE_WITH_HUMAN_PUBLIC_KEY
+authorityVerifierKey=REPLACE_WITH_VERIFIER_PUBLIC_KEY
+```
+
+Execution overrides cannot change these settings. Partial or invalid
+settings, unknown authority options and assigning the same key to both
+signers block initialization. When all authority settings are absent,
+the existing trusted local operator flow remains available. Protect configuration selection
+and the private mission directory. Anyone able to replace the entire
+configuration or write the store directly is outside this boundary.
+
+In signed mode append the original revision, phase and standard Base64
+signature to the two command formats above. Unsigned forms are rejected.
+
+```text
+approve EVENT_ID TARGET_ID REVISION PHASE SIGNATURE
+verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT REVISION VERIFICATION SIGNATURE
+```
+
+Use a stable event ID. The human independently confirms the exact target
+in `INITIAL_GATE`, `PLAN_GATE` or `FINAL_GATE`. The external verifier
+checks the artifact and signs its own result for `VERIFICATION`. Pilot
+uses participants `owner` and `verifier` respectively. The immutable
+contract uses the project identifier as repository, the configured
+contract ID and required code review. Use unique mission IDs within that
+trust domain. Reusing the same signed event after a restart is idempotent.
+A different command under an existing event ID is rejected. The journal
+retains the typed event. Archive detached signature evidence separately
+if the project needs later independent signature validation.
+
+For interoperable signers use `SignedAuthority.signingBytes(contract, phase, event)`.
+The v1 payload uses big-endian integers. Each string is a four-byte
+byte count followed by strict UTF-8 bytes, without normalization.
+Booleans are one byte (0 or 1). The ordered fields are
+
+1. `breed.signed-decision.ED25519_V1`, contract repository, contract ID,
+   verifier ID and the boolean requiring code review.
+2. Mission, event ID, signed 64-bit revision, phase name, participant role
+   name and participant ID.
+3. Either `APPROVE` followed by the target ID, or `VERIFY` followed by
+   receipt repository, contract ID, handover ID, full commit, boolean
+   outcome, environment and artifact reference.
+
+Only these two typed commands with empty message lists are supported.
+Other operator actions and the low-level `Runner.human` and `Runner.verified`
+interfaces remain trusted local operations. Keep them inaccessible to
+workers. This mode supplies no login, key provisioning, key rotation
+or artifact validation service. See the [synthetic test](experiments/authority.md).
+
 ### Host layout for a pilot mission
 
 Copy [pilot.properties](examples/pilot.properties) into a private directory on the pilot host. Keep `source`, `workspaces` and `runtime` on persistent storage. The worktree root must be separate from the source checkout. The host account that runs the pilot uses its own Codex CLI authentication. The config file references project-owned role instruction files and contains no credentials.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive disposable offline test configurations from a synthetic v6 or v7 deployment."""
+"""Derive disposable offline test configurations from a synthetic v6, v7 or v8 deployment."""
 
 import argparse
 from copy import deepcopy
@@ -10,6 +10,7 @@ PHASES = "REVIEWER_PLAN IMPLEMENTOR_PLAN REVIEWER_DIALOGUE IMPLEMENTOR_DIALOGUE 
 CASES = PHASES + ("wrong-uid wrong-gid bad-policy missing-policy workspace-only legacy "
                   "storage-only bad-git missing-git absent").split()
 LIMIT_CASES = "wrong-limit missing-limit bad-setsid missing-setsid wrong-helper connectivity-only".split()
+AUTHORITY_CASES = ["bad-authority", "missing-authority", "limits-only"]
 
 
 def variation(template, case):
@@ -25,6 +26,12 @@ def variation(template, case):
     elif case in ("wrong-uid", "wrong-gid"):
         index = 2 if case == "wrong-uid" else 3
         args[index] = "1" if args[index] == "4294967294" else str(int(args[index]) + 1)
+    elif case == "bad-authority":
+        args[6] = "UNKNOWN"
+    elif case == "missing-authority":
+        del args[6]
+    elif case == "limits-only":
+        args[:] = ["--verify-linux-limits", *args[1:6]]
     elif case == "bad-policy":
         args[4] = "UNKNOWN"
     elif case == "missing-policy":
@@ -68,18 +75,22 @@ def main():
     options = parser.parse_args()
     template = json.loads(options.template.read_text())
     args = template["controlVerifier"]["arguments"]
-    limits = args[:1] == ["--verify-linux-limits"]
+    authority = args[:1] == ["--verify-linux-authority"]
+    limits = authority or args[:1] == ["--verify-linux-limits"]
     names = ["bubblewrap", "storage-helper", "workspace-git"]
     if limits:
         names.append("limits-setsid")
     if (template["phase"] != "REVIEWER_PLAN" or template["launcher"]["protocol"] != "CODEX_SANDBOX"
-            or template["launcher"].get("arguments") or len(args) != (6 if limits else 5)
+            or template["launcher"].get("arguments") or len(args) != 5 + int(limits) + int(authority)
             or (not limits and args[0] != "--verify-linux-connectivity")
             or args[4] != "DENY_ALL" or (limits and args[5] != "8388608")
+            or (authority and args[6] != "ED25519_V1")
             or not PurePosixPath(args[1]).is_absolute()
             or sorted(t["name"] for t in template["tools"]) != sorted(names)):
-        parser.error("expected a REVIEWER_PLAN connectivity or limits deployment with absolute guest path")
+        parser.error("expected a REVIEWER_PLAN connectivity, limits or authority deployment with absolute guest path")
     cases = CASES + LIMIT_CASES if limits else CASES
+    if authority:
+        cases = cases + AUTHORITY_CASES
     documents = {case: variation(template, case) for case in cases}
     options.output.mkdir(mode=0o700)
     for case, doc in documents.items():

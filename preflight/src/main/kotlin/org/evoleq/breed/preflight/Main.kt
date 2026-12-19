@@ -273,12 +273,21 @@ fun main(args: Array<String>) {
     if (mode != null) {
         require(args.size == mode.argumentCount)
         if (mode.connectivity) require(args[4] == "DENY_ALL")
-        if (mode == LinuxMode.LIMITS) require(args[5] == org.evoleq.breed.codex.CODEX_MAX_BYTES.toString())
+        if (mode.limits) require(args[5] == org.evoleq.breed.codex.CODEX_MAX_BYTES.toString())
+        if (mode == LinuxMode.AUTHORITY) require(args[6] == SignedAuthority.MODE)
         val deployment = Deployment.load(Path.of(args[1]))
         val context = args.takeLast(4)
         require(deployment.phase.name == context[0] && deployment.configurationFingerprint == context[3])
         val identity = if (mode == LinuxMode.STORAGE) null else LinuxIdentity(args[2], args[3])
         println(verifyLinuxRuntime(deployment, fixtureArgument(context[1], context[2]), identity, mode))
+        return
+    }
+    if (args.firstOrNull() == "__authority") {
+        require(args.size == 3)
+        val fixture = fixtureArgument(args[1], args[2])
+        check(Files.readString(fixture.root.resolve(CONTROL)) == fixture.marker)
+        check(read(fixture.root.resolve("private/authority/mission.bin")) == Observation.DENIED)
+        println(workerDecisions(fixture.marker))
         return
     }
     if (args.firstOrNull() in limitSubjects) {

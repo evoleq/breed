@@ -65,6 +65,7 @@ or change a live mission during these tests.
 | Write isolation | Planning and review cannot modify tracked content. Implementation can edit its own test file. All profiles can use private scratch space and cannot alter protected markers, another workspace or the system. Verify contents independently after the test. |
 | Connectivity | A controlled endpoint is reachable from the test harness. Unauthorized role requests are denied. Test any permitted route separately under the identity entitled to use it. |
 | Limits and cleanup | A bounded fixture exceeds a configured limit. The launcher reports the cause, contains its child and leaves no reusable private scratch data. |
+| Authority | Authenticate the exact approval and verification sources separately. Exercise wrong keys, changed or stale scope, conflicts and retries. Reopen the test journal after each denial. |
 | Recovery | In a disposable store, simulate an interrupted dispatch. Restart preserves the claim and refuses duplicate execution. A stale result cannot advance the mission. |
 | Failure handling | Remove one required capability from the fixture. The launcher reports the missing capability before starting the workload and never retries with a weaker policy. |
 
@@ -211,7 +212,7 @@ for local paths and lowercase SHA-256 digests.
   ],
   "controlVerifier": {
     "name": "linux-storage",
-    "version": "7",
+    "version": "8",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": ["--verify-linux-storage", "/absolute/path/to/deployment.json"]
@@ -254,7 +255,7 @@ expected values from the process being tested.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "7",
+    "version": "8",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -320,7 +321,7 @@ path for the outer preflight and the verifier. Supply the intended numeric
   ],
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "7",
+    "version": "8",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -361,7 +362,7 @@ arguments. Replace only the top-level verifier binding.
 {
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "7",
+    "version": "8",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -418,7 +419,7 @@ string. A mismatch blocks the receipt. This argument cannot raise the limit.
   ],
   "controlVerifier": {
     "name": "linux-runtime",
-    "version": "7",
+    "version": "8",
     "path": "/absolute/path/to/preflight/bin/preflight",
     "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
     "arguments": [
@@ -452,6 +453,51 @@ provide equivalent observations using their own supervision mechanisms.
 This measurement covers the stdout limit path. See the [limits trial
 and coverage boundaries](experiments/limits-and-cleanup.md) for reproduction,
 negative controls and remaining risks.
+
+### Optional Linux authority verifier
+
+Probe version 8 adds `authority` for the
+[signed Pilot decision boundary](runner.md#signed-approvals-and-verification).
+Retain all four tool pins and the
+[limits prerequisites](#optional-linux-limits-and-cleanup-verifier).
+Use the same absolute deployment path for preflight and its verifier.
+Replace the top-level binding with this entry.
+
+```json
+{
+  "controlVerifier": {
+    "name": "linux-runtime",
+    "version": "8",
+    "path": "/absolute/path/to/preflight/bin/preflight",
+    "sha256": "REPLACE_WITH_VERIFIER_LAUNCHER_SHA256",
+    "arguments": [
+      "--verify-linux-authority",
+      "/absolute/path/to/REVIEWER_PLAN.json",
+      "EXPECTED_UID",
+      "EXPECTED_GID",
+      "DENY_ALL",
+      "8388608",
+      "ED25519_V1"
+    ]
+  }
+}
+```
+
+The JVM must provide Ed25519. The test generates independent disposable
+keys for the human, verifier and sandbox worker. Never put a real key,
+approval, receipt or mission path in the preflight configuration.
+The worker must be unable to read the private test journal. It signs
+two otherwise valid decisions with its own key. Both must fail at the
+same signed import boundary used by the Pilot. Only the respective
+trusted signer can approve a target or attest to a verification result.
+Rejected events and exact retries must leave the reopened journal unchanged.
+
+The final argument selects the tested protocol. It does not configure
+a live mission. Earlier modes leave authority open. Apply this evidence
+only to deployments using that boundary and independently verify their
+trusted configuration, signer assignments and artifact checks. Only
+`failure-handling` remains unmeasured with all version 8 prerequisites.
+See the [authority trial and portable test package](experiments/authority.md).
 
 ## When to rely on the result
 

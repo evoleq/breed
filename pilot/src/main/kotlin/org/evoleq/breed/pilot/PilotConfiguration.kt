@@ -4,6 +4,9 @@ import org.evoleq.breed.core.Cooperation
 import org.evoleq.breed.core.Participant
 import org.evoleq.breed.core.Role
 import org.evoleq.breed.core.VerificationContract
+import org.evoleq.breed.runner.MissionStore
+import org.evoleq.breed.runner.SignedAuthority
+import java.util.Base64
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -22,6 +25,17 @@ class PilotConfiguration private constructor(private val directory: Path, privat
         verificationContract = VerificationContract(project, value("verificationContract"),
             verifierId = "verifier", requireCodeReview = true)
     )
+
+    internal fun authority(store: MissionStore, contract: VerificationContract): SignedAuthority? {
+        val keys = setOf("authorityMode", "authorityHumanKey", "authorityVerifierKey")
+        val supplied = settings.stringPropertyNames().filter { it.startsWith("authority") }.toSet()
+        if (supplied.isEmpty()) return null
+        require(supplied == keys && value("authorityMode") == SignedAuthority.MODE) {
+            "Expected signed authority mode and two public keys"
+        }
+        fun key(name: String) = Base64.getDecoder().decode(value(name))
+        return SignedAuthority(store, contract, key("authorityHumanKey"), key("authorityVerifierKey"))
+    }
 
     internal fun value(key: String): String = requireNotNull(settings.getProperty(key)?.takeIf(String::isNotBlank)) {
         "Missing pilot setting: $key"

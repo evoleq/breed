@@ -110,6 +110,7 @@ private fun testPreflight() {
     testLinuxIdentity()
     testConnectivityPolicy()
     testLimitPolicy()
+    testAuthority()
     if (System.getProperty("os.name") == "Linux") testWorkspaceCheckouts()
     testStorageEvidence()
     testSandboxOptions()
