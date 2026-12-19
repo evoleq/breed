@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: breed-central-${{ github.ref }}
+  group: breed-central
   cancel-in-progress: false
 
 jobs:
@@ -24,8 +24,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#release/central-}
+          target=${GITHUB_REF_NAME#release/central-}
+          version=${target%%-retry-*}
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]]
+          if [[ "$target" != "$version" ]]; then
+            previous=${target#*-retry-}
+            [[ "$previous" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]
+            echo "PREVIOUS_DEPLOYMENT=$previous" >> "$GITHUB_ENV"
+          fi
           grep -Fx "version = \"$version\"" gradle-plugin/build.gradle.kts
           marker=org.evoleq.bees.n.drones.gradle.plugin
           for path in "bees/n/drones/$marker/$version/$marker-$version.pom" \
@@ -68,6 +74,14 @@ jobs:
             printf 'Authorization: Bearer %s\n' "$auth" |
               curl -qfsS --header @- --connect-timeout 15 --max-time 120 "$@"
           }
+          if [[ -n "${PREVIOUS_DEPLOYMENT:-}" ]]; then
+            portal -X POST "$api/status?id=$PREVIOUS_DEPLOYMENT" |
+              jq -e --arg id "$PREVIOUS_DEPLOYMENT" --arg version "$VERSION" '
+                .deploymentId == $id and .deploymentState == "FAILED" and
+                (.errors | has("pkg:maven/org.evoleq.breed/bees-n-drones@" + $version)) and
+                (.errors | has("pkg:maven/org.evoleq.bees.n.drones/org.evoleq.bees.n.drones.gradle.plugin@" + $version + "?type=pom"))
+              '
+          fi
           id=$(portal -F "bundle=@gradle-plugin/build/breed-$VERSION.zip;type=application/octet-stream" \
             "$api/upload?publishingType=AUTOMATIC&name=breed-$VERSION")
           [[ "$id" =~ ^[[:xdigit:]-]{36}$ ]]

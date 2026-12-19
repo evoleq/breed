@@ -183,3 +183,52 @@ Erfolgsnachweis. Keine Rolle, keine Mission und kein E2E-Lauf gestartet.
   enthielt keine privaten Schlüsseldateien. Es wurden keine Werte protokolliert.
   Ein bestehender [Portal-Token](https://central.sonatype.org/publish/generate-portal-token/)
   ist in Sonatype nach Schließen des Dialogs nicht erneut abrufbar.
+- [Protokollstand 973fe0e](https://github.com/evoleq/breed/commit/973fe0eed27ead2788ae6b47bad3468e403b5c53)
+  auf dem Vorbereitungsbranch veröffentlicht. [Verify Breed 50513880614](https://github.com/evoleq/breed/actions/runs/50513880614)
+  war für Lean und Kotlin erfolgreich.
+- Die Freigabe umfasst einen eigenen PGP-Schlüssel für `Evoleq Breed Releases`
+  ohne persönliche E-Mail, die Veröffentlichung des öffentlichen Teils auf
+  `keyserver.ubuntu.com` und auf Breed begrenzte Organisations-Secrets.
+  Solyton-Schlüssel bleiben unberührt.
+- Erster Eingabeversuch für Portal-Token und Signaturpassphrase:
+  Beide lokalen Dialogskripte endeten mit Exitcode 3 vor der Übernahme.
+  Kein neuer Schlüssel und keine `CENTRAL_*`-Einträge in der Organisation.
+  Die Ursache für das Schließen der Dialoge ist unbekannt.
+- Bei getrennter Eingabe wurden `CENTRAL_USERNAME` und `CENTRAL_PASSWORD`
+  über die Standardeingabe an die GitHub CLI übergeben (Exitcode 0).
+  GitHub bestätigte für jeden Eintrag genau ein freigegebenes Repository,
+  `evoleq/breed`. Die erste separate Passphraseneingabe endete mit
+  Exitcode 3 vor der Schlüsselerstellung.
+- Der nächste Versuch endete bei der Eingabevalidierung mit Exitcode 4.
+  Nach Umstellung auf ein einziges verdecktes Eingabefeld wurden der
+  separate Signaturschlüssel erzeugt und `CENTRAL_SIGNING_KEY` sowie
+  `CENTRAL_SIGNING_PASSWORD` eingerichtet (Exitcode 0). Die Prüfung über
+  die GitHub-API ergab für jedes der vier Secrets ausschließlich `evoleq/breed`.
+- Öffentlicher Schlüssel `Evoleq Breed Releases`, RSA 4096, gültig bis
+  18.12.2028. Vor Ablauf die Signierung erneuern. Der verschlüsselte
+  private Schlüssel und das Widerrufszertifikat bleiben außerhalb des
+  Repositories. Upload mit GnuPG über HKPS und anonymer Abruf in einen
+  separaten Schlüsselbund jeweils mit Exitcode 0. Der
+  [öffentliche Fingerabdruck](https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x49914C4B0FD66521BDBA721F4E7B5784B781AA4A)
+  stimmt mit `49914C4B0FD66521BDBA721F4E7B5784B781AA4A` überein.
+- Der Push von `973fe0eed27ead2788ae6b47bad3468e403b5c53` auf
+  `release/central-0.1.0-alpha.3` (Exitcode 0) startete
+  [Central-Publishing](https://github.com/evoleq/breed/actions/runs/50515289708)
+  und [Verify Breed](https://github.com/evoleq/breed/actions/runs/50515289869).
+- Kotlin und Lean sowie Staging, Beispiel und alle sechs Signaturen waren
+  erfolgreich. Sonatype akzeptierte das Bundle und meldete für Deployment
+  `fdd14645-e831-4f6e-8cc3-18dd0f780a01` erst `VALIDATING`, dann `FAILED`
+  (Exitcode 1). Für jede Signatur fehlte dem Validator der öffentliche
+  Schlüssel. Ubuntu lieferte denselben Fingerabdruck sowohl per Schlüssel-ID
+  als auch per Fingerabdruck. Der öffentliche Gradle-Schritt wurde übersprungen.
+- Mit Freigabe wurde derselbe öffentliche Schlüssel zusätzlich an
+  [keys.openpgp.org](https://keys.openpgp.org/vks/v1/by-fingerprint/49914C4B0FD66521BDBA721F4E7B5784B781AA4A)
+  übermittelt und anonym anhand des Fingerabdrucks bestätigt (beide Exitcode 0).
+  Dort fehlte die Benutzerkennung im Abruf. GnuPG warnte über einen fehlenden
+  Verschlüsselungsunterschlüssel. Der Schlüssel dient der Signatur.
+- Für diesen Fehlerfall kann ein neuer Branch
+  `release/central-<Version>-retry-<Deployment-ID>` die Veröffentlichung
+  wiederholen. Die CI prüft Duplikate, Deployment-ID, Status und beide
+  betroffenen Koordinaten vor dem erneuten Upload. Simulation mit der
+  Fehlermeldungsstruktur des ersten Versuchs: `FAILED` erlaubt den Upload,
+  `PUBLISHED` und `VALIDATING` sperren ihn. YAML- und Bash-Prüfungen erfolgreich.
