@@ -1,0 +1,47 @@
+# Breed Lab — first development mission
+
+Status: bootstrap and proposed acceptance contract; not an executed experiment or approved reviewer plan.
+
+Mission: breed-lab-idea-001
+Issue: https://github.com/evoleq/breed/issues/14
+Implementation branch: feature/breed-lab-idea-mvp
+Initial product baseline: fb31cc82d8ae40fb21083e909b3a2de711a2b2bf
+Baseline verification: https://github.com/evoleq/breed/actions/runs/50497397783
+
+## Goal
+
+Deliver the smallest usable Breed Lab for IntelliJ IDEA vertical slice. A user opens a Tool Window, sees a synthetic mission projected from the real Breed cooperation model, makes one admissible human decision and observes the confirmed transition and history. No authenticated model calls are required for the demo. The development mission itself should use Breed with independent reviewer and implementor roles and explicit human plan/acceptance gates.
+
+Use Kotlin, Compose Desktop and Evoleq ToolKit according to Compositional Software Architecture: immutable domain state, pure projection and typed commands, explicit effect boundaries, local composition and readable tests as living documentation. Keep the shared UI independent of the IDEA host; a minimal standalone test host is useful only if it does not delay the IDE slice. No alternative orchestration engine. The public community implementation stays in this repository.
+
+## First reviewer task (read-only)
+
+Inspect the exact starting checkout, the current Breed state/command APIs, runtime boundaries, existing Gradle/CI/release setup and Evoleq ToolKit's actually resolvable artifacts. Report source-grounded findings, assumptions and unresolved issues. Produce a small implementation plan for human approval before implementation. In particular:
+
+1. Select a compatible IDEA target, IntelliJ Platform Gradle Plugin, Compose/Jewel versions and JDK/Gradle toolchain, with evidence of a compatible combination. Do not silently change the existing Breed toolchain. Isolate the Lab build if required; justify the dependency boundary and keep root verification meaningful.
+2. Select the smallest justified Evoleq ToolKit abstractions and pin exact versions or reviewed commits. Confirm independent resolution in CI, not a local-only composite checkout. Verify license and redistribution rights for ToolKit and other dependencies before public distribution. Do not infer a license from artifact availability.
+3. Identify how the pure graph/state projection and one typed, revision-bound human command can use the actual Breed kernel. The UI must not own an alternative transition model or write journals directly. Document how a synthetic fixture differs from a live mission.
+4. Specify tests first: valid decision, stale/invalid/unauthorized decision, history reconstruction, observed vs possible transitions, and one host-level smoke for Tool Window startup and interaction. Prefer deterministic fixtures; no real provider calls, hidden waits or credentials.
+5. Define incremental CI and distribution changes according to the gates below. Check existing release branches, not just main, before reusing publication machinery.
+6. Describe a minimal Compose host integration and the independent review evidence to be collected. No complex graph editor, commercial infrastructure, broad monitoring, or multi-mission orchestration in this slice.
+
+## Implementor task (after explicit plan approval)
+
+Implement the approved slice in small test-driven commits. Write behavior-oriented tests and verify their failure before implementation where practical; record exceptions rather than inventing evidence. Use the existing abstractions where appropriate, keep UI and effects at the boundary, and keep the high-level workflow readable. Update executable examples, test scenarios and a concise architecture/usage document tied to exact source and build results. No public release, automatic merge, provider calls for the synthetic demo or unrelated refactoring. Submit exact candidate SHA, test/CI/package evidence, source excerpts and remaining tradeoffs for independent review.
+
+## CI and distribution acceptance contract
+
+* Preserve existing Kotlin and Lean checks. Extend PR/push verification for Lab modules with pinned toolchains and independently resolved dependencies, headless deterministic tests, IDE plugin build, plugin structure/compatibility verification and a host smoke on an appropriate runner. Clearly distinguish tests that are headless from an actual IDE launch. Report any missing checks as such.
+* Create the installable IDEA ZIP on CI and retain it with version and commit provenance; verify archive contents and declared IDE compatibility. A local install from the artifact is the first delivery path; do not make a Marketplace account a prerequisite for trying the MVP.
+* Reuse the repository's existing release conventions and credentials only where applicable. Existing Gradle Plugin Portal / Maven Central releases are not IDEA Marketplace releases. Keep release-only credentials out of PR jobs. Plan versioning and immutable artifacts, checksums, exact-SHA green verification, repeat-safe release logic and a separate explicitly authorized Marketplace publication gate; identify required plugin ID/account/token/signing setup rather than assume it. No credentialed publication from an arbitrary feature branch. Signing and remote readback must be verified before claiming those release stages are done.
+* Publish reusable library modules only if a real consumer needs them; verify chosen coordinates, transitive metadata, licensing and an independent consumer. Do not publish private runtime state, credentials or raw agent logs.
+
+## Experiment protocol (exploratory)
+
+Record the actual baseline (including this bootstrap commit), runtime release/commit, model and configuration, permission/verification contracts and acceptance tests before the first role dispatch. Use a new isolated mission and managed worktrees, not an existing pilot's state. Run the required synthetic execution/preflight checks on the actual host; stop on a blocker, do not relax isolation. Review plan, then implement, independently review exact candidate and ask the human to accept.
+
+Record observable elapsed/active time separately, human interventions by category, feedback and retry loops, waiting and blocked states, usage coverage, changed files/modules, dependency edges and test results. Preserve evidence provenance and negative findings; unknown values are not zero. The first experiment is descriptive, not a controlled causal comparison. A second host-reuse experiment can test how much code is actually reused. Do not publish private evidence.
+
+## Bootstrap status
+
+This document is the human/ChatGPT mission brief, not output from a Breed reviewer. No role has been dispatched by creating it. The main baseline has verified CI; release-specific publication workflows have succeeded, but Lab-specific CI, distribution and IDEA compatibility are not yet established. Record the actual mission preflight, reviewer plan, human approval and implementation evidence separately.
