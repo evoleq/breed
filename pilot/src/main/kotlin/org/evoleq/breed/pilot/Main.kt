@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
     }
     val config = Path.of(args.first()).toAbsolutePath().normalize()
     val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
@@ -71,7 +71,7 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         managedWorktree(value("project"), workspaces, { Checkout.Branch(value("implementationBranch")) }
         ) { workspace ->
             CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(path("implementorInstructions")), checkAccountQuota = true,
+                model, Files.readString(path("implementorInstructions")), checkAccountQuota = args[1] != "use-credits-once",
                 readOnly = args[1] == "run-read-only")
         }.report(task)
     }))
@@ -91,9 +91,10 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         "run", "run-read-only" -> { expect(0); print(runner.runWithOutput().render()) }
         "wake-at" -> { expect(0); runner.status().quotaWait?.let { print(it.retryAt.toString()) } }
         "resume-due" -> { expect(0); runner.resumeDueQuota()?.let { print(it.render()) } }
+        "use-credits-once" -> { expect(1); print(runner.resumeImplementationOnce(owner, request.single()).render()) }
         "release-for-retry" -> {
             expect(1)
-            check(runner.releaseForRetry(owner, request[0])) { "No matching uncertain dispatch to release" }
+            check(runner.releaseForRetry(owner, request[0])) { "No matching dispatch eligible for retry" }
             print(runner.output().render())
         }
         "approve" -> { expect(2); decide(Command.Approve(request[1])) }
