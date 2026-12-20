@@ -99,6 +99,20 @@ Use `status` for the first check. It should report the initial reviewer turn wit
 
 Run `resume-due` periodically under the same account and with the same config path. A host-local timer can invoke it while normal GitHub CI remains separate. It exits without starting a model turn when there is no due quota wait. Use a private deployment repository or a dedicated isolated environment if GitHub Actions will dispatch work to a self-hosted host.
 
+### Recover a rejected planning dialogue
+
+Check `pilot CONFIG status` after a blocked run, even when the CLI exits successfully.
+Match the current event ID to its usage record. For a completed `REJECTED` turn in
+`REVIEWER_DIALOGUE` or `IMPLEMENTOR_DIALOGUE`, inspect the protocol and correct the
+instructions before retrying. The first joint plan requires `PROPOSE`. An `AGREE`
+must reference the other participant's current joint proposal.
+
+After human authorization, run `pilot CONFIG release-for-retry DISPATCH_ID` once,
+then `pilot CONFIG run-read-only`. This preserves the rejection, usage, revision
+and independent plans. The next turn gets a fresh ID. Active calls and rejected
+implementation turns cannot be released this way. For `UNCERTAIN`, first establish
+that execution has ended and inspect any external effects.
+
 ### GitHub Actions pilot dispatcher
 
 The manual **Breed Pilot** workflow targets the `solyton-breed` label and checks that the assigned runner is named `solyton`. The job runs from the default branch and uses the host-installed entry point at `~/.local/bin/breed-pilot` with `~/.config/breed/pilot.properties`. The runner account supplies the existing Codex authentication and persistent worktrees. The public job log reports only the invocation result. Mission output stays in `~/.local/state/breed/dispatch-reports` on the host.

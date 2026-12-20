@@ -106,6 +106,9 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
             result.reason, result.claim?.id, requiresResponse = true)
         quotaWait != null -> Notice(OutputKind.WAITING_FOR_QUOTA, null, null,
             "Provider quota exhausted. Retry at ${quotaWait.retryAt}.", quotaWait.dispatchId)
+        claim != null && usage.lastOrNull { it.dispatchId == claim.id }?.outcome == DispatchOutcome.REJECTED ->
+            Notice(OutputKind.BLOCKED, claim.participant.role, Role.HUMAN,
+                "Command rejected in ${s.phase}. Inspect before recovery.", claim.id, requiresResponse = true)
         claim != null -> Notice(OutputKind.PENDING, claim.participant.role, null,
             "Execution claimed; await completion or reconcile an uncertain outcome. Do not retry blindly.", claim.id)
         blockingFeedback.isNotEmpty() ->

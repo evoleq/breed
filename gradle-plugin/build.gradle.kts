@@ -2,7 +2,7 @@ plugins {
     id("com.gradle.plugin-publish") version "2.2.1"
 }
 group = "org.evoleq.breed"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 
 // Keep Central metadata and supplementary jars out of existing release paths.
 if (providers.gradleProperty("centralStaging").isPresent) {

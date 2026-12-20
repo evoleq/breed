@@ -3,7 +3,7 @@
 This alpha exposes the Gradle configuration task for the Breed MCP pilot.
 The Gradle plugin and the running Breed service are separate components.
 
-Version [`0.1.0-alpha.3`](https://plugins.gradle.org/plugin/org.evoleq.bees.n.drones/0.1.0-alpha.3)
+Version [`0.1.0-alpha.4`](https://plugins.gradle.org/plugin/org.evoleq.bees.n.drones/0.1.0-alpha.4)
 is available from the Gradle Plugin Portal and Maven Central. With Gradle's
 default plugin repositories, use the `plugins` block below directly.
 If you maintain a custom `pluginManagement.repositories` block, include
@@ -32,7 +32,7 @@ Add the plugin and mission configuration to the root `build.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("org.evoleq.bees.n.drones") version "0.1.0-alpha.3"
+    id("org.evoleq.bees.n.drones") version "0.1.0-alpha.4"
 }
 
 breed {
