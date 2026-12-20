@@ -54,6 +54,10 @@ internal class CodexCodec(private val model: String, private val instructions: S
         |
         |Return one Breed command in the supplied JSON schema. The command field is a protocol value.
         |Use ASK for unresolved questions for the human. Use messages for informational communication.
+        |In REVIEWER_DIALOGUE or IMPLEMENTOR_DIALOGUE, the two independent plans are never valid
+        |AGREE targets. If Current proposal is null, use PROPOSE with a complete joint plan and
+        |null targetId. Otherwise use AGREE with the exact Current proposal id if you accept it,
+        |or PROPOSE a revised joint plan. Only the human can approve the resulting plan.
         |Use PROPOSE with text, AGREE with targetId, HANDOVER with commit and references,
         |REVIEW with commit, references, accepted and text, or ADDRESS_FEEDBACK with targetId,
         |feedbackStatus, text and optional evidence. Supply null for unused scalar fields and empty arrays.

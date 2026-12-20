@@ -48,6 +48,34 @@ private fun restartAndHandoffs() = withStore { dir ->
     println("PASS restartAndHandoffs")
 }
 
+private fun rejectedDialogue() = withStore { dir ->
+    fun open(invalid: Boolean) = Runner(FileMissionStore(dir, initial()), Herd(
+        RunnerSpec("review", reviewer, Environment { task ->
+            if (invalid && task.phase == Phase.REVIEWER_DIALOGUE) Command.Agree(task.implementorPlan!!.id)
+            else Command.Propose("Plan")
+        }),
+        RunnerSpec("implement", implementor, Environment { task ->
+            task.proposal?.let { Command.Agree(it.id) } ?: Command.Propose("Independent plan")
+        })
+    ))
+    val runner = open(true)
+    runner.untilGate()
+    runner.decide(Command.Approve(runner.status().state.reviewerPlan!!.id))
+    val id = (runner.untilGate() as Tick.Blocked).claim!!.id
+    val reopened = open(false)
+    val before = reopened.status()
+    check(reopened.output().next.kind == OutputKind.BLOCKED)
+    check(reopened.next() is Tick.Pending)
+    check(!reopened.releaseForRetry(reviewer, id))
+    check(!reopened.releaseForRetry(human, "wrong"))
+    check(reopened.releaseForRetry(human, id))
+    check(!reopened.releaseForRetry(human, id))
+    check(reopened.status() == before.copy(claim = null))
+    check((reopened.untilGate() as Tick.Gate).state.phase == Phase.PLAN_GATE)
+    check(reopened.status().usage.single { it.dispatchId == id }.outcome == DispatchOutcome.REJECTED)
+    println("PASS rejectedDialogue")
+}
+
 private fun durableClaim() = withStore { dir ->
     val store = FileMissionStore(dir, initial())
     var executions = 0
@@ -68,7 +96,7 @@ private fun durableClaim() = withStore { dir ->
     println("PASS durableClaim")
 }
 
-private fun operatorCanReleaseOnlyAnUncertainDispatch() = withStore { dir ->
+private fun operatorReconcilesUncertainDispatch() = withStore { dir ->
     lateinit var runner: Runner
     val herd = Herd(RunnerSpec("review", reviewer, Environment {
         val active = checkNotNull(runner.status().claim)
@@ -86,7 +114,7 @@ private fun operatorCanReleaseOnlyAnUncertainDispatch() = withStore { dir ->
     val recovered = Runner(FileMissionStore(dir, initial()), herd).status()
     check(recovered.claim == null && recovered.state.revision == 0L)
     check(recovered.usage.single().outcome == DispatchOutcome.RECONCILED_RETRY)
-    println("PASS operatorCanReleaseOnlyAnUncertainDispatch")
+    println("PASS operatorReconcilesUncertainDispatch")
 }
 
 private fun revokeDuringEffect() = withStore { dir ->
@@ -167,6 +195,7 @@ private fun usageAccounting() = withStore { dir ->
     val rejected = Runner(FileMissionStore(dir, initial()), Herd(RunnerSpec("review", reviewer, bad))).runWithOutput()
     check(rejected.next.kind == OutputKind.BLOCKED)
     check(rejected.usage.last().outcome == DispatchOutcome.REJECTED)
+    check(!reopened.releaseForRetry(human, rejected.usage.last().dispatchId))
     check(rejected.usage.knownUsage().single { it.unit == "total_tokens" }.amount == "3000".toBigDecimal())
     check(rejected.usage.knownUsage().single { it.unit == "credits:fixture-credit" }.amount == "0.5".toBigDecimal())
     check(rejected.render().contains("credits=unknown"))
@@ -234,6 +263,37 @@ private fun feedbackDuringDispatchIsDurable() = withStore { dir ->
     check(state.phase == Phase.INITIAL_GATE && state.feedback.values.single().pending)
     check(reopened.output().next.kind == OutputKind.HUMAN_FEEDBACK)
     println("PASS feedbackDuringDispatchIsDurable")
+}
+
+private fun singleFundedTurn() = withStore { dir ->
+    var implementations = 0
+    val herd = Herd(RunnerSpec("review", reviewer, Environment { Command.Propose("Plan") }),
+        RunnerSpec("implement", implementor, Environment { task ->
+            when (task.phase) {
+                Phase.IMPLEMENTOR_PLAN -> Command.Propose("Independent plan")
+                Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(task.proposal!!.id)
+                Phase.IMPLEMENT -> {
+                    if (++implementations == 1) throw QuotaDeferred(Instant.now().plusSeconds(3600))
+                    Command.Handover(Evidence("a".repeat(40), listOf("test:fixture")))
+                }
+                else -> error("Unexpected phase")
+            }
+        }))
+    val r = Runner(FileMissionStore(dir, initial()), herd)
+    r.untilGate()
+    r.decide(Command.Approve(r.status().state.reviewerPlan!!.id))
+    r.untilGate()
+    r.decide(Command.Approve(r.status().state.proposal!!.id))
+    val wait = r.untilGate() as Tick.WaitingForQuota
+    val id = wait.wait.dispatchId
+    check(runCatching { r.resumeImplementationOnce(reviewer, id) }.isFailure)
+    check(runCatching { r.resumeImplementationOnce(human, "wrong") }.isFailure)
+    check(r.next() == wait)
+    r.resumeImplementationOnce(human, id)
+    check(r.status().state.phase == Phase.REVIEW && r.status().claim == null)
+    check(runCatching { r.resumeImplementationOnce(human, id) }.isFailure)
+    check(implementations == 2)
+    println("PASS singleFundedTurn")
 }
 
 private fun resumesAfterQuotaReset() = withStore { dir ->
@@ -353,6 +413,8 @@ fun main(args: Array<String>) {
     feedbackDuringDispatchIsDurable()
     resumesAfterQuotaReset()
     verificationBindsContractAndCandidate()
-    operatorCanReleaseOnlyAnUncertainDispatch()
-    println("All 12 runner scenarios passed.")
+    operatorReconcilesUncertainDispatch()
+    rejectedDialogue()
+    singleFundedTurn()
+    println("All 14 runner scenarios passed.")
 }

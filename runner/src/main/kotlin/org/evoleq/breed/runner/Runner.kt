@@ -67,7 +67,17 @@ class Runner(private val store: MissionStore, private val herd: Herd,
              private val clock: Clock = Clock.systemUTC()) {
     fun next(): Tick = next(expectedWait = null)
 
-    private fun next(expectedWait: QuotaWait?): Tick {
+    /** One authenticated credit-funded implementation turn, bound to the exact deferred dispatch. */
+    fun resumeImplementationOnce(operator: Participant, dispatchId: String): RunOutput {
+        val before = status()
+        val wait = requireNotNull(before.quotaWait) { "No pending quota wait" }
+        require(before.state.participants[Role.HUMAN] == operator && wait.dispatchId == dispatchId &&
+            before.state.phase == Phase.IMPLEMENT && before.claim == null) { "Invalid implementation authorization" }
+        val result = next(wait, before.state.revision)
+        return status().output(before.state.revision, result)
+    }
+
+    private fun next(expectedWait: QuotaWait?, fundedRevision: Long? = null): Tick {
         val dispatch = store.transact<Dispatch> { snapshot ->
             val state = snapshot.state
             val task = state.task()
@@ -76,9 +86,11 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             val quotaWait = snapshot.quotaWait
             when {
                 expectedWait != null && quotaWait != expectedWait -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
+                fundedRevision != null && (state.revision != fundedRevision || state.phase != Phase.IMPLEMENT) ->
+                    Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 active != null -> Update(snapshot, Dispatch.Idle(Tick.Pending(active)))
                 task == null -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
-                quotaWait != null && clock.instant() < quotaWait.retryAt ->
+                fundedRevision == null && quotaWait != null && clock.instant() < quotaWait.retryAt ->
                     Update(snapshot, Dispatch.Idle(Tick.WaitingForQuota(quotaWait)))
                 runner == null -> Update(snapshot, Dispatch.Idle(Tick.Blocked("No configured runner for participant")))
                 else -> {
@@ -157,18 +169,22 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         else snapshot, result)
     }
 
-    /** The authenticated operator confirms that the identified uncertain effect has ended and was inspected. */
+    /** The operator has inspected an uncertain effect or a completed, rejected planning dialogue. */
     fun releaseForRetry(operator: Participant, dispatchId: String): Boolean = store.transact { snapshot ->
         val claim = snapshot.claim
         val attempt = snapshot.usage.lastOrNull { it.dispatchId == dispatchId }
         if (operator != snapshot.state.participants[Role.HUMAN] ||
             claim?.id != dispatchId || snapshot.state.phase == Phase.HALTED ||
-            attempt?.outcome != DispatchOutcome.UNCERTAIN) {
+            attempt == null) {
             Update(snapshot, false)
-        } else {
+        } else if (attempt.outcome == DispatchOutcome.REJECTED &&
+            snapshot.state.phase in setOf(Phase.REVIEWER_DIALOGUE, Phase.IMPLEMENTOR_DIALOGUE)) {
+            // Preserve the rejection and its receipt. A new turn gets its own dispatch ID.
+            Update(snapshot.copy(claim = null), true)
+        } else if (attempt.outcome == DispatchOutcome.UNCERTAIN) {
             Update(snapshot.copy(claim = null)
                 .recordUsage(claim, DispatchOutcome.RECONCILED_RETRY, attempt.report), true)
-        }
+        } else Update(snapshot, false)
     }
 
     /** Import from the project's authenticated verification boundary. The caller verifies the artifact. */
