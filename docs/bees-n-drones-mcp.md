@@ -38,6 +38,36 @@ When starting from a registry image, select the image and start without a
 local build. The generated pilot configuration and its state volume are the
 same as in the build-based setup.
 
+## Run independent instances on one host
+
+The published host port defaults to 8740. Set `BREED_MCP_PORT` to a free
+host port for an additional instance; the internal container port stays 8740
+and the host binding stays on loopback. Keep the existing instance's Compose
+project name unchanged to preserve its volume and journal.
+
+For a new instance, use a distinct Compose project name and its own generated
+pilot configuration (with its own project/mission and runtime directory):
+
+```sh
+BREED_MCP_PORT=8741 \
+BREED_MCP_IMAGE=ghcr.io/evoleq/breed:0.1.0-alpha.1 \
+BREED_PILOT_CONFIG=/absolute/path/to/other/project/build/breed/pilot.properties \
+docker compose -p breed-lab up --no-build -d
+```
+
+Register `http://127.0.0.1:8741/mcp` as a separate MCP server. Check
+`breed_status` on both endpoints and verify their project and mission IDs.
+Compose project names scope the named volumes independently. Never reuse
+another mission's state, implementation worktree or private configuration.
+Keep the same project name for subsequent restarts; do not remove its volume
+unless explicitly intending to discard its persisted history. Use the same
+Docker engine as the existing deployment where appropriate.
+
+This is independent status-server deployment, not concurrent agent execution
+coordination. Before live agent dispatch, each mission needs its own verified
+execution configuration and preflight; shared quotas and resources remain
+the operator's responsibility.
+
 ## Build verification
 
 The Compose job in **Verify Breed** resolves the versioned plugin from a
