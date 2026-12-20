@@ -1,0 +1,122 @@
+name: Publish Bees n Drones to Maven Central
+on:
+  push:
+    branches: ['release/central-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: breed-central
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Only the initial push of a matching version branch can upload a release.
+    if: github.repository == 'evoleq/breed' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require matching version and unused Central coordinates
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=${GITHUB_REF_NAME#release/central-}
+          version=${target%%-retry-*}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]]
+          if [[ "$target" != "$version" ]]; then
+            previous=${target#*-retry-}
+            [[ "$previous" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]
+            echo "PREVIOUS_DEPLOYMENT=$previous" >> "$GITHUB_ENV"
+          fi
+          grep -Fx "version = \"$version\"" gradle-plugin/build.gradle.kts
+          marker=org.evoleq.bees.n.drones.gradle.plugin
+          for path in "bees/n/drones/$marker/$version/$marker-$version.pom" \
+                      "breed/bees-n-drones/$version/bees-n-drones-$version."{pom,jar}; do
+            code=$(curl -qsS --max-time 30 -o /dev/null -w '%{http_code}' "https://repo.maven.apache.org/maven2/org/evoleq/$path")
+            echo "$path HTTP $code"
+            test "$code" = 404
+          done
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.5'
+          cache-disabled: true
+      - name: Validate and stage both publications
+        run: gradle --no-daemon -p gradle-plugin -PcentralStaging check publishAllPublicationsToCentralStagingRepository
+      - name: Verify the staged marker and implementation together
+        run: gradle --no-daemon -p examples/bees-n-drones -PbreedCentralStaging help --task writeBreedPilotConfig
+      - name: Sign and verify the bundle
+        env:
+          CENTRAL_SIGNING_KEY: ${{ secrets.CENTRAL_SIGNING_KEY }}
+          CENTRAL_SIGNING_PASSWORD: ${{ secrets.CENTRAL_SIGNING_PASSWORD }}
+        run: bash scripts/bundle-gradle-plugin.sh "$VERSION"
+      - name: Verify the bundle independently with the published signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          fingerprint=49914C4B0FD66521BDBA721F4E7B5784B781AA4A
+          export GNUPGHOME="$(mktemp -d)"
+          curl -qfsS --retry 2 --max-time 30 \
+            "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$fingerprint" |
+            gpg --batch --import
+          unzip -q "gradle-plugin/build/breed-$VERSION.zip" -d "$GNUPGHOME/check"
+          shopt -s globstar nullglob
+          signatures=("$GNUPGHOME"/check/**/*.asc)
+          test "${#signatures[@]}" = 6
+          for sig in "${signatures[@]}"; do
+            gpg --batch --status-fd 1 --verify "$sig" "${sig%.asc}" |
+              grep -F "[GNUPG:] VALIDSIG $fingerprint "
+          done
+      - name: Submit once and await publication
+        shell: bash
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${CENTRAL_USERNAME:?Missing Central username}" "${CENTRAL_PASSWORD:?Missing Central password}"
+          auth=$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 -w0)
+          echo "::add-mask::$auth"
+          unset CENTRAL_USERNAME CENTRAL_PASSWORD
+          api=https://central.sonatype.com/api/v1/publisher
+          portal() {
+            printf 'Authorization: Bearer %s\n' "$auth" |
+              curl -qfsS --header @- --connect-timeout 15 --max-time 120 "$@"
+          }
+          if [[ -n "${PREVIOUS_DEPLOYMENT:-}" ]]; then
+            portal -X POST "$api/status?id=$PREVIOUS_DEPLOYMENT" |
+              jq -e --arg id "$PREVIOUS_DEPLOYMENT" --arg version "$VERSION" '
+                .deploymentId == $id and .deploymentState == "FAILED" and
+                (.errors | has("pkg:maven/org.evoleq.breed/bees-n-drones@" + $version)) and
+                (.errors | has("pkg:maven/org.evoleq.bees.n.drones/org.evoleq.bees.n.drones.gradle.plugin@" + $version + "?type=pom"))
+              '
+          fi
+          id=$(portal -F "bundle=@gradle-plugin/build/breed-$VERSION.zip;type=application/octet-stream" \
+            "$api/upload?publishingType=AUTOMATIC&name=breed-$VERSION")
+          [[ "$id" =~ ^[[:xdigit:]-]{36}$ ]]
+          echo "Central deployment $id" | tee -a "$GITHUB_STEP_SUMMARY"
+          for attempt in {1..60}; do
+            result=$(portal -X POST "$api/status?id=$id")
+            state=$(jq -er .deploymentState <<< "$result")
+            echo "$state"
+            case "$state" in
+              PUBLISHED) exit 0 ;;
+              FAILED) jq '.errors' <<< "$result"; exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "::error::Check deployment $id in the Portal before retrying"
+          exit 1
+      - name: Verify the public plugin without credentials
+        shell: bash
+        run: |
+          export GRADLE_USER_HOME="$(mktemp -d)"
+          gradle --no-daemon -p examples/bees-n-drones -PbreedCentral --refresh-dependencies help --task writeBreedPilotConfig

@@ -1,5 +1,5 @@
 plugins {
-    id("org.evoleq.bees.n.drones") version "0.1.0-alpha.1"
+    id("org.evoleq.bees.n.drones") version "0.1.0-alpha.4"
 }
 
 breed {

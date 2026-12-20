@@ -1,0 +1,52 @@
+name: Publish Bees n Drones to Gradle Plugin Portal
+on:
+  push:
+    branches: ['release/portal-*']
+permissions:
+  contents: read
+concurrency:
+  group: bees-n-drones-portal
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'evoleq/breed' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Match the release branch to the plugin and consumer
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#release/portal-}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]]
+          grep -Fx "version = \"$version\"" gradle-plugin/build.gradle.kts
+          grep -F "id(\"org.evoleq.bees.n.drones\") version \"$version\"" examples/bees-n-drones/build.gradle.kts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.5'
+          cache-disabled: true
+      - name: Build and verify the staged plugin
+        run: |
+          gradle --no-daemon -p gradle-plugin check publishAllPublicationsToExperimentRepository
+          gradle --no-daemon -p examples/bees-n-drones -PbreedLocalRepository help --task writeBreedPilotConfig
+      - name: Validate and submit to the Gradle Plugin Portal
+        shell: bash
+        env:
+          GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
+          GRADLE_PUBLISH_SECRET: ${{ secrets.GRADLE_PUBLISH_SECRET }}
+        run: |
+          set -euo pipefail
+          : "${GRADLE_PUBLISH_KEY:?Missing Portal key}" "${GRADLE_PUBLISH_SECRET:?Missing Portal secret}"
+          gradle --no-daemon -p gradle-plugin publishPlugins --validate-only
+          gradle --no-daemon -p gradle-plugin publishPlugins
+      - name: Resolve the public plugin using only the Plugin Portal
+        run: |
+          export GRADLE_USER_HOME="$(mktemp -d)"
+          gradle --no-daemon -p examples/bees-n-drones -PbreedPortal --refresh-dependencies help --task writeBreedPilotConfig
