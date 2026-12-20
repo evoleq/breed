@@ -36,4 +36,4 @@ jobs:
       packages: write
     uses: ./.github/workflows/verify-mcp-compose.yml
     with:
-      image: ghcr.io/evoleq/breed:0.1.0-alpha.1
+      image: ghcr.io/evoleq/breed:0.1.0-alpha.2
