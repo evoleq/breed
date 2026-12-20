@@ -31,7 +31,7 @@ record decisions need a separate authorization design.
 
 ## Use the alpha image
 
-The alpha release workflow publishes `ghcr.io/evoleq/breed:0.1.0-alpha.1` after
+The alpha release workflow publishes `ghcr.io/evoleq/breed:0.1.0-alpha.2` after
 the Compose verification and checks the registry download. Use the same
 Compose file with `BREED_MCP_IMAGE` pointing to the release tag or its digest.
 When starting from a registry image, select the image and start without a
@@ -50,7 +50,7 @@ pilot configuration (with its own project/mission and runtime directory):
 
 ```sh
 BREED_MCP_PORT=8741 \
-BREED_MCP_IMAGE=ghcr.io/evoleq/breed:0.1.0-alpha.1 \
+BREED_MCP_IMAGE=ghcr.io/evoleq/breed:0.1.0-alpha.2 \
 BREED_PILOT_CONFIG=/absolute/path/to/other/project/build/breed/pilot.properties \
 docker compose -p breed-lab up --no-build -d
 ```
