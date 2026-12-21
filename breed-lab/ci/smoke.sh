@@ -182,7 +182,8 @@ until (( SECONDS >= deadline )); do
     continue
   fi
   # IDEA renders the trust prompt as a client with a single-space title.
-  dialogs=$(xdotool search --onlyvisible --all --class '^jetbrains-idea-ce$' --name '^ $' || true)
+  # Verify the window class and owner in trust_smoke_project before sending input.
+  dialogs=$(xdotool search --onlyvisible --name '^ $' || true)
   if [[ -n $dialogs ]]; then
     if [[ $dialogs == *$'\n'* || ( -n $trust && $dialogs != "$trust" ) ]]; then
       echo "Ambiguous IDEA fixture trust window" >&2
