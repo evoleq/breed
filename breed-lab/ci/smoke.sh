@@ -240,11 +240,66 @@ if [[ -z $window ]]; then
   echo "Timed out waiting for the smoke project. See windows.log and desktop.png." >&2
   exit 1
 fi
+# Frame assignment can happen during PRE_INIT. Wait for the editor to
+# render before trying the shortcut, and give the popup time to appear.
 timeout 15 xdotool windowactivate --sync "$window"
-xdotool key ctrl+shift+a
+wait_for project-editor 'lab-smoke-fixture[.]txt'
+
+find_action_tabs() {
+  awk -F '\t' '
+    $1 == 5 && $12 == "All" { all[++n] = $8; left[n] = $7 }
+    $1 == 5 && $12 == "Actions" { actions[++m] = $8; right[m] = $7; bottom[m] = $8 + $10 }
+    END {
+      for (i = 1; i <= n; i++)
+        for (j = 1; j <= m; j++)
+          if (actions[j] - all[i] >= -6 && actions[j] - all[i] <= 6 &&
+              right[j] > left[i] && right[j] - left[i] < 650) {
+            matches++
+            row = bottom[j]
+            x = left[i]
+          }
+      if (matches != 1) exit 1
+      print x, row
+    }' "$1"
+}
+
+popup=
+for attempt in {1..5}; do
+  [[ $(xdotool getactivewindow) == "$window" ]]
+  xdotool key --clearmodifiers ctrl+shift+a
+  # Poll after each keypress so a delayed popup is not toggled closed.
+  for sample in {1..4}; do
+    sleep 1
+    capture_window root find-action
+    if popup=$(find_action_tabs "$evidence/find-action.tsv"); then break 2; fi
+  done
+done
+if [[ -z $popup ]]; then
+  echo "Find Action popup did not appear. See find-action.png and find-action.tsv." >&2
+  exit 1
+fi
+focus=$(xdotool getwindowfocus)
 xdotool type 'Breed Lab'
-wait_for action 'Breed Lab|BreedLab'
-xdotool key Return
+deadline=$((SECONDS + 30))
+point=
+until (( SECONDS >= deadline )); do
+  capture_window root action
+  if tabs=$(find_action_tabs "$evidence/action.tsv"); then
+    read -r left row <<< "$tabs"
+    # Match the complete result label below the tabs, within the popup.
+    # The fixture editor contains a longer line and cannot satisfy this.
+    if point=$(agreement_point <(awk -F '\t' -v left="$left" -v row="$row" '
+      $1 == 5 && $7 >= left - 20 && $7 < left + 550 && $8 > row && $8 < row + 180
+    ' "$evidence/action.tsv") '^breed lab$'); then break; fi
+  fi
+  sleep 1
+done
+if [[ -z $point || $(xdotool getwindowfocus) != "$focus" ]]; then
+  echo "Could not verify the Breed Lab result in Find Action. See action.png and action.tsv." >&2
+  exit 1
+fi
+read -r x y <<< "$point"
+xdotool mousemove "$x" "$y" click --repeat 2 1
 wait_for initial 'Phase: INITIAL[_ ]GATE'
 wait_for approval 'Approve initial plan'
 read -r x y < <(awk -F '\t' 'tolower($12) == "approve" {print $7 + int($9/2), $8 + int($10/2); exit}' "$evidence/approval.tsv")
