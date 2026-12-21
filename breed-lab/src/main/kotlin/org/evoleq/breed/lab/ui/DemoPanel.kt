@@ -69,11 +69,11 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
         val next = graph.components.firstOrNull { it.id == graph.next }?.label
         Text(next?.let { "Next responsibility: $it" } ?: "No next action")
         graph.approval?.let { approval ->
-            if (selected == (true to graph.next)) {
-                DefaultButton(onClick = { approve(approval) }) { Text("Approve demo plan") }
-            } else {
-                Text("Select the human gate to approve")
+            val humanSelected = selected == (true to graph.next)
+            DefaultButton(onClick = { approve(approval) }, enabled = humanSelected) {
+                Text("Approve demo plan")
             }
+            if (!humanSelected) Text("Select the human gate to approve")
         }
         feedback?.let { Text(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

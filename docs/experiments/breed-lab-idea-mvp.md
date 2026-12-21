@@ -61,9 +61,11 @@ in a fresh IDEA profile and open a disposable project. Open **Breed Lab →
 Synthetic Demo**. At revision 1 select Reviewer, then select the observed plan
 proposal and the possible responsibility transfer by their status labels.
 Check the plan and target in the inspector and the proposal event details.
+Verify **Approve demo plan** stays visible and disabled while inspecting nodes
+and edges. Select **Human interaction** to enable it.
 Zoom with + and −, drag the graph, and use Fit to restore its framing.
 Repeat the inspection at a narrow Tool Window width with light and dark IDE
-themes. Capture the graph before approval. Select **Human interaction** and
+themes. Capture the graph before approval. With **Human interaction** selected,
 check its role and target in the inspector. Click **Approve demo plan** and
 verify revision 2, the observed transfer, the next responsibility on
 Implementor and the absence of the approval control. Select the transfer to

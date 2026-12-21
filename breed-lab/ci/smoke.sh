@@ -442,7 +442,7 @@ demo_words() {
 }
 
 wait_for_demo() {
-  local name=$1 required=$2 forbidden=${3:-} region=${4:-panel}
+  local name=$1 required=$2 forbidden=${3:-} region=${4:-panel} required_action=${5:-}
   local approval='^approve demo plan$' match_words absence_words
   local deadline=$((SECONDS + 90))
   until (( SECONDS >= deadline )); do
@@ -452,17 +452,18 @@ wait_for_demo() {
     demo_words "$name" "$region" > "$words" || return 1
     match_words=$words
     absence_words=$words
-    if [[ $required == "$approval" || $forbidden == "$approval" ]]; then
+    if [[ $required == "$approval" || $forbidden == "$approval" || -n $required_action ]]; then
       local action_words="$evidence/$name-action.tsv"
       demo_words "$name" action > "$action_words" || return 1
       if [[ $required == "$approval" ]]; then
         match_words=$action_words
       fi
-      if [[ $forbidden == "$approval" ]]; then
+      if [[ $forbidden == "$approval" || $required == "$approval" ]]; then
         absence_words=$action_words
       fi
     fi
     if demo_point=$(agreement_point "$match_words" "$required") &&
+      { [[ -z $required_action ]] || agreement_point "$action_words" "$required_action" >/dev/null; } &&
       { [[ -z $forbidden ]] || agreement_point "$absence_words" "$forbidden" absent; }; then
       return 0
     fi
@@ -481,22 +482,28 @@ click_demo_point() {
 
 wait_for_demo demo-tab '^[‘’]?synthetic demo$' '' header
 click_demo_point
-wait_for_demo demo-before '^observed proposal$' '^approve demo plan$'
+wait_for_demo demo-before '^observed proposal$' '' panel '^approve demo plan$'
 grep -Ei 'initial.gate' "$evidence/demo-before-lab.tsv"
 click_demo_point
-wait_for_demo demo-proposal '^connection: plan proposal$' '^approve demo plan$'
+wait_for_demo demo-proposal '^connection: plan proposal$' '' panel '^approve demo plan$'
+agreement_point "$evidence/demo-proposal-action.tsv" '^select the human gate to approve$' >/dev/null
 agreement_point "$evidence/demo-proposal-lab.tsv" '^event: reviewer-plan$' >/dev/null
 agreement_point "$evidence/demo-proposal-lab.tsv" '^target: reviewer-plan$' >/dev/null
 printf '%s\n' 'Opened INITIAL_GATE, selected the observed proposal and verified its event and target.' > "$evidence/demo-trace.txt"
 
-wait_for_demo demo-transfer '^possible transfer$' '^approve demo plan$'
+wait_for_demo demo-transfer '^possible transfer$' '' panel '^approve demo plan$'
 click_demo_point
-wait_for_demo demo-possible '^connection: responsibility transfer$' '^approve demo plan$'
-wait_for_demo demo-human '^human interaction [(]next[)]$' '^approve demo plan$'
+wait_for_demo demo-possible '^connection: responsibility transfer$' '' panel '^approve demo plan$'
+wait_for_demo demo-disabled '^approve demo plan$'
+agreement_point "$evidence/demo-disabled-action.tsv" '^select the human gate to approve$' >/dev/null
 click_demo_point
-wait_for_demo demo-selected '^approve demo plan$'
+wait_for_demo demo-still-possible '^possible transfer$' '' panel '^approve demo plan$'
+grep -Ei 'initial.gate' "$evidence/demo-still-possible-lab.tsv"
+wait_for_demo demo-human '^human interaction [(]next[)]$' '' panel '^approve demo plan$'
+click_demo_point
+wait_for_demo demo-selected '^approve demo plan$' '^select the human gate to approve$'
 agreement_point "$evidence/demo-selected-lab.tsv" '^human interaction .+ human$' >/dev/null
-printf '%s\n' 'Inspected the possible transfer, then selected the human gate and found its approval control.' >> "$evidence/demo-trace.txt"
+printf '%s\n' 'Inspected the possible transfer, verified the visible approval control did not advance the gate when clicked, then selected the human gate to enable it.' >> "$evidence/demo-trace.txt"
 
 click_demo_point
 wait_for_demo demo-after '^next responsibility: implementor$' '^approve demo plan$'
