@@ -138,7 +138,7 @@ trust_project_point() {
   # The observed layout has the parent-folder checkbox unchecked. Require
   # that appearance and keep the click inside the single-project button.
   [[ $(convert "$image" -format '%wx%h %[pixel:p{73,127}] %[pixel:p{272,156}]' info:) == \
-    '639x203 srgb(43,45,48) srgb(54,117,240)' ]] || return 1
+    '639x199 srgb(43,45,48) srgb(57,114,225)' ]] || return 1
   local point x y
   # OCR can put both buttons and a stray vertical bar on one line. Require
   # the complete labels within their separate button regions.
@@ -149,8 +149,7 @@ trust_project_point() {
   printf '%s %s\n' "$x" "$y"
 }
 
-# The pinned IDE gives both the 639x203 prompt and the 1398x935
-# project frame a single-space title. Confirm the full-size window belongs
+# Confirm the full-size window belongs
 # to this launch and that IDEA assigned the frame to the exact fixture path.
 is_smoke_project_frame() {
   local width=$1 height=$2 properties=$3
@@ -205,9 +204,9 @@ until (( SECONDS >= deadline )); do
     sleep 2
     continue
   fi
-  # Both clients can have a single-space title. Keep multiple matches
+  # The 2026.3 trust prompt has a descriptive title. Keep multiple matches
   # ambiguous and only send trust input to a small, recognized prompt.
-  dialogs=$(xdotool search --onlyvisible --name '^ $' || true)
+  dialogs=$(xdotool search --onlyvisible --name '^Trust and Open Project' || true)
   if [[ -n $dialogs ]]; then
     if [[ $dialogs == *$'\n'* ]]; then
       echo "Ambiguous IDEA fixture trust window" >&2
