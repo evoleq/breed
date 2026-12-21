@@ -1,0 +1,62 @@
+import org.gradle.process.CommandLineArgumentProvider
+
+plugins {
+    kotlin("jvm")
+    id("org.jetbrains.kotlin.plugin.compose") version "2.3.20"
+    id("org.jetbrains.intellij.platform") version "2.7.1"
+}
+
+val localIdePath = providers.gradleProperty("breedLabLocalIdePath").orNull
+
+kotlin { jvmToolchain(21) }
+
+repositories {
+    intellijPlatform { defaultRepositories() }
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(project(":runner"))
+    testImplementation(kotlin("test"))
+    intellijPlatform {
+        if (localIdePath == null) intellijIdeaUltimate("2026.3.0.1") else local(localIdePath)
+        bundledModule("intellij.platform.jewel.foundation")
+        bundledModule("intellij.platform.jewel.ui")
+        bundledModule("intellij.platform.jewel.ideLafBridge")
+        bundledModule("intellij.libraries.compose.foundation.desktop")
+        bundledModule("intellij.libraries.compose.runtime.desktop")
+        bundledModule("intellij.libraries.skiko")
+        pluginVerifier()
+    }
+}
+
+intellijPlatform {
+    pluginConfiguration {
+        ideaVersion {
+            sinceBuild = "263.7307.353"
+            untilBuild = "263.7307.353"
+        }
+    }
+    pluginVerification {
+        ides {
+            if (localIdePath == null) ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaUltimate, "2026.3.0.1")
+        }
+    }
+}
+
+tasks.register("recordLabIde") {
+    val platform = intellijPlatform.platformPath
+    val manifest = layout.buildDirectory.file("lab-ide-path.txt")
+    inputs.dir(platform)
+    outputs.file(manifest)
+    doLast { manifest.get().asFile.writeText(platform.toString() + "\n") }
+}
+
+tasks.register<JavaExec>("writeSmokeMission") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "org.evoleq.breed.lab.SmokeMissionKt"
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(providers.gradleProperty("breedLabSmokeProject").get())
+    })
+}
