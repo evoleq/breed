@@ -281,25 +281,27 @@ fi
 focus=$(xdotool getwindowfocus)
 xdotool type 'Breed Lab'
 deadline=$((SECONDS + 30))
-point=
+action_verified=
 until (( SECONDS >= deadline )); do
   capture_window root action
   if tabs=$(find_action_tabs "$evidence/action.tsv"); then
     read -r left row <<< "$tabs"
-    # Match the complete result label below the tabs, within the popup.
-    # The fixture editor contains a longer line and cannot satisfy this.
-    if point=$(agreement_point <(awk -F '\t' -v left="$left" -v row="$row" '
-      $1 == 5 && $7 >= left - 20 && $7 < left + 550 && $8 > row && $8 < row + 180
-    ' "$evidence/action.tsv") '^breed lab$'); then break; fi
+    # The footer describes the selected result. Its text remains readable
+    # when OCR misses the highlighted first row or reads duplicate labels.
+    if agreement_point <(awk -F '\t' -v left="$left" -v row="$row" '
+      $1 == 5 && $7 >= left - 25 && $7 < left + 240 && $8 > row + 180
+    ' "$evidence/action.tsv") '^activate breed lab window$' >/dev/null; then
+      action_verified=yes
+      break
+    fi
   fi
   sleep 1
 done
-if [[ -z $point || $(xdotool getwindowfocus) != "$focus" ]]; then
-  echo "Could not verify the Breed Lab result in Find Action. See action.png and action.tsv." >&2
+if [[ -z $action_verified || $(xdotool getwindowfocus) != "$focus" ]]; then
+  echo "Could not verify the selected Breed Lab window action. See action.png and action.tsv." >&2
   exit 1
 fi
-read -r x y <<< "$point"
-xdotool mousemove "$x" "$y" click --repeat 2 1
+xdotool key --clearmodifiers Return
 wait_for initial 'Phase: INITIAL[_ ]GATE'
 wait_for approval 'Approve initial plan'
 read -r x y < <(awk -F '\t' 'tolower($12) == "approve" {print $7 + int($9/2), $8 + int($10/2); exit}' "$evidence/approval.tsv")
