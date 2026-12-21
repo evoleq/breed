@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.intellij.platform") version "2.7.1"
 }
 
+val localIdePath = providers.gradleProperty("breedLabLocalIdePath").orNull
+
 kotlin { jvmToolchain(21) }
 
 repositories {
@@ -14,11 +16,12 @@ dependencies {
     implementation(project(":core"))
     testImplementation(kotlin("test"))
     intellijPlatform {
-        intellijIdeaCommunity("2025.1.4")
+        if (localIdePath == null) intellijIdeaCommunity("2025.1.4") else local(localIdePath)
         bundledModule("intellij.platform.jewel.foundation")
         bundledModule("intellij.platform.jewel.ui")
         bundledModule("intellij.platform.jewel.ideLafBridge")
         bundledModule("intellij.libraries.compose.foundation.desktop")
+        if (localIdePath != null) bundledModule("intellij.libraries.compose.runtime.desktop")
         bundledModule("intellij.libraries.skiko")
         pluginVerifier()
     }
@@ -27,12 +30,14 @@ dependencies {
 intellijPlatform {
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = "251.27812.12"
-            untilBuild = "251.27812.12"
+            sinceBuild = if (localIdePath == null) "251.27812.12" else "263.7307.353"
+            untilBuild = if (localIdePath == null) "251.27812.12" else "263.7307.353"
         }
     }
     pluginVerification {
-        ides { ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaCommunity, "2025.1.4") }
+        ides {
+            if (localIdePath == null) ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaCommunity, "2025.1.4")
+        }
     }
 }
 
