@@ -511,7 +511,7 @@ wait_for_demo demo-possible '^connection: responsibility transfer$' '' panel '^a
 wait_for_demo demo-disabled '^select the human gate to approve$' '' panel '^approve demo plan$'
 demo_point=$(agreement_point "$evidence/demo-disabled-muted-action.tsv" '^approve demo plan$')
 click_demo_point
-wait_for_demo demo-still-possible '^possible transfer$' '' panel '^approve demo plan$'
+wait_for_demo demo-still-possible '^[[]possible transfer[]]$' '' panel '^approve demo plan$'
 grep -Ei 'initial.gate' "$evidence/demo-still-possible-lab.tsv"
 wait_for_demo demo-human '^human interaction [(]next[)]$' '' panel '^approve demo plan$'
 click_demo_point
