@@ -79,6 +79,24 @@ capture_agreement() {
   tesseract "$evidence/$2.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$2.tsv"
 }
 
+# In the pinned IDEA dialog, OCR can read the entire enabled button as E=3.
+# Require its observed bounds and the checkbox and button color transitions.
+checked_agreement_continue_point() {
+  local before=$evidence/agreement.png after=$evidence/agreement-checked.png
+  local pixels='%wx%h %[pixel:p{35,366}] %[pixel:p{505,406}]'
+  [[ $(convert "$before" -format "$pixels" info:) == '598x435 srgb(43,45,48) srgb(43,45,48)' ]] || return 1
+  [[ $(convert "$after" -format "$pixels" info:) == '598x435 srgb(53,116,240) srgb(54,117,240)' ]] || return 1
+  awk -F '\t' '
+    $1 == 5 && $12 == "E=3" {
+      count++
+      if ($7 == 495 && $8 == 392 && $9 == 85 && $10 == 28) found = 1
+    }
+    END {
+      if (count != 1 || !found) exit 1
+      print 537, 406
+    }' "$evidence/agreement-checked.tsv"
+}
+
 accept_agreement() {
   local dialog=$1 point x y
   xprop -id "$dialog" WM_CLASS | grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' > /dev/null
@@ -94,7 +112,9 @@ accept_agreement() {
 
   sleep 1
   capture_agreement "$dialog" agreement-checked
-  point=$(agreement_point "$evidence/agreement-checked.tsv" '^continue$')
+  if ! point=$(agreement_point "$evidence/agreement-checked.tsv" '^continue$'); then
+    point=$(checked_agreement_continue_point)
+  fi
   read -r x y <<< "$point"
   [[ $(xdotool getactivewindow) == "$dialog" ]]
   xdotool mousemove --window "$dialog" "$x" "$y" click 1
