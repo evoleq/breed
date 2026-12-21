@@ -99,3 +99,34 @@ ZIPs, verified checksums and signatures, repeat-safe release reconciliation and
 remote readback. Audit redistribution rights, licenses and notices against the
 actual ZIP before distribution. The Lab workflow uses read-only permissions and
 requires no publication credentials.
+
+## Issue #16 continuation
+
+Mission 001 ended HALTED after quota exhaustion. The continuation starts at
+`761a170b42aa0bac31416ea142e1495cab9a0c1d`. Runs 50737891001 and
+50737897696 passed headless verification and ZIP inspection but failed graphical
+startup. The latter run's window tree and desktop screenshot show the IntelliJ
+IDEA User Agreement displaying the JetBrains Community Edition terms.
+
+On CI, the smoke can accept those terms in the disposable profile created for
+that run. The script isolates the IDE home and XDG directories, matches the
+agreement window title and class, and looks for the Community Edition heading,
+consent label and Continue button in window screenshots. A project that opens
+without the agreement proceeds directly to the Tool Window test. For a local
+installation, use a clean matching IDEA profile and respond to any agreement
+prompt yourself before following the installation example above.
+
+The Lab pins Gradle 8.14.3, JDK 21, Kotlin and its Compose compiler plugin
+2.3.20, IntelliJ Platform Gradle Plugin 2.7.1, and IDEA Community 2025.1.4
+(`IC-251.27812.12`). The IDEA distribution supplies the Compose and Jewel
+runtime modules. The Lab has no ToolKit dependency. The inspected
+`release/portal-0.1.0-alpha.4` branch validates and publishes the Gradle plugin
+and checks a Portal consumer. The `release/central-0.1.0-alpha.4` branch stages,
+signs and verifies a Maven bundle and checks a Central consumer. Issue #18
+tracks the independent IDEA publication path.
+
+For the continuation, use a run whose recorded checkout matches the candidate
+SHA and record its run attempt and artifact ID. Download the delivery artifact,
+verify its `SHA256SUMS`, and repeat the local installation and approval example.
+Candidate graphical verification, dependency and ZIP redistribution evidence,
+and the downloaded-artifact local installation remain open.

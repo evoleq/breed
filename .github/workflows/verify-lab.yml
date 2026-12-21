@@ -41,9 +41,12 @@ jobs:
       - name: Inspect ZIP and record provenance
         run: |
           python3 breed-lab/ci/inspect-zip.py breed-lab/build/distributions/*.zip "$(cat breed-lab/build/lab-ide-path.txt)" breed-lab/build/delivery
+          printf 'checkout=%s\nrun=%s\nattempt=%s\n' "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > breed-lab/build/delivery/run.txt
           gradle --version > breed-lab/build/delivery/gradle.txt
           java -version 2> breed-lab/build/delivery/java.txt
       - name: Install ZIP and exercise the real IDE
+        env:
+          BREED_LAB_CI_ACCEPT_AGREEMENT: '1'
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xdotool x11-utils openbox imagemagick tesseract-ocr

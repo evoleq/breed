@@ -14,11 +14,15 @@ cleanup() {
   if [[ -f $sandbox/log/idea.log ]]; then cp "$sandbox/log/idea.log" "$evidence/"; fi
 }
 trap cleanup EXIT
-mkdir -p "$sandbox"/{config,plugins,project}
+mkdir -p "$sandbox"/{config,plugins,project,home,data,cache}
 mkdir -p "$sandbox/project/.idea"
 printf 'Breed Lab smoke project\n' > "$sandbox/project/lab-smoke-fixture.txt"
-(cd "$delivery" && sha256sum -c SHA256SUMS)
-unzip -q "$delivery"/*.zip -d "$sandbox/plugins"
+zips=("$delivery"/*.zip)
+[[ ${#zips[@]} == 1 && -f ${zips[0]} ]]
+expected=$(cat "$delivery/SHA256SUMS")
+actual=$(cd "$delivery" && sha256sum -- "${zips[0]##*/}")
+[[ $actual == "$expected" ]]
+unzip -q "${zips[0]}" -d "$sandbox/plugins"
 cat > "$sandbox/idea.properties" <<PROPERTIES
 idea.config.path=$sandbox/config
 idea.system.path=$sandbox/system
@@ -29,7 +33,9 @@ ide.show.tips.on.startup.default.value=false
 PROPERTIES
 cat "$ide/bin/idea64.vmoptions" > "$sandbox/idea.vmoptions"
 printf '%s\n' '-Djb.consents.confirmation.enabled=false' '-Dide.no.platform.update=true' >> "$sandbox/idea.vmoptions"
-IDEA_PROPERTIES="$sandbox/idea.properties" IDEA_VM_OPTIONS="$sandbox/idea.vmoptions" \
+printf '%s\n' "-Duser.home=$sandbox/home" '-Duser.language=en' '-Duser.country=US' >> "$sandbox/idea.vmoptions"
+HOME="$sandbox/home" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" XDG_CACHE_HOME="$sandbox/cache" \
+  IDEA_PROPERTIES="$sandbox/idea.properties" IDEA_VM_OPTIONS="$sandbox/idea.vmoptions" \
   "$ide/bin/idea.sh" "$sandbox/project" "$sandbox/project/lab-smoke-fixture.txt" > "$evidence/launcher.log" 2>&1 &
 pid=$!
 
@@ -47,13 +53,76 @@ wait_for() {
   return 1
 }
 
+# Inspect the actual client window. Match whole OCR lines and use the first
+# word's coordinates so clicking the consent label toggles its Swing checkbox.
+agreement_point() {
+  awk -F '\t' -v pattern="$2" '
+    $1 == 5 && $12 != "" {
+      line = $2 FS $3 FS $4 FS $5
+      if (line in words) {
+        words[line] = words[line] " " $12
+      } else {
+        point[line] = ($7 + int($9/2)) " " ($8 + int($10/2))
+        words[line] = $12
+      }
+    }
+    END {
+      for (line in words)
+        if (tolower(words[line]) ~ pattern) { match_count++; result = point[line] }
+      if (match_count != 1) exit 1
+      print result
+    }' "$1"
+}
+
+capture_agreement() {
+  import -window "$1" "$evidence/$2.png"
+  tesseract "$evidence/$2.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$2.tsv"
+}
+
+accept_agreement() {
+  local dialog=$1 point x y
+  xprop -id "$dialog" WM_CLASS | grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' > /dev/null
+  timeout 15 xdotool windowactivate --sync "$dialog"
+  capture_agreement "$dialog" agreement
+  agreement_point "$evidence/agreement.tsv" '^jetbrains community edition( terms)?$' > /dev/null
+  point=$(agreement_point "$evidence/agreement.tsv" '^i confirm that i have read and accept the terms of this user agreement$')
+  read -r x y <<< "$point"
+  [[ $(xdotool getactivewindow) == "$dialog" ]]
+  xdotool mousemove --window "$dialog" "$x" "$y" click 1
+
+  sleep 1
+  capture_agreement "$dialog" agreement-checked
+  point=$(agreement_point "$evidence/agreement-checked.tsv" '^continue$')
+  read -r x y <<< "$point"
+  [[ $(xdotool getactivewindow) == "$dialog" ]]
+  xdotool mousemove --window "$dialog" "$x" "$y" click 1
+}
+
 # IDEA's title can start with the open file or project, depending on UI settings.
 deadline=$((SECONDS + 180))
 window=
+agreement=
 until (( SECONDS >= deadline )); do
   if ! kill -0 "$pid" 2>/dev/null; then
     echo "IDE exited before opening the smoke project" >&2
     exit 1
+  fi
+  dialogs=$(xdotool search --onlyvisible --name '^IntelliJ IDEA User Agreement$' || true)
+  if [[ -n $dialogs ]]; then
+    if [[ $dialogs == *$'\n'* || ( -n $agreement && $dialogs != "$agreement" ) ]]; then
+      echo "Ambiguous IDEA agreement window" >&2
+      exit 1
+    fi
+    if [[ -z $agreement ]]; then
+      agreement=$dialogs
+      if [[ ${BREED_LAB_CI_ACCEPT_AGREEMENT:-} != 1 ]]; then
+        echo "Automatic agreement acceptance is reserved for the disposable CI profile" >&2
+        exit 1
+      fi
+      accept_agreement "$agreement"
+    fi
+    sleep 2
+    continue
   fi
   windows=$(xdotool search --onlyvisible --name 'lab-smoke-fixture\.txt|(^|[^[:alnum:]])project([^[:alnum:]]|$)' || true)
   if [[ -n $windows ]]; then
