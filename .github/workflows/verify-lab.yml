@@ -46,8 +46,11 @@ jobs:
       - name: Install ZIP and exercise the real IDE
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xdotool imagemagick tesseract-ocr
-          xvfb-run -a -s '-screen 0 1600x1000x24' bash breed-lab/ci/smoke.sh "$(cat breed-lab/build/lab-ide-path.txt)" breed-lab/build/delivery
+          sudo apt-get install -y xvfb xdotool x11-utils openbox imagemagick tesseract-ocr
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -c '
+            openbox > /tmp/breed-lab-openbox.log 2>&1 &
+            exec bash breed-lab/ci/smoke.sh "$@"
+          ' smoke "$(cat breed-lab/build/lab-ide-path.txt)" breed-lab/build/delivery
       - uses: actions/upload-artifact@v4
         if: always()
         with:

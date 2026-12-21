@@ -8,12 +8,15 @@ mkdir -p "$evidence"
 sandbox=$(mktemp -d)
 pid=
 cleanup() {
+  xwininfo -root -tree > "$evidence/windows.log" 2>&1 || true
+  import -window root "$evidence/desktop.png" 2>/dev/null || true
   if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; fi
   if [[ -f $sandbox/log/idea.log ]]; then cp "$sandbox/log/idea.log" "$evidence/"; fi
 }
 trap cleanup EXIT
 mkdir -p "$sandbox"/{config,plugins,project}
 mkdir -p "$sandbox/project/.idea"
+printf 'Breed Lab smoke project\n' > "$sandbox/project/lab-smoke-fixture.txt"
 (cd "$delivery" && sha256sum -c SHA256SUMS)
 unzip -q "$delivery"/*.zip -d "$sandbox/plugins"
 cat > "$sandbox/idea.properties" <<PROPERTIES
@@ -27,7 +30,7 @@ PROPERTIES
 cat "$ide/bin/idea64.vmoptions" > "$sandbox/idea.vmoptions"
 printf '%s\n' '-Djb.consents.confirmation.enabled=false' '-Dide.no.platform.update=true' >> "$sandbox/idea.vmoptions"
 IDEA_PROPERTIES="$sandbox/idea.properties" IDEA_VM_OPTIONS="$sandbox/idea.vmoptions" \
-  "$ide/bin/idea.sh" "$sandbox/project" > "$evidence/launcher.log" 2>&1 &
+  "$ide/bin/idea.sh" "$sandbox/project" "$sandbox/project/lab-smoke-fixture.txt" > "$evidence/launcher.log" 2>&1 &
 pid=$!
 
 wait_for() {
@@ -44,8 +47,26 @@ wait_for() {
   return 1
 }
 
-window=$(timeout 180 xdotool search --sync --onlyvisible --name '^project( |$)' | head -n 1)
-xdotool windowfocus "$window"
+# IDEA's title can start with the open file or project, depending on UI settings.
+deadline=$((SECONDS + 180))
+window=
+until (( SECONDS >= deadline )); do
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "IDE exited before opening the smoke project" >&2
+    exit 1
+  fi
+  windows=$(xdotool search --onlyvisible --name 'lab-smoke-fixture\.txt|(^|[^[:alnum:]])project([^[:alnum:]]|$)' || true)
+  if [[ -n $windows ]]; then
+    window=${windows%%$'\n'*}
+    break
+  fi
+  sleep 2
+done
+if [[ -z $window ]]; then
+  echo "Timed out waiting for the smoke project. See windows.log and desktop.png." >&2
+  exit 1
+fi
+timeout 15 xdotool windowactivate --sync "$window"
 xdotool key ctrl+shift+a
 xdotool type 'Breed Lab'
 wait_for action 'Breed Lab|BreedLab'

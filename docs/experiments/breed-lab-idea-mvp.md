@@ -74,15 +74,22 @@ tests, ZIP build and plugin verification with Gradle 8.10.2 and JDK 21. Its
 verifier found deprecated, experimental and internal usages in generated
 `ToolWindowFactory` default-method bridges. The exact IDE pin and graphical
 smoke limit the compatibility claim. Initial failing assertions were not
-recorded. Pinned CI verification and graphical installation results are pending.
+recorded. PR run 50736818528 passed headless tests, plugin verification and ZIP
+inspection with Gradle 8.14.3 and JDK 21. Its checked-out synthetic merge SHA
+was `1f14a1fca70b699e4567adaae4eee9b427050e0e` and the branch head was
+`1111757c08cd5d8254c3574bca3744603bb81e10`. IDEA logged that it loaded the
+custom plugin, then the smoke timed out waiting for the project window.
+The installed-ZIP interaction still requires a passing run.
 
 The Lab workflow records the checked-out SHA, Gradle and Java versions, IDE
 runtime, bundled UI module inventory, ZIP files and checksum. Its Linux smoke
 extracts the same ZIP into a fresh user plugin directory and drives the rendered
-IDE under Xvfb with mouse/keyboard input and bounded screenshot checks.
+IDE under Xvfb and Openbox with mouse/keyboard input and bounded screenshot
+checks. It opens a named fixture file so window discovery can match the file
+or project title.
 To reproduce it, run the workflow's Gradle tasks, ZIP inspection and smoke
 commands on Linux with the listed desktop packages. Inspect the screenshots,
-launcher log and IDE log in the evidence artifact if a check times out.
+window tree, launcher log and IDE log in the evidence artifact if a check times out.
 
 Issue #18 owns a future independent `lab-v…` release. Confirm plugin ID and vendor
 ownership, complete the first Marketplace submission and configure protected
