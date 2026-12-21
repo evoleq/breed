@@ -327,7 +327,9 @@ has_unique_phase() {
         if (words[i] !~ /^phas(e)?:?$/) continue
         for (j = 1; j <= n; j++) {
           if (!adjacent(i, j)) continue
-          if (words[j] == phase || (phase == "initial_gate" && words[j] == "iniial_gate")) matches++
+          if (words[j] == phase ||
+              (phase == "initial_gate" && words[j] == "iniial_gate") ||
+              (phase == "implementor_plan" && words[j] == "implemen1or_plan")) matches++
           if (words[j] == parts[1])
             for (k = 1; k <= n; k++)
               if (words[k] == parts[2] && adjacent(j, k)) matches++
@@ -364,7 +366,14 @@ wait_for_lab_panel() {
       [[ $(convert "$evidence/$name.png" -format "%[pixel:p{$((panel_x + 231)),265}]" info:) == \
         'srgb(56,113,225)' ]] || point=
     else
-      point=$(agreement_point "$evidence/$name.tsv" "$label") || point=
+      # The final screenshot must show the recorded approval and its history.
+      if agreement_point "$evidence/$name.tsv" '^approval recorded at revision 2$' >/dev/null; then
+        point=$(agreement_point <(awk -F '\t' '
+          $1 == 5 && $7 >= 275 && $7 < 360 && $8 >= 300 && $8 < 330
+        ' "$evidence/$name.tsv") "$label") || point=
+      else
+        point=
+      fi
     fi
     if has_unique_phase "$evidence/$name.tsv" "$phase" && [[ -n $point ]]; then
       read -r panel_click_x panel_click_y <<< "$point"
