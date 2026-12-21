@@ -1,0 +1,11 @@
+<idea-plugin>
+    <id>org.evoleq.breed.lab</id>
+    <name>Breed Lab</name>
+    <vendor>Evoleq</vendor>
+    <description>Explore a synthetic Breed mission and approve its initial plan.</description>
+    <depends>com.intellij.modules.platform</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Breed Lab" anchor="right"
+                    factoryClass="org.evoleq.breed.lab.host.BreedLabToolWindowFactory"/>
+    </extensions>
+</idea-plugin>
