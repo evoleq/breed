@@ -139,14 +139,14 @@ trust_project_point() {
   # that appearance and keep the click inside the single-project button.
   [[ $(convert "$image" -format '%wx%h %[pixel:p{73,127}] %[pixel:p{272,156}]' info:) == \
     '639x199 srgb(43,45,48) srgb(57,114,225)' ]] || return 1
-  local point x y
-  # OCR can put both buttons and a stray vertical bar on one line. Require
-  # the complete labels within their separate button regions.
-  point=$(agreement_point <(awk -F '\t' '$1 == 5 && $7 >= 220 && $7 + $9 <= 331 && $8 >= 148 && $8 + $10 <= 188' "$tsv") '^trust project$') || return 1
-  agreement_point <(awk -F '\t' '$1 == 5 && $7 >= 342 && $7 + $9 <= 507 && $8 >= 148 && $8 + $10 <= 188' "$tsv") '^preview in safe mode$' > /dev/null || return 1
-  read -r x y <<< "$point"
-  (( x >= 220 && x <= 330 && y >= 153 && y <= 181 )) || return 1
-  printf '%s %s\n' "$x" "$y"
+  # Tesseract misreads the white label on the blue button. Its unique bounds,
+  # the separate Don't Open control and the checked project heading identify it.
+  awk -F '\t' '
+    $1 == 5 && $7 == 219 && $8 == 152 && $9 == 113 && $10 == 28 { blue++ }
+    $1 == 5 && $7 >= 530 && $8 >= 152 && tolower($12) == "don\047t" { exitButton++ }
+    END { if (blue != 1 || exitButton != 1) exit 1 }
+  ' "$tsv" || return 1
+  printf '%s %s\n' 275 166
 }
 
 # Confirm the full-size window belongs
