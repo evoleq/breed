@@ -63,7 +63,8 @@ proposal and the possible responsibility transfer by their status labels.
 Check the plan and target in the inspector and the proposal event details.
 Zoom with + and −, drag the graph, and use Fit to restore its framing.
 Repeat the inspection at a narrow Tool Window width with light and dark IDE
-themes. Capture the graph before approval. Click **Approve demo plan** and
+themes. Capture the graph before approval. Select **Human interaction** and
+check its role and target in the inspector. Click **Approve demo plan** and
 verify revision 2, the observed transfer, the next responsibility on
 Implementor and the absence of the approval control. Select the transfer to
 inspect the accepted event and capture the resulting graph. Attach the
@@ -80,6 +81,22 @@ With the projector included, JUnit 4.13.2 ran the two graph and three fixture
 tests successfully. The Compose panel also compiled directly against the
 cached Ultimate libraries with the Kotlin Compose compiler and JVM target 21.
 The Gradle, installed ZIP and visual checks above require a separate run.
+
+### Follow-up on Lab run 50808626943, attempt 1
+
+The installed smoke reached the persisted Mission approval at revision 2.
+It stopped before opening the synthetic graph because the tab OCR included a
+leading curly quote. The follow-up bounds tab recognition to the Lab header,
+requires a unique match, and checks focused-window selection, the inspector
+and the transition before recording each interaction group in the trace.
+
+With the new renderer-data test and the previous panel source, direct Kotlin
+compilation failed on the missing `demoNodes` entry point. With the new panel
+and the cached Ultimate libraries, direct Kotlin/Compose compilation and all
+six graph and fixture JUnit tests passed. The renderer-data test checks the
+labels, placements and parent data consumed by the Compose panel. Installed
+painting, inspector interactions, zoom, drag, Fit and the narrow theme views
+require the separate GUI run and visual checks above.
 
 ### Historical Community fixture instructions
 
@@ -165,3 +182,12 @@ SHA and record its run attempt and artifact ID. Download the delivery artifact,
 verify its `SHA256SUMS`, and repeat the local installation and approval example.
 Candidate graphical verification, dependency and ZIP redistribution evidence,
 and the downloaded-artifact local installation remain open.
+
+The graph labels are `Observed proposal` and `Possible transfer` at revision 1,
+and `Observed proposal` and `Observed transfer` at revision 2. The smoke selects
+these labels within the Lab panel and checks the connection name and event details
+in separate inspector lines. The renderer regression covers both labels at each
+revision. The operator reproduced the earlier mismatch at revision 1 by inspecting
+the label rule and its OCR expectation. For this correction, shell syntax and
+diff whitespace checks passed in the implementor workspace. Gradle and installed
+IDE verification require the operator environment and a fresh candidate SHA.

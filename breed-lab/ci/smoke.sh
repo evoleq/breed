@@ -60,7 +60,7 @@ wait_for() {
 # Inspect the actual client window. Match whole OCR lines and use the first
 # word's coordinates so clicking the consent label toggles its Swing checkbox.
 agreement_point() {
-  awk -F '\t' -v pattern="$2" '
+  awk -F '\t' -v pattern="$2" -v absent="${3:-}" '
     $1 == 5 && $12 != "" {
       line = $2 FS $3 FS $4 FS $5
       if (line in words) {
@@ -73,6 +73,7 @@ agreement_point() {
     END {
       for (line in words)
         if (tolower(words[line]) ~ pattern) { match_count++; result = point[line] }
+      if (absent) exit (match_count != 0)
       if (match_count != 1) exit 1
       print result
     }' "$1"
@@ -395,19 +396,28 @@ xdotool click 1
 wait_for_lab_panel final-phase implementor_plan '^approved$'
 [[ -s $project/.breed-operator/lab-smoke/runtime/mission.bin ]]
 
-# Exercise the separate synthetic graph in the installed plugin.
+# Restrict OCR clicks to Breed Lab on the right, and tab clicks to its header.
+demo_words() {
+  awk -F '\t' -v left="$panel_x" -v region="$2" '
+    $1 == 5 && $7 >= left && (region == "panel" || $8 + $10 <= 66)
+  ' "$1"
+}
+
 wait_for_demo() {
-  local name=$1 required=$2 forbidden=${3:-} deadline=$((SECONDS + 90))
+  local name=$1 required=$2 forbidden=${3:-} region=${4:-panel}
+  local deadline=$((SECONDS + 90))
   until (( SECONDS >= deadline )); do
     [[ $(xdotool getactivewindow) == "$window" ]] || return 1
     capture_window "$window" "$name"
-    if demo_point=$(agreement_point "$evidence/$name.tsv" "$required") &&
-      { [[ -z $forbidden ]] || ! agreement_point "$evidence/$name.tsv" "$forbidden" >/dev/null; }; then
+    local words="$evidence/$name-lab.tsv"
+    demo_words "$evidence/$name.tsv" "$region" > "$words"
+    if demo_point=$(agreement_point "$words" "$required") &&
+      { [[ -z $forbidden ]] || agreement_point "$words" "$forbidden" absent; }; then
       return 0
     fi
     sleep 2
   done
-  echo "Timed out verifying $name; see $name.png and $name.tsv." >&2
+  echo "Timed out verifying $name; see $name.png and $name-lab.tsv." >&2
   return 1
 }
 
@@ -418,12 +428,33 @@ click_demo_point() {
   xdotool mousemove --window "$window" "$x" "$y" click 1
 }
 
-wait_for_demo demo-tab '^synthetic demo$'
+wait_for_demo demo-tab '^[‘’]?synthetic demo$' '' header
 click_demo_point
-wait_for_demo demo-before '^approve demo plan$'
-grep -Ei 'initial.gate' "$evidence/demo-before.tsv"
-printf '%s\n' 'Opened Synthetic Demo at INITIAL_GATE; clicked Approve demo plan.' > "$evidence/demo-trace.txt"
+wait_for_demo demo-before '^observed proposal$' '^approve demo plan$'
+grep -Ei 'initial.gate' "$evidence/demo-before-lab.tsv"
+click_demo_point
+wait_for_demo demo-proposal '^connection: plan proposal$' '^approve demo plan$'
+agreement_point "$evidence/demo-proposal-lab.tsv" '^event: reviewer-plan$' >/dev/null
+agreement_point "$evidence/demo-proposal-lab.tsv" '^target: reviewer-plan$' >/dev/null
+printf '%s\n' 'Opened INITIAL_GATE, selected the observed proposal and verified its event and target.' > "$evidence/demo-trace.txt"
+
+wait_for_demo demo-transfer '^possible transfer$' '^approve demo plan$'
+click_demo_point
+wait_for_demo demo-possible '^connection: responsibility transfer$' '^approve demo plan$'
+wait_for_demo demo-human '^human interaction [(]next[)]$' '^approve demo plan$'
+click_demo_point
+wait_for_demo demo-selected '^approve demo plan$'
+agreement_point "$evidence/demo-selected-lab.tsv" '^human interaction .+ human$' >/dev/null
+printf '%s\n' 'Inspected the possible transfer, then selected the human gate and found its approval control.' >> "$evidence/demo-trace.txt"
+
 click_demo_point
 wait_for_demo demo-after '^next responsibility: implementor$' '^approve demo plan$'
-grep -Ei 'implementor.plan' "$evidence/demo-after.tsv"
-printf '%s\n' 'Observed IMPLEMENTOR_PLAN and next responsibility Implementor; approval button absent.' >> "$evidence/demo-trace.txt"
+grep -Ei 'implementor.plan' "$evidence/demo-after-lab.tsv"
+agreement_point "$evidence/demo-after-lab.tsv" '^demo approval recorded$' >/dev/null
+printf '%s\n' 'Approved the selected gate and observed IMPLEMENTOR_PLAN with responsibility assigned to Implementor.' >> "$evidence/demo-trace.txt"
+wait_for_demo demo-observed '^observed transfer$' '^approve demo plan$'
+click_demo_point
+wait_for_demo demo-confirmed '^connection: responsibility transfer$' '^approve demo plan$'
+agreement_point "$evidence/demo-confirmed-lab.tsv" '^expected revision: 1$' >/dev/null
+agreement_point "$evidence/demo-confirmed-lab.tsv" '^observed proposal$' >/dev/null
+printf '%s\n' 'Selected the observed transfer and verified the accepted event in the inspector.' >> "$evidence/demo-trace.txt"

@@ -2,9 +2,28 @@ package org.evoleq.breed.lab
 
 import org.evoleq.breed.core.Command
 import org.evoleq.breed.core.Transition
+import org.evoleq.breed.lab.ui.demoEdgeStatus
+import org.evoleq.breed.lab.ui.demoNodes
 import kotlin.test.*
 
 class DemoGraphTest {
+    @Test
+    fun rendererDistinguishesProposalFromResponsibilityTransferAtBothRevisions() {
+        val fixture = MissionFixture()
+        val before = projectDemo(fixture.view())
+        assertEquals(
+            mapOf("proposal" to "Observed proposal", "approval" to "Possible transfer"),
+            before.edges.associate { it.link.id to demoEdgeStatus(it) }
+        )
+
+        assertIs<Transition.Applied>(fixture.approve(assertNotNull(before.approval)))
+        val after = projectDemo(fixture.view())
+        assertEquals(
+            mapOf("proposal" to "Observed proposal", "approval" to "Observed transfer"),
+            after.edges.associate { it.link.id to demoEdgeStatus(it) }
+        )
+    }
+
     @Test
     fun projectsOnlyConfirmedResponsibilityTransfers() {
         val fixture = MissionFixture()
@@ -33,6 +52,18 @@ class DemoGraphTest {
         assertEquals(after, projectDemo(fixture.view()))
         val (state, history) = replay(fixture.genesis, applied.state.journal)
         assertEquals(after, projectDemo(MissionView(state.phase, state.revision, null, history)))
+    }
+
+    @Test
+    fun rendererUsesProjectedLabelsAndPlacesNeutralService() {
+        val components = demoComponents.map { it.copy(label = "Named ${it.id}") } +
+            DemoComponent("service", "Neutral service", parentId = "implementor")
+        val nodes = demoNodes(projectDemo(MissionFixture().view(), components))
+        assertEquals(components.map { it.id }, nodes.map { it.id })
+        assertEquals(listOf("Named reviewer", "Named human (next)", "Named implementor",
+            "Neutral service"), nodes.map { it.label })
+        assertEquals(listOf(.125f, .375f, .625f, .875f), nodes.map { it.center })
+        assertEquals("implementor", nodes.last().parentId)
     }
 
     @Test
