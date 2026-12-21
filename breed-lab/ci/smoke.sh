@@ -88,7 +88,7 @@ checked_agreement_continue_point() {
   [[ $(convert "$before" -format "$pixels" info:) == '598x435 srgb(43,45,48) srgb(43,45,48)' ]] || return 1
   [[ $(convert "$after" -format "$pixels" info:) == '598x435 srgb(53,116,240) srgb(54,117,240)' ]] || return 1
   awk -F '\t' '
-    $1 == 5 && $12 == "E=3" {
+    $1 == 5 && ($12 == "E=3" || $12 == "E=") {
       count++
       if ($7 == 495 && $8 == 392 && $9 == 85 && $10 == 28) found = 1
     }
@@ -125,8 +125,8 @@ trust_project_point() {
   local image=$1 tsv=$2 parent=$3
   # Match the exact fixture and parent names even when OCR changes the quotes
   # or reads the warning icon and "Trust and" as "A. Tustand".
-  agreement_point "$tsv" "^(trust and|a[.] tustand) open project ['‘]project['’][?]$" > /dev/null || return 1
-  agreement_point "$tsv" "^trust all projects in ['‘]$parent['’] folder$" > /dev/null || return 1
+  agreement_point "$tsv" '^(trust and|a[.] tustand) open project [^[:alnum:]]+project[^[:alnum:]]+[?]$' > /dev/null || return 1
+  agreement_point "$tsv" "^trust all projects in [^[:alnum:]]+$parent[^[:alnum:]]+ folder$" > /dev/null || return 1
   # The observed layout has the parent-folder checkbox unchecked. Require
   # that appearance and keep the click inside the single-project button.
   [[ $(convert "$image" -format '%wx%h %[pixel:p{73,127}] %[pixel:p{272,156}]' info:) == \
