@@ -107,13 +107,12 @@ accept_agreement() {
   timeout 15 xdotool windowactivate --sync "$dialog"
   for ((attempt = 0; attempt < 15; attempt++)); do
     capture_window "$dialog" agreement
-    if agreement_point "$evidence/agreement.tsv" '^[jy]etbrains community edition( terms)?$' > /dev/null; then
+    if agreement_point "$evidence/agreement.tsv" '^jetbrains user agreement$' > /dev/null; then
       break
     fi
     sleep 1
   done
-  # Tesseract can split off TERMS and read the leading J as Y.
-  agreement_point "$evidence/agreement.tsv" '^[jy]etbrains community edition( terms)?$' > /dev/null
+  agreement_point "$evidence/agreement.tsv" '^jetbrains user agreement$' > /dev/null
   # The second uppercase I can be read as a vertical bar.
   point=$(agreement_point "$evidence/agreement.tsv" '^i confirm that [i|] have read and accept the terms of this user agreement$')
   read -r x y <<< "$point"
