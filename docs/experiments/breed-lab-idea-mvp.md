@@ -211,3 +211,22 @@ revision. The operator reproduced the earlier mismatch at revision 1 by inspecti
 the label rule and its OCR expectation. For this correction, shell syntax and
 diff whitespace checks passed in the implementor workspace. Gradle and installed
 IDE verification require the operator environment and a fresh candidate SHA.
+
+### Approval control OCR after Lab run 50836349322, attempt 1
+
+The installed smoke reached the selected human gate, where the original OCR
+missed the visible approval label. To reproduce using a saved client PNG, set
+`evidence` to a scratch directory containing the PNG and load only the
+`demo_region`, `demo_words` and `agreement_point` functions from the smoke.
+Run `demo_words demo-selected action > action.tsv`, then run
+`agreement_point action.tsv '^approve demo plan$'`. For negative captures use
+their basename in `demo_words` and add `absent` to the matcher call. The action
+crop uses a 65% grayscale threshold before inversion and scaling. The regular
+panel OCR supplies the inspector and phase assertions.
+
+With Tesseract 5.3.4, the original TSV failed the exact match in both the CI
+and local selected-gate captures. The new action crop returned exactly one
+match in each, at client coordinates (954, 129) and (953, 127), respectively.
+It found no match in the five preceding captures from each run or in the wide
+revision-2 capture. Shell syntax and whitespace checks passed. The full
+installed smoke still needs to run on the committed correction.

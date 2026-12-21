@@ -407,8 +407,12 @@ wait_for_lab_panel final-phase implementor_plan '^approved$'
 demo_region() {
   local name=$1 region=$2 left=$3 top=$4 width=$5 height=$6 mode=$7
   local image="$evidence/$name-$region.png"
+  local -a contrast=()
+  if [[ $region == action ]]; then
+    contrast=(-threshold 65%)
+  fi
   convert "$evidence/$name.png" -crop "${width}x${height}+${left}+${top}" +repage \
-    -colorspace gray -negate -resize 200% "$image"
+    -colorspace gray "${contrast[@]}" -negate -resize 200% "$image"
   tesseract "$image" stdout --psm "$mode" tsv 2>/dev/null |
     awk -F '\t' -v OFS='\t' -v region="$region" -v x="$left" -v y="$top" '
       $1 == 5 && $12 != "" {
@@ -429,6 +433,8 @@ demo_words() {
   inspector=$((height - 137))
   if [[ $region == header ]]; then
     demo_region "$name" header "$left" 34 "$((width - left))" 33 11
+  elif [[ $region == action ]]; then
+    demo_region "$name" action "$left" 68 "$((width - left))" 110 11
   else
     demo_region "$name" graph "$left" 68 "$((width - left))" "$((inspector - 68))" 11
     demo_region "$name" inspector "$left" "$inspector" "$((width - left))" 111 6
@@ -437,14 +443,27 @@ demo_words() {
 
 wait_for_demo() {
   local name=$1 required=$2 forbidden=${3:-} region=${4:-panel}
+  local approval='^approve demo plan$' match_words absence_words
   local deadline=$((SECONDS + 90))
   until (( SECONDS >= deadline )); do
     [[ $(xdotool getactivewindow) == "$window" ]] || return 1
     import -window "$window" "$evidence/$name.png"
     local words="$evidence/$name-lab.tsv"
     demo_words "$name" "$region" > "$words" || return 1
-    if demo_point=$(agreement_point "$words" "$required") &&
-      { [[ -z $forbidden ]] || agreement_point "$words" "$forbidden" absent; }; then
+    match_words=$words
+    absence_words=$words
+    if [[ $required == "$approval" || $forbidden == "$approval" ]]; then
+      local action_words="$evidence/$name-action.tsv"
+      demo_words "$name" action > "$action_words" || return 1
+      if [[ $required == "$approval" ]]; then
+        match_words=$action_words
+      fi
+      if [[ $forbidden == "$approval" ]]; then
+        absence_words=$action_words
+      fi
+    fi
+    if demo_point=$(agreement_point "$match_words" "$required") &&
+      { [[ -z $forbidden ]] || agreement_point "$absence_words" "$forbidden" absent; }; then
       return 0
     fi
     sleep 2
