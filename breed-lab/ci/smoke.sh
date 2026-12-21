@@ -16,7 +16,13 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$sandbox"/{config,plugins,home,data,cache}
-mkdir -p "$project/.idea"
+mkdir -p "$project/.idea" "$sandbox/config/options"
+# Keep IDE notifications in the event log of this isolated profile.
+cat > "$sandbox/config/options/notifications.xml" <<'XML'
+<application>
+  <component name="NotificationConfiguration" showBalloons="false" />
+</application>
+XML
 printf 'Breed Lab smoke project\n' > "$project/lab-smoke-fixture.txt"
 gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs='-Xmx1500m -XX:MaxMetaspaceSize=512m' \
   :breed-lab:writeSmokeMission -PbreedLabSmokeProject="$project" --console=plain > "$evidence/fixture.log" 2>&1
@@ -396,11 +402,37 @@ xdotool click 1
 wait_for_lab_panel final-phase implementor_plan '^approved$'
 [[ -s $project/.breed-operator/lab-smoke/runtime/mission.bin ]]
 
-# Restrict OCR clicks to Breed Lab on the right, and tab clicks to its header.
+# Read the tab, graph and inspector independently. Map scaled OCR boxes
+# back to client coordinates and keep line IDs distinct across regions.
+demo_region() {
+  local name=$1 region=$2 left=$3 top=$4 width=$5 height=$6 mode=$7
+  local image="$evidence/$name-$region.png"
+  convert "$evidence/$name.png" -crop "${width}x${height}+${left}+${top}" +repage \
+    -colorspace gray -negate -resize 200% "$image"
+  tesseract "$image" stdout --psm "$mode" tsv 2>/dev/null |
+    awk -F '\t' -v OFS='\t' -v region="$region" -v x="$left" -v y="$top" '
+      $1 == 5 && $12 != "" {
+        $2 = region
+        $7 = x + int($7 / 2)
+        $8 = y + int($8 / 2)
+        $9 = int($9 / 2)
+        $10 = int($10 / 2)
+        sub(/^[‘’]/, "", $12)
+        print
+      }'
+}
+
 demo_words() {
-  awk -F '\t' -v left="$panel_x" -v region="$2" '
-    $1 == 5 && $7 >= left && (region == "panel" || $8 + $10 <= 66)
-  ' "$1"
+  local name=$1 region=$2 width height left inspector
+  read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
+  left=$((width * 9 / 14))
+  inspector=$((height - 137))
+  if [[ $region == header ]]; then
+    demo_region "$name" header "$left" 34 "$((width - left))" 33 11
+  else
+    demo_region "$name" graph "$left" 68 "$((width - left))" "$((inspector - 68))" 11
+    demo_region "$name" inspector "$left" "$inspector" "$((width - left))" 111 6
+  fi
 }
 
 wait_for_demo() {
@@ -408,9 +440,9 @@ wait_for_demo() {
   local deadline=$((SECONDS + 90))
   until (( SECONDS >= deadline )); do
     [[ $(xdotool getactivewindow) == "$window" ]] || return 1
-    capture_window "$window" "$name"
+    import -window "$window" "$evidence/$name.png"
     local words="$evidence/$name-lab.tsv"
-    demo_words "$evidence/$name.tsv" "$region" > "$words"
+    demo_words "$name" "$region" > "$words" || return 1
     if demo_point=$(agreement_point "$words" "$required") &&
       { [[ -z $forbidden ]] || agreement_point "$words" "$forbidden" absent; }; then
       return 0

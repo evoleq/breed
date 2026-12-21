@@ -82,6 +82,26 @@ tests successfully. The Compose panel also compiled directly against the
 cached Ultimate libraries with the Kotlin Compose compiler and JVM target 21.
 The Gradle, installed ZIP and visual checks above require a separate run.
 
+### Follow-up on Lab run 50812074024, attempt 1
+
+The installed smoke reached the persisted approval and selected the synthetic
+proposal. IDE notifications covered the inspector and truncated the event and
+target in OCR. The smoke now disables notification balloons in its temporary
+profile. It saves the original client capture and reads separate, enlarged
+crops for the tab header, graph and inspector. Click coordinates are converted
+back to the focused client window. The graph places edge labels to the right
+of the arrow with a fixed gap.
+
+To isolate OCR from IDE startup, run the smoke's `demo_words` function on saved
+client PNGs, then use `agreement_point` on its TSV. With Tesseract 5.3.4, the
+prior CI tab and initial graph captures produced unique tab and proposal
+matches. A clean local proposal screenshot produced exact inspector matches
+for `Connection: Plan proposal`, `Event: reviewer-plan` and
+`Target: reviewer-plan`. The covered CI screenshot still failed the exact
+target match. Shell syntax and whitespace checks passed. Repeat the installed
+smoke to verify notification suppression on the pinned Ultimate build and
+repeat the narrow light/dark checks to verify the new spacing.
+
 ### Follow-up on Lab run 50808626943, attempt 1
 
 The installed smoke reached the persisted Mission approval at revision 2.

@@ -98,11 +98,12 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
             }
             val center = maxWidth / 2 + dx
             val boxHeight = minOf(32.dp, spacing / 2 * zoom)
+            val arrowX = center - maxWidth * .30f
             Canvas(Modifier.matchParentSize()) {
                 for (edge in graph.edges) {
                     val start = positions.getValue(edge.link.from).toPx() + boxHeight.toPx() / 2
                     val end = positions.getValue(edge.link.to).toPx() - boxHeight.toPx() / 2
-                    val x = center.toPx()
+                    val x = arrowX.toPx()
                     drawLine(ink, Offset(x, start), Offset(x, end), 2.dp.toPx(),
                         pathEffect = if (edge.event == null) PathEffect.dashPathEffect(floatArrayOf(6f, 5f)) else null)
                     drawLine(ink, Offset(x - 5.dp.toPx(), end - 5.dp.toPx()), Offset(x, end))
@@ -127,7 +128,9 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
                 val status = demoEdgeStatus(edge)
                 Text(
                     if (selected == key) "[$status]" else status,
-                    Modifier.offset(center - maxWidth / 3, y - 10.dp).clickable { selected = key }
+                    Modifier.offset(arrowX + 12.dp, y - 10.dp)
+                        .widthIn(max = (maxWidth * .80f - 16.dp).coerceAtLeast(0.dp))
+                        .clickable { selected = key }
                 )
             }
         }
