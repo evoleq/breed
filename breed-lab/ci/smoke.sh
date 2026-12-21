@@ -302,9 +302,65 @@ if [[ -z $action_verified || $(xdotool getwindowfocus) != "$focus" ]]; then
   exit 1
 fi
 xdotool key --clearmodifiers Return
-wait_for initial 'Phase: INITIAL[_ ]GATE'
-wait_for approval 'Approve initial plan'
-read -r x y < <(awk -F '\t' 'tolower($12) == "approve" {print $7 + int($9/2), $8 + int($10/2); exit}' "$evidence/approval.tsv")
-xdotool mousemove "$x" "$y" click 1
-wait_for final-phase 'Phase: IMPLEMENTOR[_ ]PLAN'
-wait_for journal 'Plan approved'
+# Match the phase beside its label, including when OCR puts the two
+# in separate TSV blocks. A phase in the transition or journal is insufficient.
+has_unique_phase() {
+  awk -F '\t' -v phase="$2" '
+    $1 == 5 && $12 != "" {
+      words[++n] = tolower($12)
+      x[n] = $7
+      right[n] = $7 + $9
+      y[n] = $8 + int($10/2)
+    }
+    function adjacent(i, j) {
+      return x[j] >= right[i] && x[j] - right[i] <= 40 &&
+             y[j] - y[i] >= -4 && y[j] - y[i] <= 4
+    }
+    END {
+      split(phase, parts, "_")
+      for (i = 1; i <= n; i++) {
+        if (words[i] !~ /^phas(e)?:?$/) continue
+        for (j = 1; j <= n; j++) {
+          if (!adjacent(i, j)) continue
+          if (words[j] == phase) matches++
+          if (words[j] == parts[1])
+            for (k = 1; k <= n; k++)
+              if (words[k] == parts[2] && adjacent(j, k)) matches++
+        }
+      }
+      if (matches != 1) exit 1
+    }' "$1"
+}
+
+wait_for_lab_panel() {
+  local name=$1 phase=$2 label=$3 deadline=$((SECONDS + 180))
+  local width height point
+  until (( SECONDS >= deadline )); do
+    [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+    import -window "$window" "$evidence/$name.png"
+    read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
+    # The fresh profile opens Breed Lab on the right. Crop to the upper
+    # right of the client and increase text contrast, including on the blue button.
+    panel_x=$((width / 2))
+    convert "$evidence/$name.png" -crop "$((width - panel_x))x$((height / 2))+$panel_x+0" +repage \
+      -colorspace gray -threshold 65% -negate "$evidence/$name-panel.png"
+    tesseract "$evidence/$name-panel.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$name.tsv"
+    if has_unique_phase "$evidence/$name.tsv" "$phase" &&
+       point=$(agreement_point "$evidence/$name.tsv" "$label"); then
+      read -r panel_click_x panel_click_y <<< "$point"
+      if (( panel_click_x >= 0 && panel_click_x < width - panel_x &&
+            panel_click_y >= 0 && panel_click_y < height / 2 )); then
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  echo "Timed out verifying $name in Breed Lab. See $name-panel.png and $name.tsv." >&2
+  return 1
+}
+
+wait_for_lab_panel initial initial_gate '^approve initial plan$'
+xdotool mousemove --window "$window" "$((panel_x + panel_click_x))" "$panel_click_y"
+[[ $(xdotool getactivewindow) == "$window" ]]
+xdotool click 1
+wait_for_lab_panel final-phase implementor_plan '^plan approved([[:space:]]|$)'
