@@ -327,7 +327,7 @@ has_unique_phase() {
         if (words[i] !~ /^phas(e)?:?$/) continue
         for (j = 1; j <= n; j++) {
           if (!adjacent(i, j)) continue
-          if (words[j] == phase) matches++
+          if (words[j] == phase || (phase == "initial_gate" && words[j] == "iniial_gate")) matches++
           if (words[j] == parts[1])
             for (k = 1; k <= n; k++)
               if (words[k] == parts[2] && adjacent(j, k)) matches++
@@ -350,8 +350,23 @@ wait_for_lab_panel() {
     convert "$evidence/$name.png" -crop "$((width - panel_x))x$((height / 2))+$panel_x+0" +repage \
       -colorspace gray -threshold 65% -negate "$evidence/$name-panel.png"
     tesseract "$evidence/$name-panel.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$name.tsv"
-    if has_unique_phase "$evidence/$name.tsv" "$phase" &&
-       point=$(agreement_point "$evidence/$name.tsv" "$label"); then
+    if [[ $name == initial ]]; then
+      # Tesseract splits the white button label into blocks in IDEA 2026.3.
+      # Match its two visible words and the blue button separately.
+      point=$(awk -F '\t' '
+        $1 == 5 && $12 == "Approve" { ax = $7; ay = $8; aw = $9; ah = $10; approves++ }
+        $1 == 5 && $12 == "plan" && $8 >= 250 && $8 <= 272 { px = $7; py = $8; plans++ }
+        END {
+          if (approves != 1 || plans != 1 || px - ax < 50 || px - ax > 140 ||
+              py - ay < -5 || py - ay > 5) exit 1
+          print ax + int(aw/2), ay + int(ah/2)
+        }' "$evidence/$name.tsv") || point=
+      [[ $(convert "$evidence/$name.png" -format "%[pixel:p{$((panel_x + 231)),265}]" info:) == \
+        'srgb(56,113,225)' ]] || point=
+    else
+      point=$(agreement_point "$evidence/$name.tsv" "$label") || point=
+    fi
+    if has_unique_phase "$evidence/$name.tsv" "$phase" && [[ -n $point ]]; then
       read -r panel_click_x panel_click_y <<< "$point"
       if (( panel_click_x >= 0 && panel_click_x < width - panel_x &&
             panel_click_y >= 0 && panel_click_y < height / 2 )); then
