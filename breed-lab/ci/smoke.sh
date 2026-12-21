@@ -141,6 +141,18 @@ trust_project_point() {
   printf '%s %s\n' "$x" "$y"
 }
 
+# The pinned IDE gives both the 639x203 prompt and the 1398x935
+# project frame a single-space title. Confirm the full-size window belongs
+# to this launch and that IDEA assigned the frame to the exact fixture path.
+is_smoke_project_frame() {
+  local width=$1 height=$2 properties=$3
+  (( width >= 1000 && height >= 700 )) &&
+    grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' "$properties" > /dev/null &&
+    grep -Fx "_NET_WM_PID(CARDINAL) = $pid" "$properties" > /dev/null &&
+    grep -F "Project frame set to Project(name=project, containerState=PRE_INIT, componentStore=$project)" \
+      "$sandbox/log/idea.log" > /dev/null 2>&1
+}
+
 trust_smoke_project() {
   local dialog=$1 point x y
   xprop -id "$dialog" WM_CLASS _NET_WM_PID _NET_WM_WINDOW_TYPE > "$evidence/trust-window.log"
@@ -185,17 +197,34 @@ until (( SECONDS >= deadline )); do
     sleep 2
     continue
   fi
-  # IDEA renders the trust prompt as a client with a single-space title.
-  # Verify the window class and owner in trust_smoke_project before sending input.
+  # Both clients can have a single-space title. Keep multiple matches
+  # ambiguous and only send trust input to a small, recognized prompt.
   dialogs=$(xdotool search --onlyvisible --name '^ $' || true)
   if [[ -n $dialogs ]]; then
-    if [[ $dialogs == *$'\n'* || ( -n $trust && $dialogs != "$trust" ) ]]; then
+    if [[ $dialogs == *$'\n'* ]]; then
       echo "Ambiguous IDEA fixture trust window" >&2
       exit 1
     fi
-    if [[ -z $trust && $(xdotool getactivewindow) == "$dialogs" ]]; then
-      trust_smoke_project "$dialogs"
-      trust=$dialogs
+    if xwininfo -id "$dialogs" > "$evidence/startup-window-bounds.log" 2>&1 &&
+       xprop -id "$dialogs" WM_CLASS _NET_WM_PID > "$evidence/startup-window-owner.log" 2>&1; then
+      width=$(awk '$1 == "Width:" {print $2}' "$evidence/startup-window-bounds.log")
+      height=$(awk '$1 == "Height:" {print $2}' "$evidence/startup-window-bounds.log")
+      if [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
+        if is_smoke_project_frame "$width" "$height" "$evidence/startup-window-owner.log"; then
+          window=$dialogs
+          break
+        fi
+        if (( width < 1000 && height < 400 )); then
+          if [[ -n $trust && $dialogs != "$trust" ]]; then
+            echo "Ambiguous IDEA fixture trust window" >&2
+            exit 1
+          fi
+          if [[ -z $trust && $(xdotool getactivewindow) == "$dialogs" ]]; then
+            trust_smoke_project "$dialogs"
+            trust=$dialogs
+          fi
+        fi
+      fi
     fi
     sleep 2
     continue
