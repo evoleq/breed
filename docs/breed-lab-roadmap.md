@@ -23,6 +23,15 @@ Numbers identify planned development missions. They do not indicate that a run w
 - In PR #15, [MissionFixture](https://github.com/evoleq/breed/blob/90072f9b0c420d968ce7afa5b3c2c22917d58683/breed-lab/src/main/kotlin/org/evoleq/breed/lab/MissionFixture.kt) already demonstrates kernel replay and an approval preview. The [local adapter](https://github.com/evoleq/breed/blob/90072f9b0c420d968ce7afa5b3c2c22917d58683/breed-lab/src/main/kotlin/org/evoleq/breed/lab/LocalMissions.kt) lists persisted missions and supports two plan gates. The [panel](https://github.com/evoleq/breed/blob/90072f9b0c420d968ce7afa5b3c2c22917d58683/breed-lab/src/main/kotlin/org/evoleq/breed/lab/ui/MissionPanel.kt) displays text and recent notices. These links pin the inspected draft, not an accepted baseline.
 - Before 004, record the accepted #16 commit, target IDE, ZIP, checks and installation evidence. Reconcile reproduction notes and [Lab CI paths](https://github.com/evoleq/breed/blob/90072f9b0c420d968ce7afa5b3c2c22917d58683/.github/workflows/verify-lab.yml) with the actual runner and workflow dependencies. An earlier acceptance cannot establish compatibility for a changed candidate.
 
+## Incorporating parallel work
+
+Before planning implementation and again before handover, the reviewer and implementor must check the results of concurrent work against the proposed baseline. Follow [concurrent project evolution](pilot-readiness.md#p1-concurrent-project-evolution).
+
+1. Identify the source mission, branch or PR, its latest result and the exact revision actually reviewed. Include changed contracts, negative findings, unresolved blockers and test evidence. Check for newer results even when a previous run was successful.
+2. For 004, reconcile the IDEA host, component projection, fixture, plugin packaging and graphical smoke with [PR #15](https://github.com/evoleq/breed/pull/15). For 005, also check the local adapter, runner, journal compatibility, dispatch state and replay semantics. Include any other parallel work that affects these contracts.
+3. In the mission plan, record each relevant result, the affected acceptance criterion, what will be reused or adapted, and how to verify it. Explain any deferral. If a necessary result is pending, keep the affected decision open and continue independent work.
+4. If the source changes, review the delta before final acceptance. Resolve conflicts in the isolated candidate, repeat affected tests and attach evidence for the resulting commit. Preserve the original mission records and independent review.
+
 ## Mission 004 • See and approve a plan
 
 Open **Breed Lab** in IDEA and select the clearly identified synthetic demo. The graph shows functional components. Phases describe the current execution. A component keeps its identity when its phase changes or a later event revisits it.
