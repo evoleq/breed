@@ -407,20 +407,25 @@ wait_for_lab_panel final-phase implementor_plan '^approved$'
 demo_region() {
   local name=$1 region=$2 left=$3 top=$4 width=$5 height=$6 mode=$7
   local image="$evidence/$name-$region.png"
+  local scale=2
   local -a contrast=()
   if [[ $region == action ]]; then
     contrast=(-threshold 65%)
+  elif [[ $region == muted-action ]]; then
+    # The disabled label peaks at gray 79 on a gray 26 background.
+    contrast=(-threshold 15%)
+    scale=3
   fi
   convert "$evidence/$name.png" -crop "${width}x${height}+${left}+${top}" +repage \
-    -colorspace gray "${contrast[@]}" -negate -resize 200% "$image"
+    -colorspace gray "${contrast[@]}" -negate -resize "$((scale * 100))%" "$image"
   tesseract "$image" stdout --psm "$mode" tsv 2>/dev/null |
-    awk -F '\t' -v OFS='\t' -v region="$region" -v x="$left" -v y="$top" '
+    awk -F '\t' -v OFS='\t' -v scale="$scale" -v region="$region" -v x="$left" -v y="$top" '
       $1 == 5 && $12 != "" {
         $2 = region
-        $7 = x + int($7 / 2)
-        $8 = y + int($8 / 2)
-        $9 = int($9 / 2)
-        $10 = int($10 / 2)
+        $7 = x + int($7 / scale)
+        $8 = y + int($8 / scale)
+        $9 = int($9 / scale)
+        $10 = int($10 / scale)
         sub(/^[‘’]/, "", $12)
         print
       }'
@@ -433,8 +438,10 @@ demo_words() {
   inspector=$((height - 137))
   if [[ $region == header ]]; then
     demo_region "$name" header "$left" 34 "$((width - left))" 33 11
+  elif [[ $region == muted-action ]]; then
+    demo_region "$name" muted-action "$((left + 20))" 115 140 24 7
   elif [[ $region == action ]]; then
-    demo_region "$name" action "$left" 68 "$((width - left))" 110 11
+    demo_region "$name" "$region" "$left" 68 "$((width - left))" 110 11
   else
     demo_region "$name" graph "$left" 68 "$((width - left))" "$((inspector - 68))" 11
     demo_region "$name" inspector "$left" "$inspector" "$((width - left))" 111 6
@@ -443,7 +450,7 @@ demo_words() {
 
 wait_for_demo() {
   local name=$1 required=$2 forbidden=${3:-} region=${4:-panel} required_action=${5:-}
-  local approval='^approve demo plan$' match_words absence_words
+  local approval='^approve demo plan$' match_words
   local deadline=$((SECONDS + 90))
   until (( SECONDS >= deadline )); do
     [[ $(xdotool getactivewindow) == "$window" ]] || return 1
@@ -451,20 +458,27 @@ wait_for_demo() {
     local words="$evidence/$name-lab.tsv"
     demo_words "$name" "$region" > "$words" || return 1
     match_words=$words
-    absence_words=$words
     if [[ $required == "$approval" || $forbidden == "$approval" || -n $required_action ]]; then
       local action_words="$evidence/$name-action.tsv"
+      local muted_words="$evidence/$name-muted-action.tsv"
       demo_words "$name" action > "$action_words" || return 1
+      demo_words "$name" muted-action > "$muted_words" || return 1
       if [[ $required == "$approval" ]]; then
         match_words=$action_words
       fi
-      if [[ $forbidden == "$approval" || $required == "$approval" ]]; then
-        absence_words=$action_words
+      # Check absence in both renderings. For presence use the rendering
+      # corresponding to the expected enabled or disabled control.
+      if [[ $forbidden == "$approval" ]] &&
+        { ! agreement_point "$action_words" "$approval" absent ||
+          ! agreement_point "$muted_words" "$approval" absent; }; then
+        sleep 2
+        continue
       fi
     fi
     if demo_point=$(agreement_point "$match_words" "$required") &&
-      { [[ -z $required_action ]] || agreement_point "$action_words" "$required_action" >/dev/null; } &&
-      { [[ -z $forbidden ]] || agreement_point "$absence_words" "$forbidden" absent; }; then
+      { [[ -z $required_action ]] || agreement_point "$muted_words" "$required_action" >/dev/null; } &&
+      { [[ -z $forbidden || $forbidden == "$approval" ]] ||
+        agreement_point "$words" "$forbidden" absent; }; then
       return 0
     fi
     sleep 2
@@ -486,7 +500,7 @@ wait_for_demo demo-before '^observed proposal$' '' panel '^approve demo plan$'
 grep -Ei 'initial.gate' "$evidence/demo-before-lab.tsv"
 click_demo_point
 wait_for_demo demo-proposal '^connection: plan proposal$' '' panel '^approve demo plan$'
-agreement_point "$evidence/demo-proposal-action.tsv" '^select the human gate to approve$' >/dev/null
+agreement_point "$evidence/demo-proposal-lab.tsv" '^select the human gate to approve$' >/dev/null
 agreement_point "$evidence/demo-proposal-lab.tsv" '^event: reviewer-plan$' >/dev/null
 agreement_point "$evidence/demo-proposal-lab.tsv" '^target: reviewer-plan$' >/dev/null
 printf '%s\n' 'Opened INITIAL_GATE, selected the observed proposal and verified its event and target.' > "$evidence/demo-trace.txt"
@@ -494,8 +508,8 @@ printf '%s\n' 'Opened INITIAL_GATE, selected the observed proposal and verified 
 wait_for_demo demo-transfer '^possible transfer$' '' panel '^approve demo plan$'
 click_demo_point
 wait_for_demo demo-possible '^connection: responsibility transfer$' '' panel '^approve demo plan$'
-wait_for_demo demo-disabled '^approve demo plan$'
-agreement_point "$evidence/demo-disabled-action.tsv" '^select the human gate to approve$' >/dev/null
+wait_for_demo demo-disabled '^select the human gate to approve$' '' panel '^approve demo plan$'
+demo_point=$(agreement_point "$evidence/demo-disabled-muted-action.tsv" '^approve demo plan$')
 click_demo_point
 wait_for_demo demo-still-possible '^possible transfer$' '' panel '^approve demo plan$'
 grep -Ei 'initial.gate' "$evidence/demo-still-possible-lab.tsv"

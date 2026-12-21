@@ -232,3 +232,22 @@ match in each, at client coordinates (954, 129) and (953, 127), respectively.
 It found no match in the five preceding captures from each run or in the wide
 revision-2 capture. Shell syntax and whitespace checks passed. The full
 installed smoke still needs to run on the committed correction.
+
+### Disabled approval OCR after Lab run 50846096779, attempt 1
+
+The 65% action threshold erased the disabled label at revision 1. The
+installed smoke uses a single-line crop over the button slot at 15% grayscale
+threshold and 300% scale for the disabled label. The enabled label retains
+the original action crop. The hint is read from regular panel OCR. Both action
+crops must report the label absent after approval.
+
+To replay the image checks, use the saved client PNGs with the functions
+described above. Run `demo_words <basename> muted-action > muted.tsv` and
+`agreement_point muted.tsv '^approve demo plan$'`. With Tesseract 5.3.4, the
+old action crop missed the disabled label in the local and CI captures. The
+new crop matched it at (954, 128) locally and (954, 129) in CI. It also matched
+the saved proposal selection, possible transfer selection and ineffective
+click captures. Both crops rejected the old ZIP capture without the button
+and the post-approval capture. The selected-human capture still matched the
+enabled label in the original action crop. These are capture replays. The
+installed smoke must run again on the committed correction.
