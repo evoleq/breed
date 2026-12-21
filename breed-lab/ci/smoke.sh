@@ -289,18 +289,16 @@ focus=$(xdotool getwindowfocus)
 xdotool type 'Breed Lab'
 deadline=$((SECONDS + 30))
 action_verified=
+read -r left row <<< "$popup"
 until (( SECONDS >= deadline )); do
   capture_window root action
-  if tabs=$(find_action_tabs "$evidence/action.tsv"); then
-    read -r left row <<< "$tabs"
-    # The footer describes the selected result. Its text remains readable
-    # when OCR misses the highlighted first row or reads duplicate labels.
-    if agreement_point <(awk -F '\t' -v left="$left" -v row="$row" '
-      $1 == 5 && $7 >= left - 25 && $7 < left + 240 && $8 > row + 180
-    ' "$evidence/action.tsv") '^activate breed lab window$' >/dev/null; then
-      action_verified=yes
-      break
-    fi
+  # The footer describes the selected result. The selected Actions tab can
+  # disappear from OCR after typing, so use the popup geometry captured above.
+  if agreement_point <(awk -F '\t' -v left="$left" -v row="$row" '
+    $1 == 5 && $7 >= left - 25 && $7 < left + 240 && $8 > row + 180
+  ' "$evidence/action.tsv") '^activate breed lab window$' >/dev/null; then
+    action_verified=yes
+    break
   fi
   sleep 1
 done
