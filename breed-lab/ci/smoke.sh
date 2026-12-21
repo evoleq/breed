@@ -416,24 +416,30 @@ demo_region() {
   local image="$evidence/$name-$region.png"
   local scale=2
   local -a contrast=()
+  local -a border=()
+  local inset=0
   if [[ $region == action ]]; then
     contrast=(-threshold 65%)
   elif [[ $region == replay-control ]]; then
     contrast=(-threshold 65%)
     scale=3
+  elif [[ $region == observed-proposal ]]; then
+    scale=3
+    inset=10
+    border=(-bordercolor white -border "$inset")
   elif [[ $region == muted-action ]]; then
     # The disabled label peaks at gray 79 on a gray 26 background.
     contrast=(-threshold 15%)
     scale=3
   fi
   convert "$evidence/$name.png" -crop "${width}x${height}+${left}+${top}" +repage \
-    -colorspace gray "${contrast[@]}" -negate -resize "$((scale * 100))%" "$image"
+    -colorspace gray "${contrast[@]}" -negate -resize "$((scale * 100))%" "${border[@]}" "$image" || return 1
   tesseract "$image" stdout --psm "$mode" tsv 2>/dev/null |
-    awk -F '\t' -v OFS='\t' -v scale="$scale" -v region="$region" -v x="$left" -v y="$top" '
+    awk -F '\t' -v OFS='\t' -v scale="$scale" -v inset="$inset" -v region="$region" -v x="$left" -v y="$top" '
       $1 == 5 && $12 != "" {
         $2 = region
-        $7 = x + int($7 / scale)
-        $8 = y + int($8 / scale)
+        $7 = x + int(($7 - inset) / scale)
+        $8 = y + int(($8 - inset) / scale)
         $9 = int($9 / scale)
         $10 = int($10 / scale)
         sub(/^[‘’]/, "", $12)
@@ -469,6 +475,12 @@ replay_control_words() {
     refresh) demo_region "$name" replay-control "$((left + 98))" 75 115 24 7 ;;
     *) return 1 ;;
   esac
+}
+
+demo_observed_proposal_words() {
+  local name=$1 width height
+  read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
+  demo_region "$name" observed-proposal "$((width * 9 / 14 + 19))" "$((height - 167))" 139 14 7
 }
 
 wait_for_demo() {
@@ -573,7 +585,7 @@ wait_for_demo demo-observed '^observed transfer$' '^approve demo plan$'
 click_demo_point
 wait_for_demo demo-confirmed '^connection: responsibility transfer$' '^approve demo plan$'
 agreement_point "$evidence/demo-confirmed-lab.tsv" '^expected revision: 1$' >/dev/null
-agreement_point "$evidence/demo-confirmed-lab.tsv" '^[(]?observed proposal$' >/dev/null
+agreement_point <(demo_observed_proposal_words demo-confirmed) '^observed proposal$' >/dev/null
 printf '%s\n' 'Selected the observed transfer and verified the accepted event in the inspector.' >> "$evidence/demo-trace.txt"
 
 replay_source="$project/.breed-operator/lab-smoke"
