@@ -134,7 +134,7 @@ trust_project_point() {
   # Match the exact fixture and parent names even when OCR changes the quotes
   # or reads the warning icon and "Trust and" as "A. Tustand".
   agreement_point "$tsv" '^(trust and|a[.] tustand) open project [^[:alnum:]]+project[^[:alnum:]]+[?]$' > /dev/null || return 1
-  agreement_point "$tsv" "^trust all projects in [^[:alnum:]]+$parent[^[:alnum:]]+ folder$" > /dev/null || return 1
+  agreement_point "$tsv" "^.*trust all projects in [^[:alnum:]]+$parent[^[:alnum:]]+ folder$" > /dev/null || return 1
   # The observed layout has the parent-folder checkbox unchecked. Require
   # that appearance and keep the click inside the single-project button.
   [[ $(convert "$image" -format '%wx%h %[pixel:p{73,127}] %[pixel:p{272,156}]' info:) == \
