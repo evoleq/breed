@@ -1,3 +1,5 @@
+import org.gradle.process.CommandLineArgumentProvider
+
 plugins {
     kotlin("jvm")
     id("org.jetbrains.kotlin.plugin.compose") version "2.3.20"
@@ -14,14 +16,15 @@ repositories {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":runner"))
     testImplementation(kotlin("test"))
     intellijPlatform {
-        if (localIdePath == null) intellijIdeaCommunity("2025.1.4") else local(localIdePath)
+        if (localIdePath == null) intellijIdeaUltimate("2026.3.0.1") else local(localIdePath)
         bundledModule("intellij.platform.jewel.foundation")
         bundledModule("intellij.platform.jewel.ui")
         bundledModule("intellij.platform.jewel.ideLafBridge")
         bundledModule("intellij.libraries.compose.foundation.desktop")
-        if (localIdePath != null) bundledModule("intellij.libraries.compose.runtime.desktop")
+        bundledModule("intellij.libraries.compose.runtime.desktop")
         bundledModule("intellij.libraries.skiko")
         pluginVerifier()
     }
@@ -30,13 +33,13 @@ dependencies {
 intellijPlatform {
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = if (localIdePath == null) "251.27812.12" else "263.7307.353"
-            untilBuild = if (localIdePath == null) "251.27812.12" else "263.7307.353"
+            sinceBuild = "263.7307.353"
+            untilBuild = "263.7307.353"
         }
     }
     pluginVerification {
         ides {
-            if (localIdePath == null) ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaCommunity, "2025.1.4")
+            if (localIdePath == null) ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaUltimate, "2026.3.0.1")
         }
     }
 }
@@ -47,4 +50,13 @@ tasks.register("recordLabIde") {
     inputs.dir(platform)
     outputs.file(manifest)
     doLast { manifest.get().asFile.writeText(platform.toString() + "\n") }
+}
+
+tasks.register<JavaExec>("writeSmokeMission") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "org.evoleq.breed.lab.SmokeMissionKt"
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(providers.gradleProperty("breedLabSmokeProject").get())
+    })
 }

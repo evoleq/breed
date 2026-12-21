@@ -10,8 +10,8 @@ from zipfile import ZipFile
 
 zip_path, ide, delivery = map(Path, sys.argv[1:])
 product = json.loads((ide / "product-info.json").read_text())
-assert product["productCode"] == "IC" and product["version"] == "2025.1.4"
-assert product["buildNumber"] == "251.27812.12"
+assert product["productCode"] == "IU" and product["version"] == "2026.3.0.1"
+assert product["buildNumber"] == "263.7307.353"
 with ZipFile(zip_path) as archive:
     assert archive.testzip() is None
     jars = sorted(name for name in archive.namelist() if not name.endswith("/"))
@@ -20,6 +20,7 @@ with ZipFile(zip_path) as archive:
         descriptor = ET.fromstring(plugin.read("META-INF/plugin.xml"))
         assert "org/evoleq/breed/lab/host/BreedLabToolWindowFactory.class" in plugin.namelist()
     assert f"breed-lab/lib/core-{descriptor.findtext('version')}.jar" in jars
+    assert f"breed-lab/lib/runner-{descriptor.findtext('version')}.jar" in jars
 
 assert descriptor.findtext("id") == "org.evoleq.breed.lab"
 # Gradle bundledModule entries supply compilation dependencies. The installed IDE
@@ -27,12 +28,13 @@ assert descriptor.findtext("id") == "org.evoleq.breed.lab"
 modules = {module.attrib["name"] for module in descriptor.findall("dependencies/module")}
 for module in (
     "intellij.libraries.compose.foundation.desktop",
+    "intellij.libraries.compose.runtime.desktop",
     "intellij.platform.jewel.foundation",
     "intellij.platform.jewel.ui",
     "intellij.platform.jewel.ideLafBridge",
 ):
     assert module in modules, f"Missing runtime module dependency: {module}"
-    assert (ide / "lib/modules" / f"{module}.jar").is_file(), f"Missing IDE module: {module}"
+    assert any(ide.rglob(f"{module}.jar")), f"Missing IDE module: {module}"
 bounds = descriptor.find("idea-version").attrib
 assert bounds["since-build"] == bounds["until-build"] == product["buildNumber"]
 delivery.mkdir(parents=True, exist_ok=True)

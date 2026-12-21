@@ -37,7 +37,7 @@ jobs:
           cache-disabled: true
       - name: Headless tests and plugin verification
         run: |
-          gradle --no-daemon :breed-lab:test :breed-lab:buildPlugin :breed-lab:verifyPluginStructure :breed-lab:verifyPlugin :breed-lab:recordLabIde --console=plain
+          gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs='-Xmx1500m -XX:MaxMetaspaceSize=512m' :breed-lab:test :breed-lab:buildPlugin :breed-lab:verifyPluginStructure :breed-lab:verifyPlugin :breed-lab:recordLabIde --console=plain
       - name: Inspect ZIP and record provenance
         run: |
           python3 breed-lab/ci/inspect-zip.py breed-lab/build/distributions/*.zip "$(cat breed-lab/build/lab-ide-path.txt)" breed-lab/build/delivery

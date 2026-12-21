@@ -18,6 +18,9 @@ trap cleanup EXIT
 mkdir -p "$sandbox"/{config,plugins,home,data,cache}
 mkdir -p "$project/.idea"
 printf 'Breed Lab smoke project\n' > "$project/lab-smoke-fixture.txt"
+gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs='-Xmx1500m -XX:MaxMetaspaceSize=512m' \
+  :breed-lab:writeSmokeMission -PbreedLabSmokeProject="$project" --console=plain > "$evidence/fixture.log" 2>&1
+[[ -s $project/.breed-operator/lab-smoke/runtime/mission.bin ]]
 zips=("$delivery"/*.zip)
 [[ ${#zips[@]} == 1 && -f ${zips[0]} ]]
 expected=$(cat "$delivery/SHA256SUMS")
@@ -100,7 +103,7 @@ checked_agreement_continue_point() {
 
 accept_agreement() {
   local dialog=$1 point x y
-  xprop -id "$dialog" WM_CLASS | grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' > /dev/null
+  xprop -id "$dialog" WM_CLASS | grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea", "jetbrains-idea"' > /dev/null
   timeout 15 xdotool windowactivate --sync "$dialog"
   for ((attempt = 0; attempt < 15; attempt++)); do
     capture_window "$dialog" agreement
@@ -153,7 +156,7 @@ trust_project_point() {
 is_smoke_project_frame() {
   local width=$1 height=$2 properties=$3
   (( width >= 1000 && height >= 700 )) &&
-    grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' "$properties" > /dev/null &&
+    grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea", "jetbrains-idea"' "$properties" > /dev/null &&
     grep -Fx "_NET_WM_PID(CARDINAL) = $pid" "$properties" > /dev/null &&
     grep -F "Project frame set to Project(name=project, containerState=PRE_INIT, componentStore=$project)" \
       "$sandbox/log/idea.log" > /dev/null 2>&1
@@ -163,7 +166,7 @@ trust_smoke_project() {
   local dialog=$1 point x y
   xprop -id "$dialog" WM_CLASS _NET_WM_PID _NET_WM_WINDOW_TYPE > "$evidence/trust-window.log"
   capture_window "$dialog" trust
-  grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' "$evidence/trust-window.log" > /dev/null
+  grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea", "jetbrains-idea"' "$evidence/trust-window.log" > /dev/null
   grep -Fx "_NET_WM_PID(CARDINAL) = $pid" "$evidence/trust-window.log" > /dev/null
   [[ $(realpath "$project") == "$project" && -f $project/lab-smoke-fixture.txt ]]
   if ! point=$(trust_project_point "$evidence/trust.png" "$evidence/trust.tsv" breed-lab-smoke); then
@@ -369,4 +372,5 @@ wait_for_lab_panel initial initial_gate '^approve initial plan$'
 xdotool mousemove --window "$window" "$((panel_x + panel_click_x))" "$panel_click_y"
 [[ $(xdotool getactivewindow) == "$window" ]]
 xdotool click 1
-wait_for_lab_panel final-phase implementor_plan '^plan approved([[:space:]]|$)'
+wait_for_lab_panel final-phase implementor_plan '^approved$'
+[[ -s $project/.breed-operator/lab-smoke/runtime/mission.bin ]]

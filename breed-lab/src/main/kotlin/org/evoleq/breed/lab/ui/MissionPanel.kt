@@ -8,35 +8,37 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import org.evoleq.breed.core.Command
-import org.evoleq.breed.lab.Approval
-import org.evoleq.breed.lab.MissionView
+import org.evoleq.breed.core.Phase
+import org.evoleq.breed.lab.LocalMission
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Text
 
 @Composable
-internal fun MissionPanel(view: MissionView, onApprove: (Approval) -> Unit) {
+internal fun MissionPanel(missions: List<LocalMission>, message: String?, busy: Boolean,
+                          onRefresh: () -> Unit, onApprove: (LocalMission) -> Unit) {
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Synthetic mission")
-        Text("Phase: ${view.phase}")
-        Text("Revision: ${view.revision}")
-        view.approval?.let { approval ->
-            Text("Available transition: ${view.phase} → ${approval.destination}")
-            DefaultButton(onClick = { onApprove(approval) }) {
-                Text("Approve initial plan")
+        Text("Local missions")
+        DefaultButton(onClick = onRefresh, enabled = !busy) { Text("Refresh") }
+        message?.let { Text(it) }
+        if (missions.isEmpty() && !busy) Text("No missions found in .breed-operator/*/pilot.properties for this project.")
+        missions.forEach { mission ->
+            Text("Mission: ${mission.id}")
+            mission.error?.let { Text("Could not load mission: $it") }
+            mission.phase?.let { Text("Phase: $it") }
+            mission.revision?.let { Text("Revision: $it") }
+            if (mission.error == null) {
+                Text("Next step: ${mission.next}")
+                if (mission.approvalTarget != null) {
+                    val label = if (mission.phase == Phase.INITIAL_GATE) "Approve initial plan" else "Approve plan"
+                    DefaultButton(onClick = { onApprove(mission) }, enabled = !busy) { Text(label) }
+                }
+                Text("History")
+                if (mission.history.isEmpty()) Text("No events yet.")
+                mission.history.forEach { Text(it) }
             }
-        }
-        Text("Observed history")
-        view.history.forEach { entry ->
-            val action = when (entry.event.command) {
-                is Command.Propose -> "Plan proposed"
-                is Command.Approve -> "Plan approved"
-                else -> entry.event.id
-            }
-            Text("$action · ${entry.from} → ${entry.to}")
         }
     }
 }

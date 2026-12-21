@@ -2,10 +2,11 @@
     <id>org.evoleq.breed.lab</id>
     <name>Breed Lab</name>
     <vendor>Evoleq</vendor>
-    <description>Explore a synthetic Breed mission and approve its initial plan.</description>
+    <description>Inspect local Breed missions and approve their initial and shared plans.</description>
     <depends>com.intellij.modules.platform</depends>
     <dependencies>
         <module name="intellij.libraries.compose.foundation.desktop"/>
+        <module name="intellij.libraries.compose.runtime.desktop"/>
         <module name="intellij.platform.jewel.foundation"/>
         <module name="intellij.platform.jewel.ui"/>
         <module name="intellij.platform.jewel.ideLafBridge"/>
