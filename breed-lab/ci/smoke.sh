@@ -123,15 +123,19 @@ accept_agreement() {
 
 trust_project_point() {
   local image=$1 tsv=$2 parent=$3
-  agreement_point "$tsv" "^trust and open project 'project'[?]$" > /dev/null || return 1
-  agreement_point "$tsv" "^trust all projects in '$parent' folder$" > /dev/null || return 1
-  agreement_point "$tsv" '^preview in safe mode$' > /dev/null || return 1
+  # Match the exact fixture and parent names even when OCR changes the quotes
+  # or reads the warning icon and "Trust and" as "A. Tustand".
+  agreement_point "$tsv" "^(trust and|a[.] tustand) open project ['‘]project['’][?]$" > /dev/null || return 1
+  agreement_point "$tsv" "^trust all projects in ['‘]$parent['’] folder$" > /dev/null || return 1
   # The observed layout has the parent-folder checkbox unchecked. Require
   # that appearance and keep the click inside the single-project button.
   [[ $(convert "$image" -format '%wx%h %[pixel:p{73,127}] %[pixel:p{272,156}]' info:) == \
     '639x203 srgb(43,45,48) srgb(54,117,240)' ]] || return 1
   local point x y
-  point=$(agreement_point "$tsv" '^trust project$') || return 1
+  # OCR can put both buttons and a stray vertical bar on one line. Require
+  # the complete labels within their separate button regions.
+  point=$(agreement_point <(awk -F '\t' '$1 == 5 && $7 >= 220 && $7 + $9 <= 331 && $8 >= 148 && $8 + $10 <= 188' "$tsv") '^trust project$') || return 1
+  agreement_point <(awk -F '\t' '$1 == 5 && $7 >= 342 && $7 + $9 <= 507 && $8 >= 148 && $8 + $10 <= 188' "$tsv") '^preview in safe mode$' > /dev/null || return 1
   read -r x y <<< "$point"
   (( x >= 220 && x <= 330 && y >= 153 && y <= 181 )) || return 1
   printf '%s %s\n' "$x" "$y"
