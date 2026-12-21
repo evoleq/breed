@@ -1,5 +1,7 @@
 package org.evoleq.breed.lab.ui
 
+import org.evoleq.breed.lab.GraphConnection
+import org.evoleq.breed.lab.graphRoutes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,10 +62,6 @@ internal fun DemoPanel() {
 @Composable
 private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approval) -> Unit) {
     var selected by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var zoom by remember { mutableStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
-    val ink = JewelTheme.globalColors.text.normal
-
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Synthetic demo · ${graph.phase} · Revision: ${graph.revision}")
         val next = graph.components.firstOrNull { it.id == graph.next }?.label
@@ -76,64 +74,10 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
             if (!humanSelected) Text("Select the human gate to approve")
         }
         feedback?.let { Text(it) }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            DefaultButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(3f) }) { Text("+") }
-            DefaultButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(.5f) }) { Text("−") }
-            DefaultButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("Fit") }
-        }
-
         val nodes = demoNodes(graph)
-        BoxWithConstraints(
-            Modifier.fillMaxWidth().weight(1f).clipToBounds().border(1.dp, ink)
-                .pointerInput(Unit) {
-                    detectDragGestures { change, amount -> change.consume(); pan += amount }
-                }
-        ) {
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val dx = with(density) { pan.x.toDp() }
-            val dy = with(density) { pan.y.toDp() }
-            val spacing = maxHeight / nodes.size.coerceAtLeast(1)
-            val positions = nodes.associate { node ->
-                node.id to (maxHeight / 2 + (maxHeight * node.center - maxHeight / 2) * zoom + dy)
-            }
-            val center = maxWidth / 2 + dx
-            val boxHeight = minOf(32.dp, spacing / 2 * zoom)
-            val arrowX = center - maxWidth * .30f
-            Canvas(Modifier.matchParentSize()) {
-                for (edge in graph.edges) {
-                    val start = positions.getValue(edge.link.from).toPx() + boxHeight.toPx() / 2
-                    val end = positions.getValue(edge.link.to).toPx() - boxHeight.toPx() / 2
-                    val x = arrowX.toPx()
-                    drawLine(ink, Offset(x, start), Offset(x, end), 2.dp.toPx(),
-                        pathEffect = if (edge.event == null) PathEffect.dashPathEffect(floatArrayOf(6f, 5f)) else null)
-                    drawLine(ink, Offset(x - 5.dp.toPx(), end - 5.dp.toPx()), Offset(x, end))
-                    drawLine(ink, Offset(x + 5.dp.toPx(), end - 5.dp.toPx()), Offset(x, end))
-                }
-            }
-            for (node in nodes) {
-                val key = true to node.id
-                Box(
-                    Modifier.offset(center - maxWidth / 3, positions.getValue(node.id) - boxHeight / 2)
-                        .width(maxWidth * (2f / 3f)).height(boxHeight)
-                        .border(if (selected == key) 2.dp else 1.dp, ink)
-                        .clickable { selected = key },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(node.label)
-                }
-            }
-            for (edge in graph.edges) {
-                val key = false to edge.link.id
-                val y = (positions.getValue(edge.link.from) + positions.getValue(edge.link.to)) / 2
-                val status = demoEdgeStatus(edge)
-                Text(
-                    if (selected == key) "[$status]" else status,
-                    Modifier.offset(arrowX + 12.dp, y - 10.dp)
-                        .widthIn(max = (maxWidth * .80f - 16.dp).coerceAtLeast(0.dp))
-                        .clickable { selected = key }
-                )
-            }
-        }
+        ComponentGraph(nodes, graph.edges.map {
+            GraphConnection(it.link.id, it.link.from, it.link.to, demoEdgeStatus(it), it.event == null, showEndpoints = false)
+        }, selected, { selected = it }, Modifier.weight(1f))
 
         Column(Modifier.fillMaxWidth().heightIn(max = 125.dp).verticalScroll(rememberScrollState())) {
             val component = graph.components.firstOrNull { selected == (true to it.id) }
@@ -156,6 +100,88 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
             if (component != null || edge != null) {
                 graph.plan?.let { Text(it) }
                 graph.target?.let { Text("Target: $it") }
+            }
+        }
+    }
+}
+
+
+@Composable
+internal fun ComponentGraph(
+    nodes: List<DemoNode>,
+    edges: List<GraphConnection>,
+    selected: Pair<Boolean, String>?,
+    select: (Pair<Boolean, String>) -> Unit,
+    modifier: Modifier
+) {
+    var zoom by remember { mutableStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    val ink = JewelTheme.globalColors.text.normal
+
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        DefaultButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(3f) }) { Text("+") }
+        DefaultButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(.5f) }) { Text("−") }
+        DefaultButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("Fit") }
+    }
+
+    BoxWithConstraints(
+        modifier.fillMaxWidth().clipToBounds().border(1.dp, ink)
+            .pointerInput(Unit) {
+                detectDragGestures { change, amount -> change.consume(); pan += amount }
+            }
+    ) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val dx = with(density) { pan.x.toDp() }
+        val dy = with(density) { pan.y.toDp() }
+        val spacing = maxHeight / nodes.size.coerceAtLeast(1)
+        val positions = nodes.associate { node ->
+            node.id to (maxHeight / 2 + (maxHeight * node.center - maxHeight / 2) * zoom + dy)
+        }
+        val center = maxWidth / 2 + dx
+        val boxHeight = minOf(32.dp, spacing / 2 * zoom)
+        val nodeLeft = center - maxWidth / 4
+        val routes = graphRoutes(edges)
+        Canvas(Modifier.matchParentSize()) {
+            edges.forEachIndexed { index, edge ->
+                val key = false to edge.id
+                val route = routes[index]
+                val lane = nodeLeft - maxWidth * .22f * route.lane
+                val start = (positions.getValue(edge.from) + boxHeight * route.fromPort).toPx()
+                val end = (positions.getValue(edge.to) + boxHeight * route.toPort).toPx()
+                val x = lane.toPx()
+                val port = nodeLeft.toPx()
+                val stroke = if (key == selected) 3.dp.toPx() else 1.dp.toPx()
+                val dash = if (edge.possible) PathEffect.dashPathEffect(floatArrayOf(6f, 5f)) else null
+                drawLine(ink, Offset(port, start), Offset(x, start), stroke, pathEffect = dash)
+                drawLine(ink, Offset(x, start), Offset(x, end), stroke, pathEffect = dash)
+                drawLine(ink, Offset(x, end), Offset(port, end), stroke, pathEffect = dash)
+                val arrow = minOf(5.dp.toPx(), (port - x) / 2)
+                drawLine(ink, Offset(port - arrow, end - arrow), Offset(port, end), stroke)
+                drawLine(ink, Offset(port - arrow, end + arrow), Offset(port, end), stroke)
+            }
+        }
+        for (node in nodes) {
+            val key = true to node.id
+            Box(
+                Modifier.offset(nodeLeft, positions.getValue(node.id) - boxHeight / 2)
+                    .width(maxWidth / 2).height(boxHeight)
+                    .border(if (selected == key) 2.dp else 1.dp, ink)
+                    .clickable { select(key) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(node.label)
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().heightIn(max = 80.dp).verticalScroll(rememberScrollState())) {
+        for (edge in edges) {
+            val key = false to edge.id
+            Row(
+                Modifier.fillMaxWidth().border(if (selected == key) 2.dp else 1.dp, ink)
+                    .clickable { select(key) }.padding(horizontal = 4.dp)
+            ) {
+                Text(if (selected == key) "[${edge.label}]" else edge.label)
+                if (edge.showEndpoints) Text(" · ${edge.from} → ${edge.to}")
             }
         }
     }
