@@ -53,6 +53,26 @@ This sketch shows revision 1. The solid arrow is an observed handoff. The dashed
 
 004 needs only the projection seam. Real mission access, general configuration editors, dynamic role execution, a public DSL and orchestration are separate work.
 
+## Mission 005 • Closed missions and history on demand
+
+The default graph answers what needs attention now. Show the current component, the last relevant handoff, the next action and any unresolved blocker or uncertain effect. A repeated edge may show a count. Selecting it reveals individual events and revisions. Offer the full timeline and replay on demand. Collapsing history must never hide an outstanding decision or discard evidence.
+
+### Historical examples for the first read-only check
+
+| Lab mission | Catalog view | Recorded result | Revision |
+| --- | --- | --- | --- |
+| 001 | Closed | HALTED | 19 |
+| 002 | Closed | HALTED | 58 |
+| 003 | Closed | DONE | 13 |
+
+**Closed** groups terminal runs in the UI. Keep the actual outcome and reason visible, including any accepted risk or unresolved effect. Selecting a closed run opens a summary with evidence and the last confirmed handoff. No approval, retry, resume or agent dispatch is available in this view. These examples describe expected projections of authorized local records. Use synthetic equivalents in CI.
+
+### Follow-up proposals
+
+- **Archive.** Start with a reversible catalog filter. Keep archived runs searchable by mission, outcome and date where recorded. Retrieving a run restores visibility and read-only replay at the same revision. It never resumes execution. Keep the entire journal, definition provenance and evidence references intact. Decide separately whether storage migration or automatic retention rules are needed.
+- **Retrospective.** Let authorized people append interviews, ratings and notes separately from the execution journal, keyed to the run and reviewed revision with author, date and questionnaire version. Use the [existing interview guide](experiments/first-self-hosted-trial.md#human-interview-after-the-experiment) with open questions before optional ratings. Preserve corrections and distinguish human feedback from inferred observations.
+- **Comparison.** Compare selected runs side by side using outcome, human interventions, verification, effort and available [usage data](usage-accounting.md). Show coverage, missing values and differences in task scope. A continuation and its predecessor are related observations, not independent trials. Keep ratings by dimension and avoid an aggregate quality score.
+
 ## How the parts fit together
 
 - **Definition.** A process describes functional components and their connections. Services, tools, human gates, verifiers, filters, transformations and whole sub-processes can be nodes. Distinguish role responsibilities, the agents assigned to them and the services they provide. Directed edges can represent communication, data flow, control or dependencies. A composite can expose its own graph on expansion.
