@@ -394,3 +394,36 @@ xdotool mousemove --window "$window" "$((panel_x + panel_click_x))" "$panel_clic
 xdotool click 1
 wait_for_lab_panel final-phase implementor_plan '^approved$'
 [[ -s $project/.breed-operator/lab-smoke/runtime/mission.bin ]]
+
+# Exercise the separate synthetic graph in the installed plugin.
+wait_for_demo() {
+  local name=$1 required=$2 forbidden=${3:-} deadline=$((SECONDS + 90))
+  until (( SECONDS >= deadline )); do
+    [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+    capture_window "$window" "$name"
+    if demo_point=$(agreement_point "$evidence/$name.tsv" "$required") &&
+      { [[ -z $forbidden ]] || ! agreement_point "$evidence/$name.tsv" "$forbidden" >/dev/null; }; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Timed out verifying $name; see $name.png and $name.tsv." >&2
+  return 1
+}
+
+click_demo_point() {
+  local x y
+  read -r x y <<< "$demo_point"
+  [[ $(xdotool getactivewindow) == "$window" ]]
+  xdotool mousemove --window "$window" "$x" "$y" click 1
+}
+
+wait_for_demo demo-tab '^synthetic demo$'
+click_demo_point
+wait_for_demo demo-before '^approve demo plan$'
+grep -Ei 'initial.gate' "$evidence/demo-before.tsv"
+printf '%s\n' 'Opened Synthetic Demo at INITIAL_GATE; clicked Approve demo plan.' > "$evidence/demo-trace.txt"
+click_demo_point
+wait_for_demo demo-after '^next responsibility: implementor$' '^approve demo plan$'
+grep -Ei 'implementor.plan' "$evidence/demo-after.tsv"
+printf '%s\n' 'Observed IMPLEMENTOR_PLAN and next responsibility Implementor; approval button absent.' >> "$evidence/demo-trace.txt"

@@ -10,6 +10,7 @@ import com.intellij.openapi.wm.ToolWindowFactory
 import org.evoleq.breed.lab.LocalMission
 import org.evoleq.breed.lab.LocalMissions
 import org.evoleq.breed.lab.ui.MissionPanel
+import org.evoleq.breed.lab.ui.DemoPanel
 import org.jetbrains.jewel.bridge.addComposeTab
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import java.nio.file.Path
@@ -42,6 +43,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         toolWindow.addComposeTab("Mission") {
             MissionPanel(missions, message, busy, { run { null } }, { card -> run { local!!.approve(card) } })
         }
+        toolWindow.addComposeTab("Synthetic Demo") { DemoPanel() }
         run { null }
     }
 }

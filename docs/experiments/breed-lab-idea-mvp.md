@@ -46,7 +46,42 @@ Record observable elapsed/active time separately, human interventions by categor
 
 This document is the human/ChatGPT mission brief, not output from a Breed reviewer. No role has been dispatched by creating it. The main baseline has verified CI; release-specific publication workflows have succeeded, but Lab-specific CI, distribution and IDEA compatibility are not yet established. Record the actual mission preflight, reviewer plan, human approval and implementation evidence separately.
 
-## Breed Lab usage and verification
+## Verify the installed plugin and synthetic graph
+
+Use IDEA Ultimate 2026.3.0.1 (build 263.7307.353), JDK 21 and Gradle 8.14.3.
+Run the commands in [Verify Breed Lab](../../.github/workflows/verify-lab.yml)
+from the candidate checkout. The workflow builds and verifies the plugin,
+records the ZIP checksum, and runs the installed smoke under Xvfb and Openbox.
+Record checkout SHA, workflow run and attempt, and ZIP checksum. Record Kotlin
+`gradle check` and Lean `lake build` (from `formalization-lean`) separately
+for the same SHA. Lab run 50794732097 belongs to the pinned baseline.
+
+For visual checks, verify the ZIP against `SHA256SUMS`, install it from disk
+in a fresh IDEA profile and open a disposable project. Open **Breed Lab →
+Synthetic Demo**. At revision 1 select Reviewer, then select the observed plan
+proposal and the possible responsibility transfer by their status labels.
+Check the plan and target in the inspector and the proposal event details.
+Zoom with + and −, drag the graph, and use Fit to restore its framing.
+Repeat the inspection at a narrow Tool Window width with light and dark IDE
+themes. Capture the graph before approval. Click **Approve demo plan** and
+verify revision 2, the observed transfer, the next responsibility on
+Implementor and the absence of the approval control. Select the transfer to
+inspect the accepted event and capture the resulting graph. Attach the
+screenshots and record each interaction and its result. Use synthetic data
+for the graph and the existing disposable fixture for the local Mission smoke.
+
+### Implementation checks
+
+The initial Gradle test attempt stopped before compilation because the
+sandbox blocked the Gradle daemon socket. The available system Gradle was
+8.10.2. A direct Kotlin 2.3.20 compilation of `DemoGraphTest` against the
+kernel and fixture without the projector failed on unresolved `projectDemo`.
+With the projector included, JUnit 4.13.2 ran the two graph and three fixture
+tests successfully. The Compose panel also compiled directly against the
+cached Ultimate libraries with the Kotlin Compose compiler and JVM target 21.
+The Gradle, installed ZIP and visual checks above require a separate run.
+
+### Historical Community fixture instructions
 
 Run the executable fixture scenarios with Gradle 8.14.3 and JDK 21.
 
