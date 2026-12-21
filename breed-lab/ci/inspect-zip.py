@@ -22,6 +22,17 @@ with ZipFile(zip_path) as archive:
     assert f"breed-lab/lib/core-{descriptor.findtext('version')}.jar" in jars
 
 assert descriptor.findtext("id") == "org.evoleq.breed.lab"
+# Gradle bundledModule entries supply compilation dependencies. The installed IDE
+# uses this descriptor to grant the plugin access to the bundled classloaders.
+modules = {module.attrib["name"] for module in descriptor.findall("dependencies/module")}
+for module in (
+    "intellij.libraries.compose.foundation.desktop",
+    "intellij.platform.jewel.foundation",
+    "intellij.platform.jewel.ui",
+    "intellij.platform.jewel.ideLafBridge",
+):
+    assert module in modules, f"Missing runtime module dependency: {module}"
+    assert (ide / "lib/modules" / f"{module}.jar").is_file(), f"Missing IDE module: {module}"
 bounds = descriptor.find("idea-version").attrib
 assert bounds["since-build"] == bounds["until-build"] == product["buildNumber"]
 delivery.mkdir(parents=True, exist_ok=True)
