@@ -6,6 +6,7 @@ delivery=$(realpath "$2")
 evidence=$(realpath -m breed-lab/build/smoke-evidence)
 mkdir -p "$evidence"
 sandbox=$(mktemp -d)
+project="$sandbox/breed-lab-smoke/project"
 pid=
 cleanup() {
   xwininfo -root -tree > "$evidence/windows.log" 2>&1 || true
@@ -14,9 +15,9 @@ cleanup() {
   if [[ -f $sandbox/log/idea.log ]]; then cp "$sandbox/log/idea.log" "$evidence/"; fi
 }
 trap cleanup EXIT
-mkdir -p "$sandbox"/{config,plugins,project,home,data,cache}
-mkdir -p "$sandbox/project/.idea"
-printf 'Breed Lab smoke project\n' > "$sandbox/project/lab-smoke-fixture.txt"
+mkdir -p "$sandbox"/{config,plugins,home,data,cache}
+mkdir -p "$project/.idea"
+printf 'Breed Lab smoke project\n' > "$project/lab-smoke-fixture.txt"
 zips=("$delivery"/*.zip)
 [[ ${#zips[@]} == 1 && -f ${zips[0]} ]]
 expected=$(cat "$delivery/SHA256SUMS")
@@ -36,7 +37,7 @@ printf '%s\n' '-Djb.consents.confirmation.enabled=false' '-Dide.no.platform.upda
 printf '%s\n' "-Duser.home=$sandbox/home" '-Duser.language=en' '-Duser.country=US' >> "$sandbox/idea.vmoptions"
 HOME="$sandbox/home" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" XDG_CACHE_HOME="$sandbox/cache" \
   IDEA_PROPERTIES="$sandbox/idea.properties" IDEA_VM_OPTIONS="$sandbox/idea.vmoptions" \
-  "$ide/bin/idea.sh" "$sandbox/project" "$sandbox/project/lab-smoke-fixture.txt" > "$evidence/launcher.log" 2>&1 &
+  "$ide/bin/idea.sh" "$project" "$project/lab-smoke-fixture.txt" > "$evidence/launcher.log" 2>&1 &
 pid=$!
 
 wait_for() {
@@ -74,7 +75,7 @@ agreement_point() {
     }' "$1"
 }
 
-capture_agreement() {
+capture_window() {
   import -window "$1" "$evidence/$2.png"
   tesseract "$evidence/$2.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$2.tsv"
 }
@@ -101,7 +102,7 @@ accept_agreement() {
   local dialog=$1 point x y
   xprop -id "$dialog" WM_CLASS | grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' > /dev/null
   timeout 15 xdotool windowactivate --sync "$dialog"
-  capture_agreement "$dialog" agreement
+  capture_window "$dialog" agreement
   # Tesseract can split off TERMS and read the leading J as Y.
   agreement_point "$evidence/agreement.tsv" '^[jy]etbrains community edition( terms)?$' > /dev/null
   # The second uppercase I can be read as a vertical bar.
@@ -111,7 +112,7 @@ accept_agreement() {
   xdotool mousemove --window "$dialog" "$x" "$y" click 1
 
   sleep 1
-  capture_agreement "$dialog" agreement-checked
+  capture_window "$dialog" agreement-checked
   if ! point=$(agreement_point "$evidence/agreement-checked.tsv" '^continue$'); then
     point=$(checked_agreement_continue_point)
   fi
@@ -120,10 +121,44 @@ accept_agreement() {
   xdotool mousemove --window "$dialog" "$x" "$y" click 1
 }
 
+trust_project_point() {
+  local image=$1 tsv=$2 parent=$3
+  agreement_point "$tsv" "^trust and open project 'project'[?]$" > /dev/null || return 1
+  agreement_point "$tsv" "^trust all projects in '$parent' folder$" > /dev/null || return 1
+  agreement_point "$tsv" '^preview in safe mode$' > /dev/null || return 1
+  # The observed layout has the parent-folder checkbox unchecked. Require
+  # that appearance and keep the click inside the single-project button.
+  [[ $(convert "$image" -format '%wx%h %[pixel:p{73,127}] %[pixel:p{272,156}]' info:) == \
+    '639x203 srgb(43,45,48) srgb(54,117,240)' ]] || return 1
+  local point x y
+  point=$(agreement_point "$tsv" '^trust project$') || return 1
+  read -r x y <<< "$point"
+  (( x >= 220 && x <= 330 && y >= 153 && y <= 181 )) || return 1
+  printf '%s %s\n' "$x" "$y"
+}
+
+trust_smoke_project() {
+  local dialog=$1 point x y
+  xprop -id "$dialog" WM_CLASS _NET_WM_PID _NET_WM_WINDOW_TYPE > "$evidence/trust-window.log"
+  capture_window "$dialog" trust
+  grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' "$evidence/trust-window.log" > /dev/null
+  grep -Fx "_NET_WM_PID(CARDINAL) = $pid" "$evidence/trust-window.log" > /dev/null
+  [[ $(realpath "$project") == "$project" && -f $project/lab-smoke-fixture.txt ]]
+  if ! point=$(trust_project_point "$evidence/trust.png" "$evidence/trust.tsv" breed-lab-smoke); then
+    echo "Unrecognized IDEA fixture trust controls. See trust.png and trust.tsv." >&2
+    return 1
+  fi
+  read -r x y <<< "$point"
+  xdotool mousemove --window "$dialog" "$x" "$y"
+  [[ $(xdotool getactivewindow) == "$dialog" ]]
+  xdotool click 1
+}
+
 # IDEA's title can start with the open file or project, depending on UI settings.
 deadline=$((SECONDS + 180))
 window=
 agreement=
+trust=
 until (( SECONDS >= deadline )); do
   if ! kill -0 "$pid" 2>/dev/null; then
     echo "IDE exited before opening the smoke project" >&2
@@ -142,6 +177,20 @@ until (( SECONDS >= deadline )); do
         exit 1
       fi
       accept_agreement "$agreement"
+    fi
+    sleep 2
+    continue
+  fi
+  # IDEA renders the trust prompt as a client with a single-space title.
+  dialogs=$(xdotool search --onlyvisible --all --class '^jetbrains-idea-ce$' --name '^ $' || true)
+  if [[ -n $dialogs ]]; then
+    if [[ $dialogs == *$'\n'* || ( -n $trust && $dialogs != "$trust" ) ]]; then
+      echo "Ambiguous IDEA fixture trust window" >&2
+      exit 1
+    fi
+    if [[ -z $trust && $(xdotool getactivewindow) == "$dialogs" ]]; then
+      trust_smoke_project "$dialogs"
+      trust=$dialogs
     fi
     sleep 2
     continue
