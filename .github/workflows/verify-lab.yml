@@ -1,0 +1,62 @@
+name: Verify Breed Lab
+on:
+  push:
+    paths:
+      - 'breed-lab/**'
+      - 'core/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'buildSrc/**'
+      - '.github/workflows/verify-lab.yml'
+  pull_request:
+    paths:
+      - 'breed-lab/**'
+      - 'core/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'buildSrc/**'
+      - '.github/workflows/verify-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+          cache-disabled: true
+      - name: Headless tests and plugin verification
+        run: |
+          gradle --no-daemon :breed-lab:test :breed-lab:buildPlugin :breed-lab:verifyPluginStructure :breed-lab:verifyPlugin :breed-lab:recordLabIde --console=plain
+      - name: Inspect ZIP and record provenance
+        run: |
+          python3 breed-lab/ci/inspect-zip.py breed-lab/build/distributions/*.zip "$(cat breed-lab/build/lab-ide-path.txt)" breed-lab/build/delivery
+          gradle --version > breed-lab/build/delivery/gradle.txt
+          java -version 2> breed-lab/build/delivery/java.txt
+      - name: Install ZIP and exercise the real IDE
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdotool imagemagick tesseract-ocr
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash breed-lab/ci/smoke.sh "$(cat breed-lab/build/lab-ide-path.txt)" breed-lab/build/delivery
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: breed-lab-evidence-${{ github.sha }}
+          path: |
+            breed-lab/build/reports/
+            breed-lab/build/smoke-evidence/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breed-lab-${{ github.sha }}
+          path: breed-lab/build/delivery/
+          if-no-files-found: error

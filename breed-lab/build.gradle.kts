@@ -27,11 +27,19 @@ dependencies {
 intellijPlatform {
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = "251.27812.49"
-            untilBuild = "251.27812.49"
+            sinceBuild = "251.27812.12"
+            untilBuild = "251.27812.12"
         }
     }
     pluginVerification {
         ides { ide(org.jetbrains.intellij.platform.gradle.IntelliJPlatformType.IntellijIdeaCommunity, "2025.1.4") }
     }
+}
+
+tasks.register("recordLabIde") {
+    val platform = intellijPlatform.platformPath
+    val manifest = layout.buildDirectory.file("lab-ide-path.txt")
+    inputs.dir(platform)
+    outputs.file(manifest)
+    doLast { manifest.get().asFile.writeText(platform.toString() + "\n") }
 }

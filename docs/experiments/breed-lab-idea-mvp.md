@@ -45,3 +45,50 @@ Record observable elapsed/active time separately, human interventions by categor
 ## Bootstrap status
 
 This document is the human/ChatGPT mission brief, not output from a Breed reviewer. No role has been dispatched by creating it. The main baseline has verified CI; release-specific publication workflows have succeeded, but Lab-specific CI, distribution and IDEA compatibility are not yet established. Record the actual mission preflight, reviewer plan, human approval and implementation evidence separately.
+
+## Breed Lab usage and verification
+
+Run the executable fixture scenarios with Gradle 8.14.3 and JDK 21.
+
+```sh
+gradle :breed-lab:test
+```
+
+The fixture starts at `INITIAL_GATE` after a scripted reviewer proposal. The
+kernel evaluates the available approval edge. The approval button submits
+the displayed target and revision through the fixture, and replay of the
+accepted journal supplies the observed history. Each Tool Window owns an
+ephemeral fixture. A live adapter would require authenticated participants
+and the transactional `Runner.human` boundary. The projection uses plain Kotlin.
+
+Download the `breed-lab-<commit>` artifact from a successful Verify Breed Lab
+run. Check `SHA256SUMS`, then use IDEA **Settings → Plugins → Install Plugin
+from Disk** to install the ZIP. Restart, open a project, and select **Breed
+Lab** from the Tool Window bar. Confirm `INITIAL_GATE`, click **Approve initial
+plan**, and look for `IMPLEMENTOR_PLAN` and **Plan approved** in observed history.
+
+The Linux Community distribution resolved by Gradle for IDEA 2025.1.4 reports
+`IC-251.27812.12` in its product metadata. The ZIP compatibility bounds follow
+that actual build. The local operator run on commit `80b3513` passed headless
+tests, ZIP build and plugin verification with Gradle 8.10.2 and JDK 21. Its
+verifier found deprecated, experimental and internal usages in generated
+`ToolWindowFactory` default-method bridges. The exact IDE pin and graphical
+smoke limit the compatibility claim. Initial failing assertions were not
+recorded. Pinned CI verification and graphical installation results are pending.
+
+The Lab workflow records the checked-out SHA, Gradle and Java versions, IDE
+runtime, bundled UI module inventory, ZIP files and checksum. Its Linux smoke
+extracts the same ZIP into a fresh user plugin directory and drives the rendered
+IDE under Xvfb with mouse/keyboard input and bounded screenshot checks.
+To reproduce it, run the workflow's Gradle tasks, ZIP inspection and smoke
+commands on Linux with the listed desktop packages. Inspect the screenshots,
+launcher log and IDE log in the evidence artifact if a check times out.
+
+Issue #18 owns a future independent `lab-v…` release. Confirm plugin ID and vendor
+ownership, complete the first Marketplace submission and configure protected
+Marketplace token and signing credentials. Require a separate human publication
+gate, a reviewed SHA with green Lab and relevant core checks, immutable versioned
+ZIPs, verified checksums and signatures, repeat-safe release reconciliation and
+remote readback. Audit redistribution rights, licenses and notices against the
+actual ZIP before distribution. The Lab workflow uses read-only permissions and
+requires no publication credentials.
