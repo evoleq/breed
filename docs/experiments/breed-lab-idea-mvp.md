@@ -46,7 +46,81 @@ Record observable elapsed/active time separately, human interventions by categor
 
 This document is the human/ChatGPT mission brief, not output from a Breed reviewer. No role has been dispatched by creating it. The main baseline has verified CI; release-specific publication workflows have succeeded, but Lab-specific CI, distribution and IDEA compatibility are not yet established. Record the actual mission preflight, reviewer plan, human approval and implementation evidence separately.
 
-## Breed Lab usage and verification
+## Verify the installed plugin and synthetic graph
+
+Use IDEA Ultimate 2026.3.0.1 (build 263.7307.353), JDK 21 and Gradle 8.14.3.
+Run the commands in [Verify Breed Lab](../../.github/workflows/verify-lab.yml)
+from the candidate checkout. The workflow builds and verifies the plugin,
+records the ZIP checksum, and runs the installed smoke under Xvfb and Openbox.
+Record checkout SHA, workflow run and attempt, and ZIP checksum. Record Kotlin
+`gradle check` and Lean `lake build` (from `formalization-lean`) separately
+for the same SHA. Lab run 50794732097 belongs to the pinned baseline.
+
+For visual checks, verify the ZIP against `SHA256SUMS`, install it from disk
+in a fresh IDEA profile and open a disposable project. Open **Breed Lab →
+Synthetic Demo**. At revision 1 select Reviewer, then select the observed plan
+proposal and the possible responsibility transfer by their status labels.
+Check the plan and target in the inspector and the proposal event details.
+Verify **Approve demo plan** stays visible and disabled while inspecting nodes
+and edges. Select **Human interaction** to enable it.
+Zoom with + and −, drag the graph, and use Fit to restore its framing.
+Repeat the inspection at a narrow Tool Window width with light and dark IDE
+themes. Capture the graph before approval. With **Human interaction** selected,
+check its role and target in the inspector. Click **Approve demo plan** and
+verify revision 2, the observed transfer, the next responsibility on
+Implementor and the absence of the approval control. Select the transfer to
+inspect the accepted event and capture the resulting graph. Attach the
+screenshots and record each interaction and its result. Use synthetic data
+for the graph and the existing disposable fixture for the local Mission smoke.
+
+### Implementation checks
+
+The initial Gradle test attempt stopped before compilation because the
+sandbox blocked the Gradle daemon socket. The available system Gradle was
+8.10.2. A direct Kotlin 2.3.20 compilation of `DemoGraphTest` against the
+kernel and fixture without the projector failed on unresolved `projectDemo`.
+With the projector included, JUnit 4.13.2 ran the two graph and three fixture
+tests successfully. The Compose panel also compiled directly against the
+cached Ultimate libraries with the Kotlin Compose compiler and JVM target 21.
+The Gradle, installed ZIP and visual checks above require a separate run.
+
+### Follow-up on Lab run 50812074024, attempt 1
+
+The installed smoke reached the persisted approval and selected the synthetic
+proposal. IDE notifications covered the inspector and truncated the event and
+target in OCR. The smoke now disables notification balloons in its temporary
+profile. It saves the original client capture and reads separate, enlarged
+crops for the tab header, graph and inspector. Click coordinates are converted
+back to the focused client window. The graph places edge labels to the right
+of the arrow with a fixed gap.
+
+To isolate OCR from IDE startup, run the smoke's `demo_words` function on saved
+client PNGs, then use `agreement_point` on its TSV. With Tesseract 5.3.4, the
+prior CI tab and initial graph captures produced unique tab and proposal
+matches. A clean local proposal screenshot produced exact inspector matches
+for `Connection: Plan proposal`, `Event: reviewer-plan` and
+`Target: reviewer-plan`. The covered CI screenshot still failed the exact
+target match. Shell syntax and whitespace checks passed. Repeat the installed
+smoke to verify notification suppression on the pinned Ultimate build and
+repeat the narrow light/dark checks to verify the new spacing.
+
+### Follow-up on Lab run 50808626943, attempt 1
+
+The installed smoke reached the persisted Mission approval at revision 2.
+It stopped before opening the synthetic graph because the tab OCR included a
+leading curly quote. The follow-up bounds tab recognition to the Lab header,
+requires a unique match, and checks focused-window selection, the inspector
+and the transition before recording each interaction group in the trace.
+
+With the new renderer-data test and the previous panel source, direct Kotlin
+compilation failed on the missing `demoNodes` entry point. With the new panel
+and the cached Ultimate libraries, direct Kotlin/Compose compilation and all
+six graph and fixture JUnit tests passed. The renderer-data test checks the
+labels, placements and parent data consumed by the Compose panel. Installed
+painting, inspector interactions, zoom, drag, Fit and the narrow theme views
+require the separate GUI run and visual checks above.
+
+### Historical Community fixture instructions
 
 Run the executable fixture scenarios with Gradle 8.14.3 and JDK 21.
 
@@ -130,3 +204,50 @@ SHA and record its run attempt and artifact ID. Download the delivery artifact,
 verify its `SHA256SUMS`, and repeat the local installation and approval example.
 Candidate graphical verification, dependency and ZIP redistribution evidence,
 and the downloaded-artifact local installation remain open.
+
+The graph labels are `Observed proposal` and `Possible transfer` at revision 1,
+and `Observed proposal` and `Observed transfer` at revision 2. The smoke selects
+these labels within the Lab panel and checks the connection name and event details
+in separate inspector lines. The renderer regression covers both labels at each
+revision. The operator reproduced the earlier mismatch at revision 1 by inspecting
+the label rule and its OCR expectation. For this correction, shell syntax and
+diff whitespace checks passed in the implementor workspace. Gradle and installed
+IDE verification require the operator environment and a fresh candidate SHA.
+
+### Approval control OCR after Lab run 50836349322, attempt 1
+
+The installed smoke reached the selected human gate, where the original OCR
+missed the visible approval label. To reproduce using a saved client PNG, set
+`evidence` to a scratch directory containing the PNG and load only the
+`demo_region`, `demo_words` and `agreement_point` functions from the smoke.
+Run `demo_words demo-selected action > action.tsv`, then run
+`agreement_point action.tsv '^approve demo plan$'`. For negative captures use
+their basename in `demo_words` and add `absent` to the matcher call. The action
+crop uses a 65% grayscale threshold before inversion and scaling. The regular
+panel OCR supplies the inspector and phase assertions.
+
+With Tesseract 5.3.4, the original TSV failed the exact match in both the CI
+and local selected-gate captures. The new action crop returned exactly one
+match in each, at client coordinates (954, 129) and (953, 127), respectively.
+It found no match in the five preceding captures from each run or in the wide
+revision-2 capture. Shell syntax and whitespace checks passed. The full
+installed smoke still needs to run on the committed correction.
+
+### Disabled approval OCR after Lab run 50846096779, attempt 1
+
+The 65% action threshold erased the disabled label at revision 1. The
+installed smoke uses a single-line crop over the button slot at 15% grayscale
+threshold and 300% scale for the disabled label. The enabled label retains
+the original action crop. The hint is read from regular panel OCR. Both action
+crops must report the label absent after approval.
+
+To replay the image checks, use the saved client PNGs with the functions
+described above. Run `demo_words <basename> muted-action > muted.tsv` and
+`agreement_point muted.tsv '^approve demo plan$'`. With Tesseract 5.3.4, the
+old action crop missed the disabled label in the local and CI captures. The
+new crop matched it at (954, 128) locally and (954, 129) in CI. It also matched
+the saved proposal selection, possible transfer selection and ineffective
+click captures. Both crops rejected the old ZIP capture without the button
+and the post-approval capture. The selected-human capture still matched the
+enabled label in the original action crop. These are capture replays. The
+installed smoke must run again on the committed correction.
