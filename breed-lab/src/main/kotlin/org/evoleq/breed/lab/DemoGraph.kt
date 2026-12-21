@@ -31,23 +31,26 @@ internal val demoComponents = listOf(
     DemoComponent("human", "Human interaction", Participant("fixture-human", Role.HUMAN)),
     DemoComponent("implementor", "Implementor", Participant("fixture-implementor", Role.IMPLEMENTOR))
 )
+private val demoParticipants = demoComponents.associate { it.id to requireNotNull(it.participant) }
 private val proposalLink = DemoLink("proposal", "reviewer", "human", "Plan proposal")
 private val approvalLink = DemoLink("approval", "human", "implementor", "Responsibility transfer")
 
 internal fun projectDemo(view: MissionView, components: List<DemoComponent> = demoComponents): DemoGraph {
     val byId = components.associateBy { it.id }
-    fun hasEndpoints(link: DemoLink) = link.from in byId && link.to in byId
+    fun hasMappedEndpoints(link: DemoLink) = listOf(link.from, link.to).all { id ->
+        byId[id]?.participant == demoParticipants.getValue(id)
+    }
     val proposal = view.history.firstOrNull {
         it.from == Phase.REVIEWER_PLAN && it.to == Phase.INITIAL_GATE &&
             it.event.participant == byId[proposalLink.from]?.participant && it.event.command is Command.Propose
-    }?.event?.takeIf { hasEndpoints(proposalLink) }
+    }?.event?.takeIf { hasMappedEndpoints(proposalLink) }
     val transfer = view.history.firstOrNull {
         proposal != null && it.from == Phase.INITIAL_GATE && it.to == Phase.IMPLEMENTOR_PLAN &&
             it.event.participant == byId[approvalLink.from]?.participant &&
             (it.event.command as? Command.Approve)?.targetId == proposal.id
-    }?.event?.takeIf { hasEndpoints(approvalLink) }
+    }?.event?.takeIf { hasMappedEndpoints(approvalLink) }
     val approval = view.approval?.takeIf {
-        proposal != null && it.targetId == proposal.id && hasEndpoints(approvalLink)
+        proposal != null && it.targetId == proposal.id && hasMappedEndpoints(approvalLink)
     }
     val edges = buildList {
         if (proposal != null) add(DemoEdge(proposalLink, proposal))

@@ -67,6 +67,25 @@ class DemoGraphTest {
     }
 
     @Test
+    fun unknownHumanMappingCannotExposeGraphConnectionsOrApproval() {
+        val fixture = MissionFixture()
+        val before = fixture.view()
+        assertIs<Transition.Applied>(fixture.approve(assertNotNull(before.approval)))
+        val after = fixture.view()
+        val human = demoComponents.single { it.id == "human" }
+        for (participant in listOf(null, assertNotNull(human.participant).copy(id = "other"))) {
+            val components = demoComponents.map { if (it.id == human.id) it.copy(participant = participant) else it }
+            for (view in listOf(before, after)) {
+                val graph = projectDemo(view, components)
+                assertEquals(components, graph.components)
+                assertTrue(graph.edges.isEmpty())
+                assertNull(graph.approval)
+                assertNull(graph.next)
+            }
+        }
+    }
+
+    @Test
     fun topologyLabelsAndNeutralComponentsDoNotDriveTransitions() {
         val view = MissionFixture().view()
         val renamed = demoComponents.map { it.copy(label = "Renamed") } +
