@@ -84,8 +84,10 @@ accept_agreement() {
   xprop -id "$dialog" WM_CLASS | grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' > /dev/null
   timeout 15 xdotool windowactivate --sync "$dialog"
   capture_agreement "$dialog" agreement
-  agreement_point "$evidence/agreement.tsv" '^jetbrains community edition( terms)?$' > /dev/null
-  point=$(agreement_point "$evidence/agreement.tsv" '^i confirm that i have read and accept the terms of this user agreement$')
+  # Tesseract can split off TERMS and read the leading J as Y.
+  agreement_point "$evidence/agreement.tsv" '^[jy]etbrains community edition( terms)?$' > /dev/null
+  # The second uppercase I can be read as a vertical bar.
+  point=$(agreement_point "$evidence/agreement.tsv" '^i confirm that [i|] have read and accept the terms of this user agreement$')
   read -r x y <<< "$point"
   [[ $(xdotool getactivewindow) == "$dialog" ]]
   xdotool mousemove --window "$dialog" "$x" "$y" click 1
