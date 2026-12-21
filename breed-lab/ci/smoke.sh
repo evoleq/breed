@@ -102,7 +102,13 @@ accept_agreement() {
   local dialog=$1 point x y
   xprop -id "$dialog" WM_CLASS | grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea-ce", "jetbrains-idea-ce"' > /dev/null
   timeout 15 xdotool windowactivate --sync "$dialog"
-  capture_window "$dialog" agreement
+  for ((attempt = 0; attempt < 15; attempt++)); do
+    capture_window "$dialog" agreement
+    if agreement_point "$evidence/agreement.tsv" '^[jy]etbrains community edition( terms)?$' > /dev/null; then
+      break
+    fi
+    sleep 1
+  done
   # Tesseract can split off TERMS and read the leading J as Y.
   agreement_point "$evidence/agreement.tsv" '^[jy]etbrains community edition( terms)?$' > /dev/null
   # The second uppercase I can be read as a vertical bar.
