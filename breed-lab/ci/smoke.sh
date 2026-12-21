@@ -83,15 +83,15 @@ capture_window() {
   tesseract "$evidence/$2.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$2.tsv"
 }
 
-# In the pinned IDEA dialog, OCR can read the entire enabled button as E=3.
+# In the pinned IDEA Ultimate dialog, OCR reads the enabled button as Ez.
 # Require its observed bounds and the checkbox and button color transitions.
 checked_agreement_continue_point() {
   local before=$evidence/agreement.png after=$evidence/agreement-checked.png
   local pixels='%wx%h %[pixel:p{35,366}] %[pixel:p{505,406}]'
-  [[ $(convert "$before" -format "$pixels" info:) == '598x435 srgb(43,45,48) srgb(43,45,48)' ]] || return 1
-  [[ $(convert "$after" -format "$pixels" info:) == '598x435 srgb(53,116,240) srgb(54,117,240)' ]] || return 1
+  [[ $(convert "$before" -format "$pixels" info:) == '598x435 srgb(43,45,48) srgb(25,26,28)' ]] || return 1
+  [[ $(convert "$after" -format "$pixels" info:) == '598x435 srgb(53,116,240) srgb(57,114,225)' ]] || return 1
   awk -F '\t' '
-    $1 == 5 && ($12 == "E=3" || $12 == "E=") {
+    $1 == 5 && $12 == "Ez" {
       count++
       if ($7 == 495 && $8 == 392 && $9 == 85 && $10 == 28) found = 1
     }
