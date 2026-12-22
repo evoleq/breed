@@ -18,6 +18,7 @@ import org.evoleq.breed.runner.output
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.SecureDirectoryStream
 import java.nio.file.StandardOpenOption.READ
@@ -38,7 +39,10 @@ internal data class LocalMission(
 )
 
 /** Local operator boundary. Reading a mission never dispatches an agent. */
-internal class LocalMissions(projectDirectory: Path) {
+internal class LocalMissions(
+    projectDirectory: Path,
+    private val onContentOpen: (Path) -> Unit = {}
+) {
     private val project = projectDirectory.toRealPath()
     private val directory = project.resolve(".breed-operator")
     private val owner = Participant("owner", Role.HUMAN)
@@ -109,7 +113,7 @@ internal class LocalMissions(projectDirectory: Path) {
             "Missing authorization for this project"
         }
         val source = folder.toAbsolutePath().normalize()
-        require(!source.startsWith(directory) && list().none { it.id == missionId }) {
+        require(!source.startsWith(directory) && missionId !in localMissionNames(directory)) {
             "External source conflicts with a project-local mission"
         }
         return capture(source, missionId, projectId, decode)
@@ -141,6 +145,9 @@ internal class LocalMissions(projectDirectory: Path) {
         return result
     }
 
+    private fun captureFile(source: Path, limit: Int): CapturedFile =
+        captureFile(source, limit, onContentOpen)
+
     private fun genesis(mission: String, projectId: String, contract: String) =
         Cooperation.start(mission, listOf(owner,
             Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
@@ -166,6 +173,46 @@ internal class LocalMissions(projectDirectory: Path) {
             Files.isRegularFile(runtime.resolve("mission.bin"), NOFOLLOW_LINKS) &&
             !Files.isSymbolicLink(runtime.resolve("mission.lock"))) { "Missing or unsafe mission state" }
         return genesis(mission, value("project"), value("verificationContract")) to runtime
+    }
+}
+
+/** External authorization needs directory eligibility only. */
+private fun localMissionNames(catalog: Path): Set<String> {
+    val path = localCapturePath(catalog)
+    val components = path.toList()
+    fun names(parent: SecureDirectoryStream<Path>, index: Int): Set<String> {
+        val name = components[index]
+        val view = parent.getFileAttributeView(name, BasicFileAttributeView::class.java, NOFOLLOW_LINKS)
+        val before = try {
+            view.readAttributes()
+        } catch (missing: NoSuchFileException) {
+            if (index == components.lastIndex) return emptySet()
+            throw missing
+        }
+        require(before.isDirectory) { "Invalid local mission catalog path" }
+        val key = requireNotNull(before.fileKey()) { "Local mission catalog identity unavailable" }
+        val result = parent.newDirectoryStream(name, NOFOLLOW_LINKS).use { directory ->
+            if (index < components.lastIndex) {
+                names(directory, index + 1)
+            } else {
+                buildSet {
+                    for (entry in directory) {
+                        val entryName = entry.fileName
+                        val attributes = directory.getFileAttributeView(
+                            entryName, BasicFileAttributeView::class.java, NOFOLLOW_LINKS
+                        ).readAttributes()
+                        if (attributes.isDirectory) add(entryName.toString())
+                        require(size <= 100) { "Too many local missions" }
+                    }
+                }
+            }
+        }
+        require(view.readAttributes().fileKey() == key) { "Local mission catalog changed" }
+        return result
+    }
+    return Files.newDirectoryStream(path.root).use {
+        require(it is SecureDirectoryStream<Path>) { "Secure local mission catalog access unavailable" }
+        names(it, 0)
     }
 }
 
@@ -202,7 +249,7 @@ private fun localCapturePath(source: Path): Path {
 }
 
 /** Resolve every component relative to an open directory, rejecting links at every step. */
-private fun captureFile(source: Path, limit: Int): CapturedFile {
+private fun captureFile(source: Path, limit: Int, onContentOpen: (Path) -> Unit): CapturedFile {
     val path = localCapturePath(source)
     val components = path.toList()
     fun read(directory: SecureDirectoryStream<Path>, index: Int, identities: List<Any>): CapturedFile {
@@ -213,6 +260,7 @@ private fun captureFile(source: Path, limit: Int): CapturedFile {
         val result = if (index == components.lastIndex) {
             require(before.isRegularFile && before.size() <= limit) { "Invalid mission source file" }
             val bytes = directory.newByteChannel(name, setOf(READ, NOFOLLOW_LINKS)).use {
+                onContentOpen(source)
                 Channels.newInputStream(it).readNBytes(limit + 1)
             }
             require(bytes.size.toLong() == before.size()) { "Mission source size changed" }

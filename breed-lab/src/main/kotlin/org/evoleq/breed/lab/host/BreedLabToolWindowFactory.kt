@@ -5,13 +5,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
+import com.intellij.ui.content.Content
 import org.evoleq.breed.lab.LocalMission
 import org.evoleq.breed.lab.LocalMissions
 import org.evoleq.breed.lab.ReplayProjection
@@ -37,28 +41,34 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         var busy by mutableStateOf(false)
         val basePath = project.basePath
         fun local() = LocalMissions(Path.of(requireNotNull(basePath)))
-        var replay by mutableStateOf<ReplayProjection?>(null)
+        var replay by mutableStateOf<LoadedReplay?>(null)
         var replayError by mutableStateOf<String?>(null)
         var selectedEvent by mutableStateOf<String?>(null)
         var reload by mutableStateOf<(() -> Unit)?>(null)
         var externalSource by mutableStateOf<Triple<String, String, String>?>(null)
-        var generation = 0L
-        var eventKey = ""
+        val contentManager = toolWindow.contentManager
+        var replayContent: Content? = null
+        fun replayIsValid() = !project.isDisposed && !contentManager.isDisposed &&
+            replayContent?.isValid == true
+        val requests = ReplayRequests(::replayIsValid)
+        var pending: java.util.concurrent.Future<*>? = null
         val preferences = PropertiesComponent.getInstance(project)
 
-        fun inspect(key: String, load: (LocalMissions) -> ReplayProjection) {
-            val request = ++generation
+        fun inspect(key: String, sourceLabel: String, load: (LocalMissions) -> ReplayProjection) {
+            if (!replayIsValid()) return
+            val request = requests.begin(key)
+            pending?.cancel(false)
             replay = null
             replayError = "Loading replay…"
-            reload = { inspect(key, load) }
-            application.executeOnPooledThread {
+            reload = { inspect(key, sourceLabel, load) }
+            pending = application.executeOnPooledThread {
                 val result = runCatching { load(local()) }
                 application.invokeLater {
-                    if (!project.isDisposed && request == generation) {
+                    requests.ifCurrent(request) {
+                        pending = null
                         result.onSuccess {
-                            eventKey = "breed.replay.event.$key"
-                            selectedEvent = preferences.getValue(eventKey)
-                            replay = it
+                            selectedEvent = preferences.getValue(request.eventPreferenceKey)
+                            replay = LoadedReplay(request, sourceLabel, it)
                             replayError = null
                         }.onFailure { replayError = "Replay unavailable: ${it.message}" }
                     }
@@ -68,7 +78,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
 
         fun inspectExternal(source: Triple<String, String, String>) {
             val (folder, projectId, missionId) = source
-            inspect("external:$folder:$projectId:$missionId") {
+            inspect("external:${folder.length}:$folder:${projectId.length}:$projectId:$missionId", folder) {
                 it.replayExternal(Path.of(folder), Path.of(requireNotNull(basePath)).toRealPath(),
                     projectId, missionId)
             }
@@ -96,11 +106,15 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         val externalFolder = TextFieldState()
         val externalProject = TextFieldState()
         val externalMission = TextFieldState()
+        val priorContents = contentManager.contents
         toolWindow.addComposeTab("Replay") {
             Column(Modifier.fillMaxSize().padding(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     DefaultButton(onClick = {
-                        generation++
+                        if (!replayIsValid()) return@DefaultButton
+                        requests.clear()
+                        pending?.cancel(false)
+                        pending = null
                         reload = null
                         replay = null
                         replayError = null
@@ -111,15 +125,19 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                 replayError?.let { Text(it) }
                 val current = replay
                 if (current != null) {
-                    ReplayPanel(current, selectedEvent) {
-                        selectedEvent = it
-                        preferences.setValue(eventKey, it)
+                    key(current.request.sourceKey) {
+                        ReplayPanel(current.projection, current.sourceLabel, selectedEvent) { event ->
+                            requests.ifCurrent(current.request) {
+                                selectedEvent = event
+                                preferences.setValue(current.request.eventPreferenceKey, event)
+                            }
+                        }
                     }
                 } else {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         for (card in missions) {
                             DefaultButton(onClick = {
-                                inspect("local:${card.config}:${card.id}") { it.replayLocal(card) }
+                                inspect("local:${card.config}:${card.id}", card.config.toString()) { it.replayLocal(card) }
                             }, enabled = card.error == null) { Text(card.id) }
                             card.error?.let { Text(it) }
                         }
@@ -146,6 +164,29 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                 }
             }
         }
+        replayContent = contentManager.contents.singleOrNull { content ->
+            priorContents.none { it === content }
+        }
+        val content = replayContent
+        if (content == null) {
+            replayError = "Replay unavailable: could not identify the Replay tab."
+        } else {
+            Disposer.register(content, Disposable {
+                val clearRequest = Runnable {
+                    requests.clear()
+                    pending?.cancel(false)
+                    pending = null
+                }
+                if (application.isDispatchThread) clearRequest.run()
+                else application.invokeLater(clearRequest)
+            })
+        }
         run { null }
     }
+
+    private data class LoadedReplay(
+        val request: ReplayRequests.Request,
+        val sourceLabel: String,
+        val projection: ReplayProjection,
+    )
 }

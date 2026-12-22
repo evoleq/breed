@@ -14,7 +14,12 @@ import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Text
 
 @Composable
-internal fun ReplayPanel(replay: ReplayProjection, eventId: String?, selectEvent: (String?) -> Unit) {
+internal fun ReplayPanel(
+    replay: ReplayProjection,
+    sourceLabel: String,
+    eventId: String?,
+    selectEvent: (String?) -> Unit,
+) {
     var selected by remember(replay.snapshot.state.mission) { mutableStateOf<Pair<Boolean, String>?>(null) }
     var timeline by remember { mutableStateOf(false) }
     val index = replay.revisionIndex(eventId)
@@ -32,6 +37,7 @@ internal fun ReplayPanel(replay: ReplayProjection, eventId: String?, selectEvent
     }
     fun visit(i: Int) = selectEvent(replay.revisions[i].event?.id ?: "")
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("${replay.snapshot.state.mission} · $sourceLabel")
         Text("${frame.phase} · Revision: ${frame.revision} · ${frame.phase.actor ?: "Terminal"}")
         val handoff = replay.revisions.take(index + 1).lastOrNull { step ->
             step.transfers.any { it.kind == TransferKind.HANDOFF }

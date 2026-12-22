@@ -140,6 +140,80 @@ class LocalMissionsTest {
         assertContentEquals(before, Files.readAllBytes(journal))
     }
 
+    @Test fun externalReplayOpensContentOnlyInSelectedSource() {
+        val project = Files.createTempDirectory("breed-lab-authorized-project")
+        val external = Files.createTempDirectory("breed-lab-external-copy")
+        Files.writeString(external.resolve("pilot.properties"), """
+            mission=sample
+            project=sample-project
+            repository=/unavailable/original/repository
+            runtimeDirectory=runtime
+            verificationContract=sample-contract
+        """.trimIndent())
+        val genesis = Cooperation.start("sample", listOf(Participant("owner", Role.HUMAN),
+            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+            verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true))
+        val runtime = external.resolve("runtime")
+        FileMissionStore(runtime, genesis).transact { Update(it, Unit) }
+        Files.delete(runtime.resolve("mission.lock"))
+        val localFolder = Files.createDirectories(project.resolve(".breed-operator/other"))
+        Files.writeString(localFolder.resolve("pilot.properties"),
+            Files.readString(external.resolve("pilot.properties"))
+                .replace("mission=sample", "mission=other")
+                .replace("repository=/unavailable/original/repository", "repository=../.."))
+        FileMissionStore(localFolder.resolve("runtime"), Cooperation.start("other", listOf(Participant("owner", Role.HUMAN),
+            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+            verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true)))
+            .transact { Update(it, Unit) }
+
+        val opened = mutableListOf<java.nio.file.Path>()
+        val replay = LocalMissions(project, opened::add)
+            .replayExternal(external, project, "sample-project", "sample")
+
+        assertEquals(genesis, replay.snapshot.state)
+        assertEquals(listOf(
+            external.resolve("pilot.properties"),
+            runtime.resolve("mission.bin"),
+            runtime.resolve("mission.bin"),
+            external.resolve("pilot.properties")
+        ), opened)
+    }
+
+    @Test fun externalCollisionDoesNotBypassCatalogBound() {
+        val project = Files.createTempDirectory("breed-lab-authorized-project")
+        val external = Files.createTempDirectory("breed-lab-external-copy")
+        val catalog = Files.createDirectory(project.resolve(".breed-operator"))
+        val matching = Files.createDirectory(catalog.resolve("sample"))
+        repeat(99) { Files.createDirectory(catalog.resolve("other-$it")) }
+        val opened = mutableListOf<java.nio.file.Path>()
+        val local = LocalMissions(project, opened::add)
+
+        fun rejection() = assertFailsWith<IllegalArgumentException> {
+            local.replayExternal(external, project, "sample-project", matching.fileName.toString())
+        }.message
+
+        assertEquals("External source conflicts with a project-local mission", rejection())
+        Files.createDirectory(catalog.resolve("overflow"))
+        assertEquals("Too many local missions", rejection())
+        assertEquals("Too many local missions", assertFailsWith<IllegalArgumentException> {
+            local.replayExternal(external, project, "sample-project", "noncolliding")
+        }.message)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun externalReplayRejectsLinkedCatalogBeforeOpeningContent() {
+        val project = Files.createTempDirectory("breed-lab-authorized-project")
+        val external = Files.createTempDirectory("breed-lab-external-copy")
+        val target = Files.createTempDirectory("breed-lab-catalog-target")
+        Files.createSymbolicLink(project.resolve(".breed-operator"), target)
+        val opened = mutableListOf<java.nio.file.Path>()
+
+        assertEquals("Invalid local mission catalog path", assertFailsWith<IllegalArgumentException> {
+            LocalMissions(project, opened::add).replayExternal(external, project, "sample-project", "sample")
+        }.message)
+        assertTrue(opened.isEmpty())
+    }
+
     @Test fun replayKeepsKernelPrefixesAndPersistedEventIdentity() {
         val folder = Files.createTempDirectory("breed-lab-prefixes")
         val owner = Participant("owner", Role.HUMAN)
@@ -252,6 +326,22 @@ class LocalMissionsTest {
         FileMissionStore(folder, genesis).transact { Update(Snapshot(state), Unit) }
         val replay = Files.newInputStream(folder.resolve("mission.bin")).use { projectReplay(it, genesis) }
 
+        val milestones = listOf(
+            Triple(1L, "initial", ReplayTransfer(Role.REVIEWER, Role.HUMAN, TransferKind.HANDOFF)),
+            Triple(5L, "agreement", ReplayTransfer(Role.IMPLEMENTOR, Role.HUMAN, TransferKind.HANDOFF)),
+            Triple(7L, "first-handover", ReplayTransfer(Role.IMPLEMENTOR, Role.VERIFIER, TransferKind.HANDOFF)),
+        )
+        for ((revision, id, transfer) in milestones) {
+            assertTrue(replay.edgesThrough(revision - 1).none { id in it.eventIds })
+            assertEquals(transfer, replay.edgesThrough(revision).single { id in it.eventIds }.transfer)
+            assertTrue(replay.componentEvents(transfer.from, revision - 1).none { it.event?.id == id })
+            assertEquals(id, replay.componentEvents(transfer.from, revision).last().event?.id)
+        }
+        assertEquals(listOf("first-handover"), replay.edgesThrough(7)
+            .single { it.transfer.to == Role.VERIFIER }.eventIds)
+        assertEquals(listOf("first-handover", "second-handover"), replay.edgesThrough(9)
+            .single { it.transfer.to == Role.VERIFIER }.eventIds)
+        assertTrue(replay.edgesThrough(8).any { it.transfer.kind == TransferKind.EVIDENCE && "failed" in it.eventIds })
         assertEquals(Phase.IMPLEMENT, replay.revisions[8].phase)
         assertEquals(Phase.FINAL_GATE, replay.revisions[11].phase)
         assertNull(replay.revisions[11].terminalReason)
