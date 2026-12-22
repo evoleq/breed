@@ -465,31 +465,31 @@ demo_words() {
 }
 
 replay_control_words() {
-  local name=$1 control=$2 width left
-  width=$(identify -format '%w' "$evidence/$name.png")
+  local name=$1 control=$2 width height left
+  read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
   left=$((width * 9 / 14))
   case "$control" in
     catalog) demo_region "$name" replay-control "$((left + 15))" 99 93 24 7 ;;
-    approval) demo_region "$name" replay-approval "$left" 68 "$((width - left))" 202 11 ;;
-    prev) demo_region "$name" replay-control "$left" 100 "$((width - left))" 170 11 ;;
-    refresh) demo_region "$name" replay-control "$((left + 98))" 75 115 24 7 ;;
+    approval) demo_region "$name" replay-approval "$left" 68 "$((width - left))" "$((height - 68))" 11 ;;
+    prev|refresh) demo_region "$name" replay-control "$left" 68 "$((width - left))" 105 11 ;;
     *) return 1 ;;
   esac
 }
 
 replay_latest_prev_point() {
   # At the head, Prev is enabled and Next drops out at 65% contrast.
-  # Timeline anchors the navigation row even when the heading wraps.
+  # Refresh anchors the navigation row. Its full label must be unique.
+  agreement_point "$1" '^(prev )?(next )?refresh replay$' '' refresh >/dev/null || return 1
   awk -F '\t' '
     tolower($12) == "prev" {
       prev++; px = $7; py = $8 + $10 / 2; right = $7 + $9
     }
     tolower($12) == "next" { next_labels++ }
-    tolower($12) == "timeline" {
-      timeline++; tx = $7; ty = $8 + $10 / 2
+    tolower($12) == "refresh" {
+      refresh++; tx = $7; ty = $8 + $10 / 2
     }
     END {
-      if (prev != 1 || timeline != 1 || next_labels ||
+      if (prev != 1 || refresh != 1 || next_labels ||
           right >= tx || tx - right > 200 || py - ty < -5 || py - ty > 5) exit 1
       print int((px + right) / 2), int(py)
     }' "$1"
@@ -545,7 +545,7 @@ wait_for_demo() {
         case "$required" in
           catalog) agreement_point "$match_words" '^lab-smoke$' ;;
           prev) replay_latest_prev_point "$match_words" ;;
-          refresh) agreement_point "$match_words" '^refresh replay$' ;;
+          refresh) agreement_point "$match_words" '^(prev )?(next )?refresh replay$' '' refresh ;;
         esac
       else
         agreement_point "$match_words" "$required"

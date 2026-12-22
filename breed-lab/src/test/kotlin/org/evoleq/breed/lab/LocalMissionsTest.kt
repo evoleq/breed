@@ -242,11 +242,15 @@ class LocalMissionsTest {
         assertEquals(projection.snapshot, projection.effectsAt(2))
 
         val reopened = Files.newInputStream(folder.resolve("mission.bin")).use { projectReplay(it, genesis) }
-        assertEquals(1, reopened.revisionIndex(first.id))
-        assertEquals(0, reopened.revisionIndex(""))
-        assertEquals(0, reopened.revisionIndex("missing-event"))
-        assertEquals(2, reopened.revisionIndex(null))
-
+        val handoff = ReplaySelection.AcceptedEvent(first.id)
+        val missing = ReplaySelection.AcceptedEvent("missing-event")
+        assertEquals(ReplayPosition.Frame(1), reopened.position(handoff))
+        assertEquals(ReplayPosition.Frame(0), reopened.position(ReplaySelection.Origin))
+        assertEquals(ReplayPosition.Invalidated(missing), reopened.position(missing))
+        assertEquals(ReplayPosition.Frame(2), reopened.position(ReplaySelection.Latest))
+        assertEquals(null, reopened.lastHandoffThrough(ReplayPosition.Frame(0)))
+        assertEquals(handoff, reopened.lastHandoffThrough(ReplayPosition.Frame(2)))
+        assertEquals(listOf(first.id), reopened.edgesThrough(1).single().eventIds)
     }
 
     @Test fun repeatedQuestionsAndAnswersRetainTheirOwnEvents() {
@@ -274,6 +278,49 @@ class LocalMissionsTest {
         assertEquals(listOf("resolve-0", "resolve-1"), answers.eventIds)
         assertEquals(TransferKind.INFORMATION, answers.transfer.kind)
         assertEquals(Role.REVIEWER, answers.transfer.to)
+    }
+
+    @Test fun longQuestionPrefixMatchesAnIndependentlyCapturedHistory() {
+        val owner = Participant("owner", Role.HUMAN)
+        val reviewer = Participant("reviewer", Role.REVIEWER)
+        val genesis = Cooperation.start("sample", listOf(owner, reviewer, Participant("implementor", Role.IMPLEMENTOR)),
+            turnLimit = 64)
+        var state = genesis
+        fun accept(id: String, participant: Participant, command: Command) {
+            val event = Event("sample", id, state.revision, participant, command)
+            state = assertIs<Transition.Applied>(evolve(state, event)).state
+        }
+        fun capture(): ReplayProjection {
+            val folder = Files.createTempDirectory("breed-lab-long-question")
+            FileMissionStore(folder, genesis).transact { Update(Snapshot(state), Unit) }
+            return Files.newInputStream(folder.resolve("mission.bin")).use { projectReplay(it, genesis) }
+        }
+
+        repeat(28) { index ->
+            accept("ask-$index", reviewer, Command.Ask("Question $index"))
+            accept("resolve-$index", owner, Command.Resolve("Answer $index"))
+        }
+        val text = "What evidence supports the preceding decision? ".repeat(100)
+        accept("long-question", reviewer, Command.Ask(text))
+        val atQuestion = capture()
+        accept("latest-answer", owner, Command.Resolve("Later evidence"))
+        val afterAnswer = capture()
+
+        val question = ReplaySelection.AcceptedEvent("long-question")
+        val position = assertIs<ReplayPosition.Frame>(afterAnswer.position(question))
+        assertEquals(57, position.index)
+        val frame = afterAnswer.revisions[position.index]
+        assertEquals(57L, frame.revision)
+        assertEquals(Role.HUMAN, frame.phase.actor)
+        assertEquals(text, frame.question?.text)
+        assertEquals(frame, atQuestion.revisions.last())
+        assertEquals(atQuestion.timelineAt(57), afterAnswer.timelineAt(57))
+        assertEquals(atQuestion.edgesThrough(57), afterAnswer.edgesThrough(57))
+        assertEquals(null, afterAnswer.lastHandoffThrough(position))
+        assertEquals(null, afterAnswer.effectsAt(57))
+        assertEquals(58L, afterAnswer.revisions.last().revision)
+        assertEquals(null, afterAnswer.revisions.last().question)
+        assertEquals(position, afterAnswer.position(question))
     }
 
     @Test fun terminalResultKeepsItsReasonAtTheAcceptedRevision() {

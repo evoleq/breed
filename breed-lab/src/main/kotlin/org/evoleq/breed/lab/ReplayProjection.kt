@@ -26,6 +26,17 @@ internal data class ReplayRevision(
     val terminalReason: String?
 )
 
+internal sealed interface ReplaySelection {
+    data object Origin : ReplaySelection
+    data object Latest : ReplaySelection
+    data class AcceptedEvent(val id: String) : ReplaySelection
+}
+
+internal sealed interface ReplayPosition {
+    data class Frame(val index: Int) : ReplayPosition
+    data class Invalidated(val event: ReplaySelection.AcceptedEvent) : ReplayPosition
+}
+
 internal data class ReplayProjection(
     val participants: Map<Role, Participant>,
     val revisions: List<ReplayRevision>,
@@ -33,11 +44,20 @@ internal data class ReplayProjection(
 ) {
     data class TimelineEntry(val revision: Long, val event: Event?)
 
-    fun revisionIndex(eventId: String?): Int = when (eventId) {
-        "" -> 0
-        null -> revisions.lastIndex
-        else -> revisions.indexOfFirst { it.event?.id == eventId }.takeIf { it >= 0 } ?: 0
+    fun position(selection: ReplaySelection): ReplayPosition = when (selection) {
+        ReplaySelection.Origin -> ReplayPosition.Frame(0)
+        ReplaySelection.Latest -> ReplayPosition.Frame(revisions.lastIndex)
+        is ReplaySelection.AcceptedEvent -> revisions.indexOfFirst { it.event?.id == selection.id }
+            .takeIf { it >= 0 }?.let { ReplayPosition.Frame(it) }
+            ?: ReplayPosition.Invalidated(selection)
     }
+
+    fun lastHandoffThrough(position: ReplayPosition.Frame): ReplaySelection.AcceptedEvent? =
+        (position.index downTo 0).firstNotNullOfOrNull { index ->
+            val step = revisions[index]
+            step.event?.takeIf { step.transfers.any { transfer -> transfer.kind == TransferKind.HANDOFF } }
+                ?.let { ReplaySelection.AcceptedEvent(it.id) }
+        }
 
     fun timelineAt(revision: Long): List<TimelineEntry> = revisions.takeWhile { it.revision <= revision }.map {
         TimelineEntry(it.revision, it.event)
