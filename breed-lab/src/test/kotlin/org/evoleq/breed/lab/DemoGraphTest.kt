@@ -3,6 +3,9 @@ package org.evoleq.breed.lab
 import com.intellij.openapi.diagnostic.ControlFlowException
 import java.util.concurrent.CancellationException
 import org.evoleq.breed.core.Command
+import org.evoleq.breed.core.Event
+import org.evoleq.breed.core.Participant
+import org.evoleq.breed.core.Role
 import org.evoleq.breed.core.Transition
 import org.evoleq.breed.lab.ui.demoEdgeStatus
 import org.evoleq.breed.lab.ui.demoNodes
@@ -79,6 +82,38 @@ class DemoGraphTest {
         assertEquals(projectDemo(fixture.view()), displayed)
         assertEquals("recover", displayed.edges.single { it.link.id == "approval" }.event?.id)
         assertEquals(1, fixture.view().history.count { it.event.command is Command.Approve })
+    }
+
+    @Test
+    fun publicationRetryObservesAnInterveningCommit() {
+        val fixture = MissionFixture()
+        val before = fixture.view()
+        val approval = assertNotNull(before.approval)
+        val approvalEvent = fixture.approvalEvent(approval).copy(id = "fresh-retry-approval")
+        val proposalEvent = Event(
+            fixture.genesis.mission, "fresh-retry-proposal", 2L,
+            Participant("fixture-implementor", Role.IMPLEMENTOR),
+            Command.Propose("Implementor plan")
+        )
+        val observedRevisions = mutableListOf<Long>()
+        var displayed = projectDemo(before)
+
+        val feedback = publishDemoApproval(fixture, approval, approvalEvent.id) { graph ->
+            observedRevisions.add(graph.revision)
+            displayed = graph
+            if (observedRevisions.size == 1) {
+                assertIs<Transition.Applied>(fixture.submit(proposalEvent))
+                error("Publication failed after graph replacement")
+            }
+        }
+
+        assertEquals(listOf(2L, 3L), observedRevisions)
+        assertEquals("Demo approval recorded after refreshing the graph", feedback)
+        val after = fixture.view()
+        assertEquals(3L, after.revision)
+        assertEquals(before.history.map { it.event } + listOf(approvalEvent, proposalEvent),
+            after.history.map { it.event })
+        assertEquals(projectDemo(after), displayed)
     }
 
     @Test
