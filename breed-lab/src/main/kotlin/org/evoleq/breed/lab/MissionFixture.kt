@@ -36,6 +36,7 @@ internal fun replay(genesis: Cooperation, journal: List<Event>): Pair<Cooperatio
 internal class MissionFixture {
     private val human = Participant("fixture-human", Role.HUMAN)
     private val reviewer = Participant("fixture-reviewer", Role.REVIEWER)
+    private val approvalFlow = demoApprovalFlow(human)
     internal val genesis = Cooperation.start(
         "breed-lab-demo",
         listOf(human, reviewer, Participant("fixture-implementor", Role.IMPLEMENTOR))
@@ -56,7 +57,15 @@ internal class MissionFixture {
         return MissionView(state.phase, state.revision, approval, replay(genesis, state.journal).second)
     }
 
-    fun approve(approval: Approval): Transition = submit(approvalEvent(approval))
+    fun approve(approval: Approval): Transition =
+        approve(ApprovalRequested(approval, UUID.randomUUID().toString()))
+
+    @Synchronized
+    internal fun approve(request: ApprovalRequested): Transition {
+        val decision = approvalFlow.evolve(state, request).commands.submittedDecision()
+        if (decision is Transition.Applied) state = decision.state
+        return decision
+    }
 
     internal fun approvalEvent(approval: Approval): Event =
         approvalEvent(approval.revision, approval.targetId, UUID.randomUUID().toString())

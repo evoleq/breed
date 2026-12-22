@@ -66,9 +66,13 @@ wait_for() {
 # Inspect the actual client window. Match whole OCR lines and use the first
 # word's coordinates so clicking the consent label toggles its Swing checkbox.
 agreement_point() {
-  awk -F '\t' -v pattern="$2" -v absent="${3:-}" '
+  awk -F '\t' -v pattern="$2"  -v absent="${3:-}" -v token="${4:-}" '
     $1 == 5 && $12 != "" {
       line = $2 FS $3 FS $4 FS $5
+      if (tolower($12) == token) {
+        token_count[line]++
+        token_point[line] = ($7 + int($9/2)) " " ($8 + int($10/2))
+      }
       if (line in words) {
         words[line] = words[line] " " $12
       } else {
@@ -78,7 +82,10 @@ agreement_point() {
     }
     END {
       for (line in words)
-        if (tolower(words[line]) ~ pattern) { match_count++; result = point[line] }
+        if (tolower(words[line]) ~ pattern && (!token || token_count[line] == 1)) {
+          match_count++
+          result = token ? token_point[line] : point[line]
+        }
       if (absent) exit (match_count != 0)
       if (match_count != 1) exit 1
       print result
@@ -409,21 +416,30 @@ demo_region() {
   local image="$evidence/$name-$region.png"
   local scale=2
   local -a contrast=()
+  local -a border=()
+  local inset=0
   if [[ $region == action ]]; then
     contrast=(-threshold 65%)
+  elif [[ $region == replay-control ]]; then
+    contrast=(-threshold 65%)
+    scale=3
+  elif [[ $region == observed-proposal ]]; then
+    scale=3
+    inset=10
+    border=(-bordercolor white -border "$inset")
   elif [[ $region == muted-action ]]; then
     # The disabled label peaks at gray 79 on a gray 26 background.
     contrast=(-threshold 15%)
     scale=3
   fi
   convert "$evidence/$name.png" -crop "${width}x${height}+${left}+${top}" +repage \
-    -colorspace gray "${contrast[@]}" -negate -resize "$((scale * 100))%" "$image"
+    -colorspace gray "${contrast[@]}" -negate -resize "$((scale * 100))%" "${border[@]}" "$image" || return 1
   tesseract "$image" stdout --psm "$mode" tsv 2>/dev/null |
-    awk -F '\t' -v OFS='\t' -v scale="$scale" -v region="$region" -v x="$left" -v y="$top" '
+    awk -F '\t' -v OFS='\t' -v scale="$scale" -v inset="$inset" -v region="$region" -v x="$left" -v y="$top" '
       $1 == 5 && $12 != "" {
         $2 = region
-        $7 = x + int($7 / scale)
-        $8 = y + int($8 / scale)
+        $7 = x + int(($7 - inset) / scale)
+        $8 = y + int(($8 - inset) / scale)
         $9 = int($9 / scale)
         $10 = int($10 / scale)
         sub(/^[‘’]/, "", $12)
@@ -448,6 +464,43 @@ demo_words() {
   fi
 }
 
+replay_control_words() {
+  local name=$1 control=$2 width left
+  width=$(identify -format '%w' "$evidence/$name.png")
+  left=$((width * 9 / 14))
+  case "$control" in
+    catalog) demo_region "$name" replay-control "$((left + 15))" 99 93 24 7 ;;
+    approval) demo_region "$name" replay-approval "$left" 68 "$((width - left))" 202 11 ;;
+    prev) demo_region "$name" replay-control "$left" 100 "$((width - left))" 170 11 ;;
+    refresh) demo_region "$name" replay-control "$((left + 98))" 75 115 24 7 ;;
+    *) return 1 ;;
+  esac
+}
+
+replay_latest_prev_point() {
+  # At the head, Prev is enabled and Next drops out at 65% contrast.
+  # Timeline anchors the navigation row even when the heading wraps.
+  awk -F '\t' '
+    tolower($12) == "prev" {
+      prev++; px = $7; py = $8 + $10 / 2; right = $7 + $9
+    }
+    tolower($12) == "next" { next_labels++ }
+    tolower($12) == "timeline" {
+      timeline++; tx = $7; ty = $8 + $10 / 2
+    }
+    END {
+      if (prev != 1 || timeline != 1 || next_labels ||
+          right >= tx || tx - right > 200 || py - ty < -5 || py - ty > 5) exit 1
+      print int((px + right) / 2), int(py)
+    }' "$1"
+}
+
+demo_observed_proposal_words() {
+  local name=$1 width height
+  read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
+  demo_region "$name" observed-proposal "$((width * 9 / 14 + 19))" "$((height - 167))" 139 14 7
+}
+
 wait_for_demo() {
   local name=$1 required=$2 forbidden=${3:-} region=${4:-panel} required_action=${5:-}
   local approval='^approve demo plan$' match_words
@@ -456,7 +509,11 @@ wait_for_demo() {
     [[ $(xdotool getactivewindow) == "$window" ]] || return 1
     import -window "$window" "$evidence/$name.png"
     local words="$evidence/$name-lab.tsv"
-    demo_words "$name" "$region" > "$words" || return 1
+    if [[ $region == replay-control ]]; then
+      replay_control_words "$name" "$required" > "$words" || return 1
+    else
+      demo_words "$name" "$region" > "$words" || return 1
+    fi
     match_words=$words
     if [[ $required == "$approval" || $forbidden == "$approval" || -n $required_action ]]; then
       local action_words="$evidence/$name-action.tsv"
@@ -475,9 +532,27 @@ wait_for_demo() {
         continue
       fi
     fi
-    if demo_point=$(agreement_point "$match_words" "$required") &&
+    if [[ $forbidden == replay-approval ]]; then
+      local replay_actions="$evidence/$name-replay-approval.tsv"
+      replay_control_words "$name" approval > "$replay_actions" || return 1
+      if ! agreement_point "$replay_actions" '^approve( (initial |demo )?plan)?$' absent; then
+        sleep 2
+        continue
+      fi
+    fi
+    if demo_point=$(
+      if [[ $region == replay-control ]]; then
+        case "$required" in
+          catalog) agreement_point "$match_words" '^lab-smoke$' ;;
+          prev) replay_latest_prev_point "$match_words" ;;
+          refresh) agreement_point "$match_words" '^refresh replay$' ;;
+        esac
+      else
+        agreement_point "$match_words" "$required"
+      fi
+    ) &&
       { [[ -z $required_action ]] || agreement_point "$muted_words" "$required_action" >/dev/null; } &&
-      { [[ -z $forbidden || $forbidden == "$approval" ]] ||
+      { [[ -z $forbidden || $forbidden == "$approval" || $forbidden == replay-approval ]] ||
         agreement_point "$words" "$forbidden" absent; }; then
       return 0
     fi
@@ -511,7 +586,7 @@ wait_for_demo demo-possible '^connection: responsibility transfer$' '' panel '^a
 wait_for_demo demo-disabled '^select the human gate to approve$' '' panel '^approve demo plan$'
 demo_point=$(agreement_point "$evidence/demo-disabled-muted-action.tsv" '^approve demo plan$')
 click_demo_point
-wait_for_demo demo-still-possible '^[[]possible transfer[]]$' '' panel '^approve demo plan$'
+wait_for_demo demo-still-possible "^[[]possible transfer[]'’]$" '' panel '^approve demo plan$'
 grep -Ei 'initial.gate' "$evidence/demo-still-possible-lab.tsv"
 wait_for_demo demo-human '^human interaction [(]next[)]$' '' panel '^approve demo plan$'
 click_demo_point
@@ -528,5 +603,24 @@ wait_for_demo demo-observed '^observed transfer$' '^approve demo plan$'
 click_demo_point
 wait_for_demo demo-confirmed '^connection: responsibility transfer$' '^approve demo plan$'
 agreement_point "$evidence/demo-confirmed-lab.tsv" '^expected revision: 1$' >/dev/null
-agreement_point "$evidence/demo-confirmed-lab.tsv" '^observed proposal$' >/dev/null
+agreement_point <(demo_observed_proposal_words demo-confirmed) '^observed proposal$' >/dev/null
 printf '%s\n' 'Selected the observed transfer and verified the accepted event in the inspector.' >> "$evidence/demo-trace.txt"
+
+replay_source="$project/.breed-operator/lab-smoke"
+replay_manifest() {
+  find "$replay_source" -type f -print0 | sort -z | xargs -0 sha256sum
+}
+replay_manifest > "$evidence/replay-source-before.txt"
+wait_for_demo replay-tab '^replay$' '' header
+click_demo_point
+wait_for_demo replay-catalog catalog '' replay-control
+click_demo_point
+wait_for_demo replay-latest 'revision: 2' replay-approval
+wait_for_demo replay-prev prev replay-approval replay-control
+click_demo_point
+wait_for_demo replay-gate 'revision: 1' replay-approval
+wait_for_demo replay-refresh refresh '' replay-control
+click_demo_point
+wait_for_demo replay-restored 'revision: 1' replay-approval
+replay_manifest > "$evidence/replay-source-after.txt"
+cmp "$evidence/replay-source-before.txt" "$evidence/replay-source-after.txt"

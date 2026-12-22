@@ -7,6 +7,353 @@ import java.util.UUID
 import kotlin.test.*
 
 class LocalMissionsTest {
+    @Test fun listingExistingMissionDoesNotCreateLock() {
+        val project = Files.createTempDirectory("breed-lab-read-only")
+        val folder = Files.createDirectories(project.resolve(".breed-operator/sample"))
+        Files.writeString(folder.resolve("pilot.properties"), """
+            mission=sample
+            project=sample-project
+            repository=../..
+            runtimeDirectory=runtime
+            verificationContract=sample-contract
+        """.trimIndent())
+        val genesis = Cooperation.start("sample", listOf(Participant("owner", Role.HUMAN),
+            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+            verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true))
+        val runtime = folder.resolve("runtime")
+        FileMissionStore(runtime, genesis).transact { Update(it, Unit) }
+        Files.delete(runtime.resolve("mission.lock"))
+        val journal = runtime.resolve("mission.bin")
+        val before = Files.readAllBytes(journal)
+
+        assertEquals(0L, LocalMissions(project).list().single().revision)
+        assertFalse(Files.exists(runtime.resolve("mission.lock")))
+        assertContentEquals(before, Files.readAllBytes(journal))
+    }
+
+    @Test fun rejectsLinkedRuntimeAndKeepsValidNeighbor() {
+        val project = Files.createTempDirectory("breed-lab-source")
+        fun createMission(id: String): java.nio.file.Path {
+            val folder = Files.createDirectories(project.resolve(".breed-operator").resolve(id))
+            Files.writeString(folder.resolve("pilot.properties"), """
+                mission=$id
+                project=sample-project
+                repository=../..
+                runtimeDirectory=runtime
+                verificationContract=sample-contract
+            """.trimIndent())
+            val genesis = Cooperation.start(id, listOf(Participant("owner", Role.HUMAN),
+                Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+                verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true))
+            val runtime = folder.resolve("runtime")
+            FileMissionStore(runtime, genesis).transact { Update(it, Unit) }
+            return runtime
+        }
+        createMission("valid")
+        val runtime = createMission("linked")
+        val moved = Files.move(runtime, runtime.resolveSibling("moved"))
+        Files.createSymbolicLink(runtime, moved.fileName)
+
+        val missions = LocalMissions(project).list().associateBy { it.id }
+        assertNotNull(missions.getValue("linked").error)
+        assertEquals(0L, missions.getValue("valid").revision)
+    }
+
+    @Test fun missingConfigurationIsReportedAsRejectedSource() {
+        val project = Files.createTempDirectory("breed-lab-missing-config")
+        val folder = Files.createDirectories(project.resolve(".breed-operator/incomplete"))
+
+        val source = LocalMissions(project).list().singleOrNull()
+
+        assertEquals("incomplete", assertNotNull(source).id)
+        assertNotNull(source.error)
+        assertNull(source.revision)
+        Files.list(folder).use { assertEquals(0L, it.count()) }
+    }
+
+    @Test fun rejectsRepositoryAliasInImportedConfiguration() {
+        val project = Files.createTempDirectory("breed-lab-repository-alias")
+        val folder = Files.createDirectories(project.resolve(".breed-operator/sample"))
+        Files.createSymbolicLink(folder.resolve("alias"), project)
+        Files.writeString(folder.resolve("pilot.properties"), """
+            mission=sample
+            project=sample-project
+            repository=alias
+            runtimeDirectory=runtime
+            verificationContract=sample-contract
+        """.trimIndent())
+        val genesis = Cooperation.start("sample", listOf(Participant("owner", Role.HUMAN),
+            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+            verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true))
+        FileMissionStore(folder.resolve("runtime"), genesis).transact { Update(it, Unit) }
+
+        assertNotNull(LocalMissions(project).list().single().error)
+    }
+
+    @Test fun externalSourceRequiresMatchingProjectAndMission() {
+        val project = Files.createTempDirectory("breed-lab-authorized-project")
+        val external = Files.createTempDirectory("breed-lab-external-copy")
+        Files.writeString(external.resolve("pilot.properties"), """
+            mission=sample
+            project=sample-project
+            repository=/unavailable/original/repository
+            runtimeDirectory=runtime
+            verificationContract=sample-contract
+        """.trimIndent())
+        val genesis = Cooperation.start("sample", listOf(Participant("owner", Role.HUMAN),
+            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+            verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true))
+        val runtime = external.resolve("runtime")
+        FileMissionStore(runtime, genesis).transact { Update(it, Unit) }
+        Files.delete(runtime.resolve("mission.lock"))
+        val journal = runtime.resolve("mission.bin")
+        val before = Files.readAllBytes(journal)
+        val local = LocalMissions(project)
+        assertTrue(local.list().isEmpty())
+        assertEquals(genesis, local.loadExternal(external, project, "sample-project", "sample").state)
+        val config = external.resolve("pilot.properties")
+        val originalConfig = Files.readString(config)
+        Files.writeString(config, originalConfig.replace("runtimeDirectory=runtime", "runtimeDirectory=unselected"))
+        assertEquals(genesis, local.loadExternal(external, project, "sample-project", "sample").state)
+        Files.writeString(config, originalConfig)
+        val replay = local.replayExternal(external, project, "sample-project", "sample")
+        assertEquals(genesis, replay.snapshot.state)
+        assertEquals(listOf(0L), replay.revisions.map { it.revision })
+        assertFailsWith<IllegalArgumentException> {
+            local.loadExternal(external, external, "sample-project", "sample")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            local.loadExternal(external, project, "different-project", "sample")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            local.loadExternal(external, project, "sample-project", "different-mission")
+        }
+        val duplicate = Files.createDirectories(project.resolve(".breed-operator/sample"))
+        Files.writeString(duplicate.resolve("pilot.properties"),
+            Files.readString(external.resolve("pilot.properties")).replace("/unavailable/original/repository", "../.."))
+        FileMissionStore(duplicate.resolve("runtime"), genesis).transact { Update(it, Unit) }
+        assertEquals(genesis, local.replayLocal(local.list().single()).snapshot.state)
+        assertFailsWith<IllegalArgumentException> {
+            local.replayExternal(external, project, "sample-project", "sample")
+        }
+        assertFalse(Files.exists(runtime.resolve("mission.lock")))
+        assertContentEquals(before, Files.readAllBytes(journal))
+    }
+
+    @Test fun externalReplayOpensContentOnlyInSelectedSource() {
+        val project = Files.createTempDirectory("breed-lab-authorized-project")
+        val external = Files.createTempDirectory("breed-lab-external-copy")
+        Files.writeString(external.resolve("pilot.properties"), """
+            mission=sample
+            project=sample-project
+            repository=/unavailable/original/repository
+            runtimeDirectory=runtime
+            verificationContract=sample-contract
+        """.trimIndent())
+        val genesis = Cooperation.start("sample", listOf(Participant("owner", Role.HUMAN),
+            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+            verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true))
+        val runtime = external.resolve("runtime")
+        FileMissionStore(runtime, genesis).transact { Update(it, Unit) }
+        Files.delete(runtime.resolve("mission.lock"))
+        val localFolder = Files.createDirectories(project.resolve(".breed-operator/other"))
+        Files.writeString(localFolder.resolve("pilot.properties"),
+            Files.readString(external.resolve("pilot.properties"))
+                .replace("mission=sample", "mission=other")
+                .replace("repository=/unavailable/original/repository", "repository=../.."))
+        FileMissionStore(localFolder.resolve("runtime"), Cooperation.start("other", listOf(Participant("owner", Role.HUMAN),
+            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+            verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true)))
+            .transact { Update(it, Unit) }
+
+        val opened = mutableListOf<java.nio.file.Path>()
+        val replay = LocalMissions(project, opened::add)
+            .replayExternal(external, project, "sample-project", "sample")
+
+        assertEquals(genesis, replay.snapshot.state)
+        assertEquals(listOf(
+            external.resolve("pilot.properties"),
+            runtime.resolve("mission.bin"),
+            runtime.resolve("mission.bin"),
+            external.resolve("pilot.properties")
+        ), opened)
+    }
+
+    @Test fun externalCollisionDoesNotBypassCatalogBound() {
+        val project = Files.createTempDirectory("breed-lab-authorized-project")
+        val external = Files.createTempDirectory("breed-lab-external-copy")
+        val catalog = Files.createDirectory(project.resolve(".breed-operator"))
+        val matching = Files.createDirectory(catalog.resolve("sample"))
+        repeat(99) { Files.createDirectory(catalog.resolve("other-$it")) }
+        val opened = mutableListOf<java.nio.file.Path>()
+        val local = LocalMissions(project, opened::add)
+
+        fun rejection() = assertFailsWith<IllegalArgumentException> {
+            local.replayExternal(external, project, "sample-project", matching.fileName.toString())
+        }.message
+
+        assertEquals("External source conflicts with a project-local mission", rejection())
+        Files.createDirectory(catalog.resolve("overflow"))
+        assertEquals("Too many local missions", rejection())
+        assertEquals("Too many local missions", assertFailsWith<IllegalArgumentException> {
+            local.replayExternal(external, project, "sample-project", "noncolliding")
+        }.message)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun externalReplayRejectsLinkedCatalogBeforeOpeningContent() {
+        val project = Files.createTempDirectory("breed-lab-authorized-project")
+        val external = Files.createTempDirectory("breed-lab-external-copy")
+        val target = Files.createTempDirectory("breed-lab-catalog-target")
+        Files.createSymbolicLink(project.resolve(".breed-operator"), target)
+        val opened = mutableListOf<java.nio.file.Path>()
+
+        assertEquals("Invalid local mission catalog path", assertFailsWith<IllegalArgumentException> {
+            LocalMissions(project, opened::add).replayExternal(external, project, "sample-project", "sample")
+        }.message)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun replayKeepsKernelPrefixesAndPersistedEventIdentity() {
+        val folder = Files.createTempDirectory("breed-lab-prefixes")
+        val owner = Participant("owner", Role.HUMAN)
+        val reviewer = Participant("reviewer", Role.REVIEWER)
+        val implementor = Participant("implementor", Role.IMPLEMENTOR)
+        val genesis = Cooperation.start("sample", listOf(owner, reviewer, implementor))
+        val first = Event("sample", "reviewer-plan", 0, reviewer, Command.Propose("Initial plan"))
+        val second = Event("sample", "owner-approval", 1, owner, Command.Approve(first.id))
+        val firstState = assertIs<Transition.Applied>(evolve(genesis, first)).state
+        val secondState = assertIs<Transition.Applied>(evolve(firstState, second)).state
+        FileMissionStore(folder, genesis).transact { Update(Snapshot(secondState), Unit) }
+
+        val projection = Files.newInputStream(folder.resolve("mission.bin")).use { projectReplay(it, genesis) }
+        assertEquals(listOf(genesis.phase, firstState.phase, secondState.phase), projection.revisions.map { it.phase })
+        assertEquals(secondState, projection.snapshot.state)
+        assertEquals(listOf(0L, 1L, 2L), projection.revisions.map { it.revision })
+        assertEquals(listOf(null, first.id), projection.timelineAt(1).map { it.event?.id })
+        assertEquals(listOf(first.id), projection.componentEvents(Role.REVIEWER, 1).map { it.event?.id })
+        assertEquals(emptyList(), projection.edgesThrough(0))
+        assertEquals(listOf(first.id), projection.edgesThrough(1).single().eventIds)
+        assertEquals(setOf(TransferKind.HANDOFF, TransferKind.APPROVAL),
+            projection.edgesThrough(2).map { it.transfer.kind }.toSet())
+        assertEquals(Role.REVIEWER, projection.edgesThrough(1).single().transfer.from)
+        assertEquals(Role.HUMAN, projection.edgesThrough(1).single().transfer.to)
+        assertEquals(null, projection.effectsAt(1))
+        assertEquals(projection.snapshot, projection.effectsAt(2))
+
+        val reopened = Files.newInputStream(folder.resolve("mission.bin")).use { projectReplay(it, genesis) }
+        assertEquals(1, reopened.revisionIndex(first.id))
+        assertEquals(0, reopened.revisionIndex(""))
+        assertEquals(0, reopened.revisionIndex("missing-event"))
+        assertEquals(2, reopened.revisionIndex(null))
+
+    }
+
+    @Test fun repeatedQuestionsAndAnswersRetainTheirOwnEvents() {
+        val owner = Participant("owner", Role.HUMAN)
+        val reviewer = Participant("reviewer", Role.REVIEWER)
+        val genesis = Cooperation.start("sample", listOf(owner, reviewer, Participant("implementor", Role.IMPLEMENTOR)))
+        val folder = Files.createTempDirectory("breed-lab-questions")
+        var state = genesis
+        repeat(2) { index ->
+            val ask = Event("sample", "ask-$index", state.revision, reviewer, Command.Ask("Question $index"))
+            state = assertIs<Transition.Applied>(evolve(state, ask)).state
+            val resolve = Event("sample", "resolve-$index", state.revision, owner, Command.Resolve("Answer $index"))
+            state = assertIs<Transition.Applied>(evolve(state, resolve)).state
+        }
+        FileMissionStore(folder, genesis).transact { Update(Snapshot(state), Unit) }
+        val projection = Files.newInputStream(folder.resolve("mission.bin")).use { projectReplay(it, genesis) }
+
+        assertEquals("Question 0", projection.revisions[1].question?.text)
+        assertEquals(null, projection.revisions[2].question)
+        assertEquals("Question 1", projection.revisions[3].question?.text)
+        val edges = projection.edgesThrough(4)
+        assertEquals(listOf("ask-0", "ask-1"), edges.single { it.transfer.from == Role.REVIEWER }.eventIds)
+        assertEquals(TransferKind.INFORMATION, edges.single { it.transfer.from == Role.REVIEWER }.transfer.kind)
+        val answers = edges.single { it.transfer.from == Role.HUMAN }
+        assertEquals(listOf("resolve-0", "resolve-1"), answers.eventIds)
+        assertEquals(TransferKind.INFORMATION, answers.transfer.kind)
+        assertEquals(Role.REVIEWER, answers.transfer.to)
+    }
+
+    @Test fun terminalResultKeepsItsReasonAtTheAcceptedRevision() {
+        val human = Participant("owner", Role.HUMAN)
+        val genesis = Cooperation.start("sample", listOf(human, Participant("reviewer", Role.REVIEWER),
+            Participant("implementor", Role.IMPLEMENTOR)))
+        val stop = Event("sample", "stop", 0, human, Command.Stop("Operator requested stop"))
+        val halted = assertIs<Transition.Applied>(evolve(genesis, stop)).state
+        val folder = Files.createTempDirectory("breed-lab-stop")
+        FileMissionStore(folder, genesis).transact { Update(Snapshot(halted), Unit) }
+        val replay = Files.newInputStream(folder.resolve("mission.bin")).use { projectReplay(it, genesis) }
+
+        assertEquals(null, replay.revisions[0].terminalReason)
+        assertEquals(Phase.HALTED, replay.revisions[1].phase)
+        assertEquals("Operator requested stop", replay.revisions[1].terminalReason)
+        assertEquals(listOf(stop.id), replay.componentEvents(null, 1).map { it.event?.id })
+    }
+
+    @Test fun replayDistinguishesFailedVerificationFromAcceptedRiskClosure() {
+        val human = Participant("owner", Role.HUMAN)
+        val reviewer = Participant("reviewer", Role.REVIEWER)
+        val implementor = Participant("implementor", Role.IMPLEMENTOR)
+        val contract = VerificationContract("sample-project", "sample-contract", "verifier")
+        val genesis = Cooperation.start("sample", listOf(human, reviewer, implementor),
+            verificationContract = contract)
+        var state = genesis
+        fun apply(id: String, participant: Participant, command: Command) {
+            state = assertIs<Transition.Applied>(evolve(state,
+                Event(state.mission, id, state.revision, participant, command))).state
+        }
+        apply("initial", reviewer, Command.Propose("Initial plan"))
+        apply("initial-approval", human, Command.Approve("initial"))
+        apply("independent", implementor, Command.Propose("Independent plan"))
+        apply("joint", reviewer, Command.Propose("Joint plan"))
+        apply("agreement", implementor, Command.Agree("joint"))
+        apply("plan-approval", human, Command.Approve("joint"))
+        val candidate = Evidence("a".repeat(40), listOf("synthetic evidence"))
+        apply("first-handover", implementor, Command.Handover(candidate))
+        val failed = VerificationReceipt(contract.repository, contract.id, "first-handover",
+            candidate.commit, false, "local", "failed.xml")
+        apply("failed", contract.verifier, Command.Verify(failed))
+        apply("second-handover", implementor, Command.Handover(candidate))
+        apply("passed", contract.verifier, Command.Verify(failed.copy(
+            handoverId = "second-handover", passed = true, artifact = "passed.xml")))
+        apply("review", reviewer, Command.Review(candidate, true, "Accepted"))
+        val receipt = CiReceipt(contract.repository, contract.id, candidate.commit,
+            "run", "job", false, "CI", "report.xml")
+        apply("close", human, Command.Close("review", receipt, "Risk accepted", listOf("Follow-up")))
+        val folder = Files.createTempDirectory("breed-lab-risk")
+        FileMissionStore(folder, genesis).transact { Update(Snapshot(state), Unit) }
+        val replay = Files.newInputStream(folder.resolve("mission.bin")).use { projectReplay(it, genesis) }
+
+        val milestones = listOf(
+            Triple(1L, "initial", ReplayTransfer(Role.REVIEWER, Role.HUMAN, TransferKind.HANDOFF)),
+            Triple(5L, "agreement", ReplayTransfer(Role.IMPLEMENTOR, Role.HUMAN, TransferKind.HANDOFF)),
+            Triple(7L, "first-handover", ReplayTransfer(Role.IMPLEMENTOR, Role.VERIFIER, TransferKind.HANDOFF)),
+        )
+        for ((revision, id, transfer) in milestones) {
+            assertTrue(replay.edgesThrough(revision - 1).none { id in it.eventIds })
+            assertEquals(transfer, replay.edgesThrough(revision).single { id in it.eventIds }.transfer)
+            assertTrue(replay.componentEvents(transfer.from, revision - 1).none { it.event?.id == id })
+            assertEquals(id, replay.componentEvents(transfer.from, revision).last().event?.id)
+        }
+        assertEquals(listOf("first-handover"), replay.edgesThrough(7)
+            .single { it.transfer.to == Role.VERIFIER }.eventIds)
+        assertEquals(listOf("first-handover", "second-handover"), replay.edgesThrough(9)
+            .single { it.transfer.to == Role.VERIFIER }.eventIds)
+        assertTrue(replay.edgesThrough(8).any { it.transfer.kind == TransferKind.EVIDENCE && "failed" in it.eventIds })
+        assertEquals(Phase.IMPLEMENT, replay.revisions[8].phase)
+        assertEquals(Phase.FINAL_GATE, replay.revisions[11].phase)
+        assertNull(replay.revisions[11].terminalReason)
+        assertEquals(Phase.DONE_WITH_ACCEPTED_RISK, replay.revisions[12].phase)
+        assertEquals("Risk accepted", replay.revisions[12].terminalReason)
+        assertEquals(listOf("close"), replay.edgesThrough(12)
+            .single { it.transfer.kind == TransferKind.RESULT }.eventIds)
+        assertEquals(emptySet(), replay.edgesThrough(11)
+            .filter { it.transfer.from == Role.VERIFIER && it.transfer.kind.name == "EXECUTION" }
+            .flatMap { it.eventIds }.toSet())
+    }
+
     @Test fun approvalsPersistAndRejectStaleCards() {
         val project = Files.createTempDirectory("breed-lab-project")
         val folder = Files.createDirectories(project.resolve(".breed-operator/test-mission"))

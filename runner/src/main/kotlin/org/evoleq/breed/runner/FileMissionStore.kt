@@ -28,52 +28,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         }
     }
 
-    private fun read(): Snapshot = DataInputStream(BufferedInputStream(Files.newInputStream(file))).use { input ->
-        val format = input.readUTF()
-        require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8"))
-        require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
-        cooperationRoles.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
-        val hasCode = format == "breed-mission-7" || format == "breed-mission-8"
-        val hasClose = format == "breed-mission-8"
-        val contract = if ((format == "breed-mission-6" || hasCode) && input.readBoolean())
-            VerificationContract(input.readUTF(), input.readUTF(), input.readUTF(),
-                requireCodeReview = hasCode && input.readBoolean()) else null
-        require(contract == genesis.verificationContract) { "Verification contract changed" }
-        var state = genesis
-        val count = input.readInt()
-        require(count in 0..100_000)
-        repeat(count) {
-            val event = Event(genesis.mission, input.readUTF(), input.readLong(),
-                genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command(hasCode, hasClose),
-                if (format != "breed-mission-1") input.messages() else emptyList())
-            state = (evolve(state, event) as? Transition.Applied)?.state ?: error("Invalid journal")
-        }
-        val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
-            genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
-        val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8")) input.usageRecords() else
-            state.journal.filter { it.participant.role != Role.HUMAN }.map {
-                UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
-            } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
-                it.runnerId, DispatchOutcome.UNCERTAIN) })
-        val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8") && input.readBoolean())
-            QuotaWait(input.readUTF(), Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()))
-        else null
-        require(quotaWait == null || claim == null)
-        require(input.read() == -1)
-        if (claim != null) {
-            require(claim.revision in 0..state.revision)
-            val intervening = state.journal.drop(claim.revision.toInt())
-            val beforeStop = if (state.phase == Phase.HALTED) {
-                require(intervening.lastOrNull()?.command is Command.Stop)
-                intervening.dropLast(1)
-            } else {
-                require(state.phase.actor == claim.participant.role)
-                intervening
-            }
-            require(beforeStop.all { it.command is Command.SubmitFeedback })
-        }
-        Snapshot(state, claim, usage, quotaWait)
-    }
+    private fun read(): Snapshot = Files.newInputStream(file).use { decodeMissionSnapshot(it, genesis) }
 
     private fun write(snapshot: Snapshot) {
         val temp = Files.createTempFile(dir, "mission-", ".tmp")
@@ -120,6 +75,65 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 
     private companion object { val localLocks = Any() }
 }
+
+/** Decodes an already opened journal. The caller owns the stream and source validation. */
+fun decodeMissionSnapshot(source: InputStream, genesis: Cooperation): Snapshot =
+    decodeMissionSnapshot(source, genesis) {}
+
+fun decodeMissionSnapshot(
+    source: InputStream,
+    genesis: Cooperation,
+    onApplied: (Cooperation) -> Unit
+): Snapshot {
+    require(genesis.revision == 0L && genesis.journal.isEmpty())
+    val input = DataInputStream(BufferedInputStream(source))
+    val format = input.readUTF()
+    require(format in setOf("breed-mission-1", "breed-mission-2", "breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8"))
+    require(input.readUTF() == genesis.mission && input.readInt() == genesis.turnLimit)
+    cooperationRoles.forEach { require(input.readUTF() == genesis.participants.getValue(it).id) }
+    val hasCode = format == "breed-mission-7" || format == "breed-mission-8"
+    val hasClose = format == "breed-mission-8"
+    val contract = if ((format == "breed-mission-6" || hasCode) && input.readBoolean())
+        VerificationContract(input.readUTF(), input.readUTF(), input.readUTF(),
+            requireCodeReview = hasCode && input.readBoolean()) else null
+    require(contract == genesis.verificationContract) { "Verification contract changed" }
+    var state = genesis
+    val count = input.readInt()
+    require(count in 0..100_000)
+    repeat(count) {
+        val event = Event(genesis.mission, input.readUTF(), input.readLong(),
+            genesis.participants.getValue(Role.valueOf(input.readUTF())), input.command(hasCode, hasClose),
+            if (format != "breed-mission-1") input.messages() else emptyList())
+        state = (evolve(state, event) as? Transition.Applied)?.state ?: error("Invalid journal")
+        onApplied(state)
+    }
+    val claim = if (input.readBoolean()) Claim(input.readUTF(), input.readLong(),
+        genesis.participants.getValue(Role.valueOf(input.readUTF())), input.readUTF()) else null
+    val usage = if (format in setOf("breed-mission-3", "breed-mission-4", "breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8")) input.usageRecords() else
+        state.journal.filter { it.participant.role != Role.HUMAN }.map {
+            UsageRecord(it.id, it.revision, it.participant.role, null, DispatchOutcome.HISTORICAL)
+        } + listOfNotNull(claim?.let { UsageRecord(it.id, it.revision, it.participant.role,
+            it.runnerId, DispatchOutcome.UNCERTAIN) })
+    val quotaWait = if (format in setOf("breed-mission-5", "breed-mission-6", "breed-mission-7", "breed-mission-8") && input.readBoolean())
+        QuotaWait(input.readUTF(), Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()))
+    else null
+    require(quotaWait == null || claim == null)
+    require(input.read() == -1)
+    if (claim != null) {
+        require(claim.revision in 0..state.revision)
+        val intervening = state.journal.drop(claim.revision.toInt())
+        val beforeStop = if (state.phase == Phase.HALTED) {
+            require(intervening.lastOrNull()?.command is Command.Stop)
+            intervening.dropLast(1)
+        } else {
+            require(state.phase.actor == claim.participant.role)
+            intervening
+        }
+        require(beforeStop.all { it.command is Command.SubmitFeedback })
+    }
+    return Snapshot(state, claim, usage, quotaWait)
+}
+
 
 private fun DataOutputStream.evidence(e: Evidence) {
     writeUTF(e.commit); require(e.references.size <= 10_000); writeInt(e.references.size)

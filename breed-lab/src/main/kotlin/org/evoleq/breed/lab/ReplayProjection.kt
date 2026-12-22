@@ -1,0 +1,123 @@
+package org.evoleq.breed.lab
+
+import org.evoleq.breed.core.Command
+import org.evoleq.breed.core.Cooperation
+import org.evoleq.breed.core.Event
+import org.evoleq.breed.core.Participant
+import org.evoleq.breed.core.Phase
+import org.evoleq.breed.core.Question
+import org.evoleq.breed.core.Role
+import org.evoleq.breed.runner.Snapshot
+import org.evoleq.breed.runner.decodeMissionSnapshot
+import java.io.InputStream
+
+internal enum class TransferKind { HANDOFF, APPROVAL, EXECUTION, EVIDENCE, INFORMATION, RESULT }
+
+internal data class ReplayTransfer(val from: Role, val to: Role?, val kind: TransferKind)
+internal data class ReplayEdge(val transfer: ReplayTransfer, val eventIds: List<String>)
+
+internal data class ReplayRevision(
+    val revision: Long,
+    val phase: Phase,
+    val event: Event?,
+    val question: Question?,
+    val blockingFeedbackIds: List<String>,
+    val transfers: List<ReplayTransfer>,
+    val terminalReason: String?
+)
+
+internal data class ReplayProjection(
+    val participants: Map<Role, Participant>,
+    val revisions: List<ReplayRevision>,
+    val snapshot: Snapshot
+) {
+    data class TimelineEntry(val revision: Long, val event: Event?)
+
+    fun revisionIndex(eventId: String?): Int = when (eventId) {
+        "" -> 0
+        null -> revisions.lastIndex
+        else -> revisions.indexOfFirst { it.event?.id == eventId }.takeIf { it >= 0 } ?: 0
+    }
+
+    fun timelineAt(revision: Long): List<TimelineEntry> = revisions.takeWhile { it.revision <= revision }.map {
+        TimelineEntry(it.revision, it.event)
+    }
+
+    fun componentEvents(role: Role?, revision: Long): List<ReplayRevision> =
+        revisions.take(revision.toInt() + 1).filter { step ->
+            step.event?.participant?.role == role && step.event != null ||
+                step.transfers.any { it.from == role || it.to == role }
+        }
+
+    fun effectsAt(revision: Long): Snapshot? = snapshot.takeIf { it.state.revision == revision }
+
+    fun edgesThrough(revision: Long): List<ReplayEdge> {
+        require(revision in 0..revisions.last().revision)
+        val eventsByTransfer = linkedMapOf<ReplayTransfer, MutableList<String>>()
+        for (frame in revisions.take(revision.toInt() + 1)) {
+            val event = frame.event ?: continue
+            for (transfer in frame.transfers) {
+                eventsByTransfer.getOrPut(transfer) { mutableListOf() }.add(event.id)
+            }
+        }
+        return eventsByTransfer.map { (transfer, events) -> ReplayEdge(transfer, events.toList()) }
+    }
+}
+
+/** Keep event details and compact navigation frames, without retaining every cumulative journal. */
+internal fun projectReplay(source: InputStream, genesis: Cooperation): ReplayProjection {
+    var before = genesis
+    val revisions = mutableListOf(genesis.frame(null, emptyList()))
+    val snapshot = decodeMissionSnapshot(source, genesis) { after ->
+        val event = after.journal.last()
+        revisions.add(after.frame(event, transfers(before, after, event)))
+        before = after
+    }
+    return ReplayProjection(genesis.participants.toMap(), revisions.toList(), snapshot)
+}
+
+private fun Cooperation.frame(event: Event?, transfers: List<ReplayTransfer>) =
+    ReplayRevision(
+        revision, phase, event, question, feedbackBlockingApproval().map { it.id }, transfers,
+        when (val command = event?.command) {
+            is Command.Stop -> command.reason
+            is Command.Close -> command.rationale
+            else -> if (phase == Phase.HALTED) "Turn limit reached" else null
+        }
+    )
+
+private fun transfers(before: Cooperation, after: Cooperation, event: Event): List<ReplayTransfer> {
+    val actor = event.participant.role
+    val next = after.phase.actor
+    val command = event.command
+    val transfer = when (command) {
+        is Command.Propose -> when (before.phase) {
+            Phase.REVIEWER_PLAN -> Role.HUMAN
+            Phase.IMPLEMENTOR_PLAN, Phase.IMPLEMENTOR_DIALOGUE -> Role.REVIEWER
+            Phase.REVIEWER_DIALOGUE -> Role.IMPLEMENTOR
+            else -> null
+        }?.takeIf { it == next && it != actor }
+            ?.let { ReplayTransfer(actor, it, TransferKind.HANDOFF) }
+        is Command.Agree -> if (after.phase == Phase.PLAN_GATE)
+            ReplayTransfer(actor, Role.HUMAN, TransferKind.HANDOFF) else null
+        is Command.Ask -> ReplayTransfer(actor, Role.HUMAN, TransferKind.INFORMATION)
+        is Command.Handover -> when (after.phase) {
+            Phase.VERIFICATION -> ReplayTransfer(actor, Role.VERIFIER, TransferKind.HANDOFF)
+            Phase.REVIEW -> ReplayTransfer(actor, Role.REVIEWER, TransferKind.HANDOFF)
+            else -> null
+        }
+        is Command.Resolve -> ReplayTransfer(actor, before.question?.from, TransferKind.INFORMATION)
+        is Command.Approve -> ReplayTransfer(actor, next, TransferKind.APPROVAL)
+        is Command.Verify, is Command.Review -> ReplayTransfer(actor, next, TransferKind.EVIDENCE)
+        is Command.Close, is Command.Stop -> ReplayTransfer(actor, null, TransferKind.RESULT)
+        is Command.SubmitFeedback -> ReplayTransfer(actor, command.recipient, TransferKind.INFORMATION)
+        is Command.AddressFeedback -> ReplayTransfer(actor, Role.HUMAN, TransferKind.INFORMATION)
+    }
+    return buildList {
+        transfer?.let { add(it) }
+        if (next == null && transfer?.kind != TransferKind.RESULT) {
+            add(ReplayTransfer(actor, null, TransferKind.RESULT))
+        }
+        addAll(event.messages.map { ReplayTransfer(actor, it.to, TransferKind.INFORMATION) })
+    }.distinct()
+}

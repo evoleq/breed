@@ -17,6 +17,7 @@ repositories {
 dependencies {
     implementation(project(":core"))
     implementation(project(":runner"))
+    implementation("org.evoleq.toolkit:toolkit-evolution:0.7.1")
     testImplementation(kotlin("test"))
     intellijPlatform {
         if (localIdePath == null) intellijIdeaUltimate("2026.3.0.1") else local(localIdePath)

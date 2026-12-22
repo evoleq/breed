@@ -99,6 +99,10 @@ Use `status` for the first check. It should report the initial reviewer turn wit
 
 Run `resume-due` periodically under the same account and with the same config path. A host-local timer can invoke it while normal GitHub CI remains separate. It exits without starting a model turn when there is no due quota wait. Use a private deployment repository or a dedicated isolated environment if GitHub Actions will dispatch work to a self-hosted host.
 
+### Planning and review instructions for Breed itself
+
+For missions changing Breed, include the [mandatory CSA policy](csa-policy.md) in both role instructions or give both roles access to the pinned revision. Check the reviewer baseline as well as the implementation branch. Local setup preserves existing role files, so reconcile older instructions explicitly before the next dispatch. Adopting projects supply their own policies.
+
 ### Recover a rejected planning dialogue
 
 Check `pilot CONFIG status` after a blocked run, even when the CLI exits successfully.

@@ -1,15 +1,31 @@
 package org.evoleq.breed.lab.host
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
+import com.intellij.ui.content.Content
 import org.evoleq.breed.lab.LocalMission
 import org.evoleq.breed.lab.LocalMissions
+import org.evoleq.breed.lab.ReplayProjection
+import org.evoleq.breed.lab.ui.ReplayPanel
 import org.evoleq.breed.lab.ui.MissionPanel
+import org.jetbrains.jewel.ui.component.DefaultButton
+import org.jetbrains.jewel.ui.component.Text
+import org.jetbrains.jewel.ui.component.TextField
+import androidx.compose.foundation.text.input.TextFieldState
+import com.intellij.ide.util.PropertiesComponent
 import org.evoleq.breed.lab.ui.DemoPanel
 import org.jetbrains.jewel.bridge.addComposeTab
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
@@ -23,14 +39,57 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         var missions by mutableStateOf(emptyList<LocalMission>())
         var message by mutableStateOf<String?>(null)
         var busy by mutableStateOf(false)
-        val local = project.basePath?.let { runCatching { LocalMissions(Path.of(it)) }.getOrNull() }
+        val basePath = project.basePath
+        fun local() = LocalMissions(Path.of(requireNotNull(basePath)))
+        var replay by mutableStateOf<LoadedReplay?>(null)
+        var replayError by mutableStateOf<String?>(null)
+        var selectedEvent by mutableStateOf<String?>(null)
+        var reload by mutableStateOf<(() -> Unit)?>(null)
+        var externalSource by mutableStateOf<Triple<String, String, String>?>(null)
+        val contentManager = toolWindow.contentManager
+        var replayContent: Content? = null
+        fun replayIsValid() = !project.isDisposed && !contentManager.isDisposed &&
+            replayContent?.isValid == true
+        val requests = ReplayRequests(::replayIsValid)
+        var pending: java.util.concurrent.Future<*>? = null
+        val preferences = PropertiesComponent.getInstance(project)
+
+        fun inspect(key: String, sourceLabel: String, load: (LocalMissions) -> ReplayProjection) {
+            if (!replayIsValid()) return
+            val request = requests.begin(key)
+            pending?.cancel(false)
+            replay = null
+            replayError = "Loading replay…"
+            reload = { inspect(key, sourceLabel, load) }
+            pending = application.executeOnPooledThread {
+                val result = runCatching { load(local()) }
+                application.invokeLater {
+                    requests.ifCurrent(request) {
+                        pending = null
+                        result.onSuccess {
+                            selectedEvent = preferences.getValue(request.eventPreferenceKey)
+                            replay = LoadedReplay(request, sourceLabel, it)
+                            replayError = null
+                        }.onFailure { replayError = "Replay unavailable: ${it.message}" }
+                    }
+                }
+            }
+        }
+
+        fun inspectExternal(source: Triple<String, String, String>) {
+            val (folder, projectId, missionId) = source
+            inspect("external:${folder.length}:$folder:${projectId.length}:$projectId:$missionId", folder) {
+                it.replayExternal(Path.of(folder), Path.of(requireNotNull(basePath)).toRealPath(),
+                    projectId, missionId)
+            }
+        }
 
         fun run(action: () -> String?) {
             if (busy) return
-            if (local == null) { message = "Open a local project to inspect Breed missions."; return }
+            if (basePath == null) { message = "Open a local project to inspect Breed missions."; return }
             busy = true
             application.executeOnPooledThread {
-                val result = runCatching { action() to local.list() }
+                val result = runCatching { action() to local().list() }
                 application.invokeLater {
                     if (!project.isDisposed) {
                         result.onSuccess { (notice, cards) -> missions = cards; message = notice }
@@ -41,9 +100,93 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
             }
         }
         toolWindow.addComposeTab("Mission") {
-            MissionPanel(missions, message, busy, { run { null } }, { card -> run { local!!.approve(card) } })
+            MissionPanel(missions, message, busy, { run { null } }, { card -> run { local().approve(card) } })
         }
         toolWindow.addComposeTab("Synthetic Demo") { DemoPanel() }
+        val externalFolder = TextFieldState()
+        val externalProject = TextFieldState()
+        val externalMission = TextFieldState()
+        val priorContents = contentManager.contents
+        toolWindow.addComposeTab("Replay") {
+            Column(Modifier.fillMaxSize().padding(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DefaultButton(onClick = {
+                        if (!replayIsValid()) return@DefaultButton
+                        requests.clear()
+                        pending?.cancel(false)
+                        pending = null
+                        reload = null
+                        replay = null
+                        replayError = null
+                        run { null }
+                    }) { Text("Sources") }
+                    DefaultButton(onClick = { reload?.invoke() }, enabled = reload != null) { Text("Refresh replay") }
+                }
+                replayError?.let { Text(it) }
+                val current = replay
+                if (current != null) {
+                    key(current.request.sourceKey) {
+                        ReplayPanel(current.projection, current.sourceLabel, selectedEvent) { event ->
+                            requests.ifCurrent(current.request) {
+                                selectedEvent = event
+                                preferences.setValue(current.request.eventPreferenceKey, event)
+                            }
+                        }
+                    }
+                } else {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        for (card in missions) {
+                            DefaultButton(onClick = {
+                                inspect("local:${card.config}:${card.id}", card.config.toString()) { it.replayLocal(card) }
+                            }, enabled = card.error == null) { Text(card.id) }
+                            card.error?.let { Text(it) }
+                        }
+                        externalSource?.let { source ->
+                            DefaultButton(onClick = { inspectExternal(source) }) {
+                                Text("${source.third} (external)")
+                            }
+                        }
+                        Text("External source folder")
+                        TextField(state = externalFolder)
+                        Text("Authorized project identity")
+                        TextField(state = externalProject)
+                        Text("Expected mission identity")
+                        TextField(state = externalMission)
+                        DefaultButton(onClick = {
+                            val source = Triple(externalFolder.text.toString(),
+                                externalProject.text.toString(), externalMission.text.toString())
+                            externalSource = source
+                            inspectExternal(source)
+                        }, enabled = externalFolder.text.isNotBlank() && externalProject.text.isNotBlank() && externalMission.text.isNotBlank()) {
+                            Text("Authorize and inspect")
+                        }
+                    }
+                }
+            }
+        }
+        replayContent = contentManager.contents.singleOrNull { content ->
+            priorContents.none { it === content }
+        }
+        val content = replayContent
+        if (content == null) {
+            replayError = "Replay unavailable: could not identify the Replay tab."
+        } else {
+            Disposer.register(content, Disposable {
+                val clearRequest = Runnable {
+                    requests.clear()
+                    pending?.cancel(false)
+                    pending = null
+                }
+                if (application.isDispatchThread) clearRequest.run()
+                else application.invokeLater(clearRequest)
+            })
+        }
         run { null }
     }
+
+    private data class LoadedReplay(
+        val request: ReplayRequests.Request,
+        val sourceLabel: String,
+        val projection: ReplayProjection,
+    )
 }
