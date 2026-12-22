@@ -470,11 +470,29 @@ replay_control_words() {
   left=$((width * 9 / 14))
   case "$control" in
     catalog) demo_region "$name" replay-control "$((left + 15))" 99 93 24 7 ;;
-    approval) demo_region "$name" replay-approval "$left" 68 "$((width - left))" 123 11 ;;
-    prev) demo_region "$name" replay-control "$((left + 16))" 167 68 24 7 ;;
+    approval) demo_region "$name" replay-approval "$left" 68 "$((width - left))" 202 11 ;;
+    prev) demo_region "$name" replay-control "$left" 100 "$((width - left))" 170 11 ;;
     refresh) demo_region "$name" replay-control "$((left + 98))" 75 115 24 7 ;;
     *) return 1 ;;
   esac
+}
+
+replay_latest_prev_point() {
+  # At the head, Prev is enabled and Next drops out at 65% contrast.
+  # Timeline anchors the navigation row even when the heading wraps.
+  awk -F '\t' '
+    tolower($12) == "prev" {
+      prev++; px = $7; py = $8 + $10 / 2; right = $7 + $9
+    }
+    tolower($12) == "next" { next_labels++ }
+    tolower($12) == "timeline" {
+      timeline++; tx = $7; ty = $8 + $10 / 2
+    }
+    END {
+      if (prev != 1 || timeline != 1 || next_labels ||
+          right >= tx || tx - right > 200 || py - ty < -5 || py - ty > 5) exit 1
+      print int((px + right) / 2), int(py)
+    }' "$1"
 }
 
 demo_observed_proposal_words() {
@@ -517,7 +535,7 @@ wait_for_demo() {
     if [[ $forbidden == replay-approval ]]; then
       local replay_actions="$evidence/$name-replay-approval.tsv"
       replay_control_words "$name" approval > "$replay_actions" || return 1
-      if ! agreement_point "$replay_actions" '^approve( initial plan| demo plan)?$' absent; then
+      if ! agreement_point "$replay_actions" '^approve( (initial |demo )?plan)?$' absent; then
         sleep 2
         continue
       fi
@@ -526,7 +544,7 @@ wait_for_demo() {
       if [[ $region == replay-control ]]; then
         case "$required" in
           catalog) agreement_point "$match_words" '^lab-smoke$' ;;
-          prev) agreement_point "$match_words" '^prev$' ;;
+          prev) replay_latest_prev_point "$match_words" ;;
           refresh) agreement_point "$match_words" '^refresh replay$' ;;
         esac
       else
@@ -598,7 +616,7 @@ click_demo_point
 wait_for_demo replay-catalog catalog '' replay-control
 click_demo_point
 wait_for_demo replay-latest 'revision: 2' replay-approval
-wait_for_demo replay-prev prev '' replay-control
+wait_for_demo replay-prev prev replay-approval replay-control
 click_demo_point
 wait_for_demo replay-gate 'revision: 1' replay-approval
 wait_for_demo replay-refresh refresh '' replay-control
