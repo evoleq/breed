@@ -1,0 +1,532 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ide=$(realpath "$1")
+delivery=$(realpath "$2")
+evidence=$(realpath -m breed-lab/build/smoke-evidence)
+mkdir -p "$evidence"
+sandbox=$(mktemp -d)
+project="$sandbox/breed-lab-smoke/project"
+pid=
+cleanup() {
+  xwininfo -root -tree > "$evidence/windows.log" 2>&1 || true
+  import -window root "$evidence/desktop.png" 2>/dev/null || true
+  if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; fi
+  if [[ -f $sandbox/log/idea.log ]]; then cp "$sandbox/log/idea.log" "$evidence/"; fi
+}
+trap cleanup EXIT
+mkdir -p "$sandbox"/{config,plugins,home,data,cache}
+mkdir -p "$project/.idea" "$sandbox/config/options"
+# Keep IDE notifications in the event log of this isolated profile.
+cat > "$sandbox/config/options/notifications.xml" <<'XML'
+<application>
+  <component name="NotificationConfiguration" showBalloons="false" />
+</application>
+XML
+printf 'Breed Lab smoke project\n' > "$project/lab-smoke-fixture.txt"
+gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs='-Xmx1500m -XX:MaxMetaspaceSize=512m' \
+  :breed-lab:writeSmokeMission -PbreedLabSmokeProject="$project" --console=plain > "$evidence/fixture.log" 2>&1
+[[ -s $project/.breed-operator/lab-smoke/runtime/mission.bin ]]
+zips=("$delivery"/*.zip)
+[[ ${#zips[@]} == 1 && -f ${zips[0]} ]]
+expected=$(cat "$delivery/SHA256SUMS")
+actual=$(cd "$delivery" && sha256sum -- "${zips[0]##*/}")
+[[ $actual == "$expected" ]]
+unzip -q "${zips[0]}" -d "$sandbox/plugins"
+cat > "$sandbox/idea.properties" <<PROPERTIES
+idea.config.path=$sandbox/config
+idea.system.path=$sandbox/system
+idea.plugins.path=$sandbox/plugins
+idea.log.path=$sandbox/log
+idea.initially.ask.config=never
+ide.show.tips.on.startup.default.value=false
+PROPERTIES
+cat "$ide/bin/idea64.vmoptions" > "$sandbox/idea.vmoptions"
+printf '%s\n' '-Djb.consents.confirmation.enabled=false' '-Dide.no.platform.update=true' >> "$sandbox/idea.vmoptions"
+printf '%s\n' "-Duser.home=$sandbox/home" '-Duser.language=en' '-Duser.country=US' >> "$sandbox/idea.vmoptions"
+HOME="$sandbox/home" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" XDG_CACHE_HOME="$sandbox/cache" \
+  IDEA_PROPERTIES="$sandbox/idea.properties" IDEA_VM_OPTIONS="$sandbox/idea.vmoptions" \
+  "$ide/bin/idea.sh" "$project" "$project/lab-smoke-fixture.txt" > "$evidence/launcher.log" 2>&1 &
+pid=$!
+
+wait_for() {
+  local name=$1 pattern=$2 deadline=$((SECONDS + 180))
+  until (( SECONDS >= deadline )); do
+    import -window root "$evidence/$name.png"
+    tesseract "$evidence/$name.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$name.tsv"
+    if awk -F '\t' 'NF == 12 {print $12}' "$evidence/$name.tsv" | paste -sd ' ' | grep -Ei "$pattern"; then
+      return
+    fi
+    sleep 2
+  done
+  echo "Timed out waiting for $pattern; see $evidence/$name.png" >&2
+  return 1
+}
+
+# Inspect the actual client window. Match whole OCR lines and use the first
+# word's coordinates so clicking the consent label toggles its Swing checkbox.
+agreement_point() {
+  awk -F '\t' -v pattern="$2" -v absent="${3:-}" '
+    $1 == 5 && $12 != "" {
+      line = $2 FS $3 FS $4 FS $5
+      if (line in words) {
+        words[line] = words[line] " " $12
+      } else {
+        point[line] = ($7 + int($9/2)) " " ($8 + int($10/2))
+        words[line] = $12
+      }
+    }
+    END {
+      for (line in words)
+        if (tolower(words[line]) ~ pattern) { match_count++; result = point[line] }
+      if (absent) exit (match_count != 0)
+      if (match_count != 1) exit 1
+      print result
+    }' "$1"
+}
+
+capture_window() {
+  import -window "$1" "$evidence/$2.png"
+  tesseract "$evidence/$2.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$2.tsv"
+}
+
+# In the pinned IDEA Ultimate dialog, OCR reads the enabled button as Ez.
+# Require its observed bounds and the checkbox and button color transitions.
+checked_agreement_continue_point() {
+  local before=$evidence/agreement.png after=$evidence/agreement-checked.png
+  local pixels='%wx%h %[pixel:p{35,366}] %[pixel:p{505,406}]'
+  [[ $(convert "$before" -format "$pixels" info:) == '598x435 srgb(43,45,48) srgb(25,26,28)' ]] || return 1
+  [[ $(convert "$after" -format "$pixels" info:) == '598x435 srgb(53,116,240) srgb(57,114,225)' ]] || return 1
+  awk -F '\t' '
+    $1 == 5 && $12 == "Ez" {
+      count++
+      if ($7 == 495 && $8 == 392 && $9 == 85 && $10 == 28) found = 1
+    }
+    END {
+      if (count != 1 || !found) exit 1
+      print 537, 406
+    }' "$evidence/agreement-checked.tsv"
+}
+
+accept_agreement() {
+  local dialog=$1 point x y
+  xprop -id "$dialog" WM_CLASS | grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea", "jetbrains-idea"' > /dev/null
+  timeout 15 xdotool windowactivate --sync "$dialog"
+  for ((attempt = 0; attempt < 15; attempt++)); do
+    capture_window "$dialog" agreement
+    if agreement_point "$evidence/agreement.tsv" '^jetbrains user agreement$' > /dev/null; then
+      break
+    fi
+    sleep 1
+  done
+  agreement_point "$evidence/agreement.tsv" '^jetbrains user agreement$' > /dev/null
+  # The second uppercase I can be read as a vertical bar.
+  point=$(agreement_point "$evidence/agreement.tsv" '^i confirm that [i|] have read and accept the terms of this user agreement$')
+  read -r x y <<< "$point"
+  [[ $(xdotool getactivewindow) == "$dialog" ]]
+  xdotool mousemove --window "$dialog" "$x" "$y" click 1
+
+  sleep 1
+  capture_window "$dialog" agreement-checked
+  if ! point=$(agreement_point "$evidence/agreement-checked.tsv" '^continue$'); then
+    point=$(checked_agreement_continue_point)
+  fi
+  read -r x y <<< "$point"
+  [[ $(xdotool getactivewindow) == "$dialog" ]]
+  xdotool mousemove --window "$dialog" "$x" "$y" click 1
+}
+
+trust_project_point() {
+  local image=$1 tsv=$2 parent=$3
+  # Match the exact fixture and parent names even when OCR changes the quotes
+  # or reads the warning icon and "Trust and" as "A. Tustand".
+  agreement_point "$tsv" '^(trust and|a[.] tustand) open project [^[:alnum:]]+project[^[:alnum:]]+[?]$' > /dev/null || return 1
+  agreement_point "$tsv" "^.*trust all projects in [^[:alnum:]]+$parent[^[:alnum:]]+ folder$" > /dev/null || return 1
+  # The observed layout has the parent-folder checkbox unchecked. Require
+  # that appearance and keep the click inside the single-project button.
+  [[ $(convert "$image" -format '%wx%h %[pixel:p{73,127}] %[pixel:p{272,156}]' info:) == \
+    '639x199 srgb(43,45,48) srgb(57,114,225)' ]] || return 1
+  # Tesseract misreads the white label on the blue button. Its unique bounds,
+  # the separate Don't Open control and the checked project heading identify it.
+  awk -F '\t' '
+    $1 == 5 && $7 == 219 && $8 == 152 && $9 == 113 && $10 == 28 { blue++ }
+    $1 == 5 && $7 >= 530 && $8 >= 152 && tolower($12) == "don\047t" { exitButton++ }
+    END { if (blue != 1 || exitButton != 1) exit 1 }
+  ' "$tsv" || return 1
+  printf '%s %s\n' 275 166
+}
+
+# Confirm the full-size window belongs
+# to this launch and that IDEA assigned the frame to the exact fixture path.
+is_smoke_project_frame() {
+  local width=$1 height=$2 properties=$3
+  (( width >= 1000 && height >= 700 )) &&
+    grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea", "jetbrains-idea"' "$properties" > /dev/null &&
+    grep -Fx "_NET_WM_PID(CARDINAL) = $pid" "$properties" > /dev/null &&
+    grep -F "Project frame set to Project(name=project, containerState=PRE_INIT, componentStore=$project)" \
+      "$sandbox/log/idea.log" > /dev/null 2>&1
+}
+
+trust_smoke_project() {
+  local dialog=$1 point x y
+  xprop -id "$dialog" WM_CLASS _NET_WM_PID _NET_WM_WINDOW_TYPE > "$evidence/trust-window.log"
+  capture_window "$dialog" trust
+  grep -Fx 'WM_CLASS(STRING) = "jetbrains-idea", "jetbrains-idea"' "$evidence/trust-window.log" > /dev/null
+  grep -Fx "_NET_WM_PID(CARDINAL) = $pid" "$evidence/trust-window.log" > /dev/null
+  [[ $(realpath "$project") == "$project" && -f $project/lab-smoke-fixture.txt ]]
+  if ! point=$(trust_project_point "$evidence/trust.png" "$evidence/trust.tsv" breed-lab-smoke); then
+    echo "Unrecognized IDEA fixture trust controls. See trust.png and trust.tsv." >&2
+    return 1
+  fi
+  read -r x y <<< "$point"
+  xdotool mousemove --window "$dialog" "$x" "$y"
+  [[ $(xdotool getactivewindow) == "$dialog" ]]
+  xdotool click 1
+}
+
+# IDEA's title can start with the open file or project, depending on UI settings.
+deadline=$((SECONDS + 180))
+window=
+agreement=
+trust=
+until (( SECONDS >= deadline )); do
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "IDE exited before opening the smoke project" >&2
+    exit 1
+  fi
+  dialogs=$(xdotool search --onlyvisible --name '^IntelliJ IDEA User Agreement$' || true)
+  if [[ -n $dialogs ]]; then
+    if [[ $dialogs == *$'\n'* || ( -n $agreement && $dialogs != "$agreement" ) ]]; then
+      echo "Ambiguous IDEA agreement window" >&2
+      exit 1
+    fi
+    if [[ -z $agreement ]]; then
+      agreement=$dialogs
+      if [[ ${BREED_LAB_CI_ACCEPT_AGREEMENT:-} != 1 ]]; then
+        echo "Automatic agreement acceptance is reserved for the disposable CI profile" >&2
+        exit 1
+      fi
+      accept_agreement "$agreement"
+    fi
+    sleep 2
+    continue
+  fi
+  # The 2026.3 trust prompt has a descriptive title. Keep multiple matches
+  # ambiguous and only send trust input to a small, recognized prompt.
+  dialogs=$(xdotool search --onlyvisible --name '^Trust and Open Project' || true)
+  if [[ -n $dialogs ]]; then
+    if [[ $dialogs == *$'\n'* ]]; then
+      echo "Ambiguous IDEA fixture trust window" >&2
+      exit 1
+    fi
+    if xwininfo -id "$dialogs" > "$evidence/startup-window-bounds.log" 2>&1 &&
+       xprop -id "$dialogs" WM_CLASS _NET_WM_PID > "$evidence/startup-window-owner.log" 2>&1; then
+      width=$(awk '$1 == "Width:" {print $2}' "$evidence/startup-window-bounds.log")
+      height=$(awk '$1 == "Height:" {print $2}' "$evidence/startup-window-bounds.log")
+      if [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]]; then
+        if is_smoke_project_frame "$width" "$height" "$evidence/startup-window-owner.log"; then
+          window=$dialogs
+          break
+        fi
+        if (( width < 1000 && height < 400 )); then
+          if [[ -n $trust && $dialogs != "$trust" ]]; then
+            echo "Ambiguous IDEA fixture trust window" >&2
+            exit 1
+          fi
+          if [[ -z $trust && $(xdotool getactivewindow) == "$dialogs" ]]; then
+            trust_smoke_project "$dialogs"
+            trust=$dialogs
+          fi
+        fi
+      fi
+    fi
+    sleep 2
+    continue
+  fi
+  windows=$(xdotool search --onlyvisible --name 'lab-smoke-fixture\.txt|(^|[^[:alnum:]])project([^[:alnum:]]|$)' || true)
+  if [[ -n $windows ]]; then
+    window=${windows%%$'\n'*}
+    break
+  fi
+  sleep 2
+done
+if [[ -z $window ]]; then
+  echo "Timed out waiting for the smoke project. See windows.log and desktop.png." >&2
+  exit 1
+fi
+# Frame assignment can happen during PRE_INIT. Wait for the editor to
+# render before trying the shortcut, and give the popup time to appear.
+timeout 15 xdotool windowactivate --sync "$window"
+wait_for project-editor 'lab-smoke-fixture[.]txt'
+
+find_action_tabs() {
+  awk -F '\t' '
+    $1 == 5 && $12 == "All" { all[++n] = $8; left[n] = $7 }
+    $1 == 5 && $12 == "Actions" { actions[++m] = $8; right[m] = $7; bottom[m] = $8 + $10 }
+    END {
+      for (i = 1; i <= n; i++)
+        for (j = 1; j <= m; j++)
+          if (actions[j] - all[i] >= -6 && actions[j] - all[i] <= 6 &&
+              right[j] > left[i] && right[j] - left[i] < 650) {
+            matches++
+            row = bottom[j]
+            x = left[i]
+          }
+      if (matches != 1) exit 1
+      print x, row
+    }' "$1"
+}
+
+popup=
+for attempt in {1..5}; do
+  [[ $(xdotool getactivewindow) == "$window" ]]
+  xdotool key --clearmodifiers ctrl+shift+a
+  # Poll after each keypress so a delayed popup is not toggled closed.
+  for sample in {1..4}; do
+    sleep 1
+    capture_window root find-action
+    if popup=$(find_action_tabs "$evidence/find-action.tsv"); then break 2; fi
+  done
+done
+if [[ -z $popup ]]; then
+  echo "Find Action popup did not appear. See find-action.png and find-action.tsv." >&2
+  exit 1
+fi
+focus=$(xdotool getwindowfocus)
+xdotool type 'Breed Lab'
+deadline=$((SECONDS + 30))
+action_verified=
+read -r left row <<< "$popup"
+until (( SECONDS >= deadline )); do
+  capture_window root action
+  # The footer describes the selected result. The selected Actions tab can
+  # disappear from OCR after typing, so use the popup geometry captured above.
+  if agreement_point <(awk -F '\t' -v left="$left" -v row="$row" '
+    $1 == 5 && $7 >= left - 25 && $7 < left + 240 && $8 > row + 180
+  ' "$evidence/action.tsv") '^activate breed lab window$' >/dev/null; then
+    action_verified=yes
+    break
+  fi
+  sleep 1
+done
+if [[ -z $action_verified || $(xdotool getwindowfocus) != "$focus" ]]; then
+  echo "Could not verify the selected Breed Lab window action. See action.png and action.tsv." >&2
+  exit 1
+fi
+xdotool key --clearmodifiers Return
+# Match the phase beside its label, including when OCR puts the two
+# in separate TSV blocks. A phase in the transition or journal is insufficient.
+has_unique_phase() {
+  awk -F '\t' -v phase="$2" '
+    $1 == 5 && $12 != "" {
+      words[++n] = tolower($12)
+      x[n] = $7
+      right[n] = $7 + $9
+      y[n] = $8 + int($10/2)
+    }
+    function adjacent(i, j) {
+      return x[j] >= right[i] && x[j] - right[i] <= 40 &&
+             y[j] - y[i] >= -4 && y[j] - y[i] <= 4
+    }
+    END {
+      split(phase, parts, "_")
+      for (i = 1; i <= n; i++) {
+        if (words[i] !~ /^phas(e)?:?$/) continue
+        for (j = 1; j <= n; j++) {
+          if (!adjacent(i, j)) continue
+          if (words[j] == phase ||
+              (phase == "initial_gate" && words[j] == "iniial_gate") ||
+              (phase == "implementor_plan" && words[j] == "implemen1or_plan")) matches++
+          if (words[j] == parts[1])
+            for (k = 1; k <= n; k++)
+              if (words[k] == parts[2] && adjacent(j, k)) matches++
+        }
+      }
+      if (matches != 1) exit 1
+    }' "$1"
+}
+
+wait_for_lab_panel() {
+  local name=$1 phase=$2 label=$3 deadline=$((SECONDS + 180))
+  local width height point
+  until (( SECONDS >= deadline )); do
+    [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+    import -window "$window" "$evidence/$name.png"
+    read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
+    # The fresh profile opens Breed Lab on the right. Crop to the upper
+    # right of the client and increase text contrast, including on the blue button.
+    panel_x=$((width / 2))
+    convert "$evidence/$name.png" -crop "$((width - panel_x))x$((height / 2))+$panel_x+0" +repage \
+      -colorspace gray -threshold 65% -negate "$evidence/$name-panel.png"
+    tesseract "$evidence/$name-panel.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$name.tsv"
+    if [[ $name == initial ]]; then
+      # Tesseract splits the white button label into blocks in IDEA 2026.3.
+      # Match its two visible words and the blue button separately.
+      point=$(awk -F '\t' '
+        $1 == 5 && $12 == "Approve" { ax = $7; ay = $8; aw = $9; ah = $10; approves++ }
+        $1 == 5 && $12 == "plan" && $8 >= 250 && $8 <= 272 { px = $7; py = $8; plans++ }
+        END {
+          if (approves != 1 || plans != 1 || px - ax < 50 || px - ax > 140 ||
+              py - ay < -5 || py - ay > 5) exit 1
+          print ax + int(aw/2), ay + int(ah/2)
+        }' "$evidence/$name.tsv") || point=
+      [[ $(convert "$evidence/$name.png" -format "%[pixel:p{$((panel_x + 231)),265}]" info:) == \
+        'srgb(56,113,225)' ]] || point=
+    else
+      # The final screenshot must show the recorded approval and its history.
+      if agreement_point "$evidence/$name.tsv" '^approval recorded at revision 2$' >/dev/null; then
+        point=$(agreement_point <(awk -F '\t' '
+          $1 == 5 && $7 >= 275 && $7 < 360 && $8 >= 300 && $8 < 330
+        ' "$evidence/$name.tsv") "$label") || point=
+      else
+        point=
+      fi
+    fi
+    if has_unique_phase "$evidence/$name.tsv" "$phase" && [[ -n $point ]]; then
+      read -r panel_click_x panel_click_y <<< "$point"
+      if (( panel_click_x >= 0 && panel_click_x < width - panel_x &&
+            panel_click_y >= 0 && panel_click_y < height / 2 )); then
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  echo "Timed out verifying $name in Breed Lab. See $name-panel.png and $name.tsv." >&2
+  return 1
+}
+
+wait_for_lab_panel initial initial_gate '^approve initial plan$'
+xdotool mousemove --window "$window" "$((panel_x + panel_click_x))" "$panel_click_y"
+[[ $(xdotool getactivewindow) == "$window" ]]
+xdotool click 1
+wait_for_lab_panel final-phase implementor_plan '^approved$'
+[[ -s $project/.breed-operator/lab-smoke/runtime/mission.bin ]]
+
+# Read the tab, graph and inspector independently. Map scaled OCR boxes
+# back to client coordinates and keep line IDs distinct across regions.
+demo_region() {
+  local name=$1 region=$2 left=$3 top=$4 width=$5 height=$6 mode=$7
+  local image="$evidence/$name-$region.png"
+  local scale=2
+  local -a contrast=()
+  if [[ $region == action ]]; then
+    contrast=(-threshold 65%)
+  elif [[ $region == muted-action ]]; then
+    # The disabled label peaks at gray 79 on a gray 26 background.
+    contrast=(-threshold 15%)
+    scale=3
+  fi
+  convert "$evidence/$name.png" -crop "${width}x${height}+${left}+${top}" +repage \
+    -colorspace gray "${contrast[@]}" -negate -resize "$((scale * 100))%" "$image"
+  tesseract "$image" stdout --psm "$mode" tsv 2>/dev/null |
+    awk -F '\t' -v OFS='\t' -v scale="$scale" -v region="$region" -v x="$left" -v y="$top" '
+      $1 == 5 && $12 != "" {
+        $2 = region
+        $7 = x + int($7 / scale)
+        $8 = y + int($8 / scale)
+        $9 = int($9 / scale)
+        $10 = int($10 / scale)
+        sub(/^[‘’]/, "", $12)
+        print
+      }'
+}
+
+demo_words() {
+  local name=$1 region=$2 width height left inspector
+  read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
+  left=$((width * 9 / 14))
+  inspector=$((height - 137))
+  if [[ $region == header ]]; then
+    demo_region "$name" header "$left" 34 "$((width - left))" 33 11
+  elif [[ $region == muted-action ]]; then
+    demo_region "$name" muted-action "$((left + 20))" 115 140 24 7
+  elif [[ $region == action ]]; then
+    demo_region "$name" "$region" "$left" 68 "$((width - left))" 110 11
+  else
+    demo_region "$name" graph "$left" 68 "$((width - left))" "$((inspector - 68))" 11
+    demo_region "$name" inspector "$left" "$inspector" "$((width - left))" 111 6
+  fi
+}
+
+wait_for_demo() {
+  local name=$1 required=$2 forbidden=${3:-} region=${4:-panel} required_action=${5:-}
+  local approval='^approve demo plan$' match_words
+  local deadline=$((SECONDS + 90))
+  until (( SECONDS >= deadline )); do
+    [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+    import -window "$window" "$evidence/$name.png"
+    local words="$evidence/$name-lab.tsv"
+    demo_words "$name" "$region" > "$words" || return 1
+    match_words=$words
+    if [[ $required == "$approval" || $forbidden == "$approval" || -n $required_action ]]; then
+      local action_words="$evidence/$name-action.tsv"
+      local muted_words="$evidence/$name-muted-action.tsv"
+      demo_words "$name" action > "$action_words" || return 1
+      demo_words "$name" muted-action > "$muted_words" || return 1
+      if [[ $required == "$approval" ]]; then
+        match_words=$action_words
+      fi
+      # Check absence in both renderings. For presence use the rendering
+      # corresponding to the expected enabled or disabled control.
+      if [[ $forbidden == "$approval" ]] &&
+        { ! agreement_point "$action_words" "$approval" absent ||
+          ! agreement_point "$muted_words" "$approval" absent; }; then
+        sleep 2
+        continue
+      fi
+    fi
+    if demo_point=$(agreement_point "$match_words" "$required") &&
+      { [[ -z $required_action ]] || agreement_point "$muted_words" "$required_action" >/dev/null; } &&
+      { [[ -z $forbidden || $forbidden == "$approval" ]] ||
+        agreement_point "$words" "$forbidden" absent; }; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Timed out verifying $name; see $name.png and $name-lab.tsv." >&2
+  return 1
+}
+
+click_demo_point() {
+  local x y
+  read -r x y <<< "$demo_point"
+  [[ $(xdotool getactivewindow) == "$window" ]]
+  xdotool mousemove --window "$window" "$x" "$y" click 1
+}
+
+wait_for_demo demo-tab '^[‘’]?synthetic demo$' '' header
+click_demo_point
+wait_for_demo demo-before '^observed proposal$' '' panel '^approve demo plan$'
+grep -Ei 'initial.gate' "$evidence/demo-before-lab.tsv"
+click_demo_point
+wait_for_demo demo-proposal '^connection: plan proposal$' '' panel '^approve demo plan$'
+agreement_point "$evidence/demo-proposal-lab.tsv" '^select the human gate to approve$' >/dev/null
+agreement_point "$evidence/demo-proposal-lab.tsv" '^event: reviewer-plan$' >/dev/null
+agreement_point "$evidence/demo-proposal-lab.tsv" '^target: reviewer-plan$' >/dev/null
+printf '%s\n' 'Opened INITIAL_GATE, selected the observed proposal and verified its event and target.' > "$evidence/demo-trace.txt"
+
+wait_for_demo demo-transfer '^possible transfer$' '' panel '^approve demo plan$'
+click_demo_point
+wait_for_demo demo-possible '^connection: responsibility transfer$' '' panel '^approve demo plan$'
+wait_for_demo demo-disabled '^select the human gate to approve$' '' panel '^approve demo plan$'
+demo_point=$(agreement_point "$evidence/demo-disabled-muted-action.tsv" '^approve demo plan$')
+click_demo_point
+wait_for_demo demo-still-possible '^[[]possible transfer[]]$' '' panel '^approve demo plan$'
+grep -Ei 'initial.gate' "$evidence/demo-still-possible-lab.tsv"
+wait_for_demo demo-human '^human interaction [(]next[)]$' '' panel '^approve demo plan$'
+click_demo_point
+wait_for_demo demo-selected '^approve demo plan$' '^select the human gate to approve$'
+agreement_point "$evidence/demo-selected-lab.tsv" '^human interaction .+ human$' >/dev/null
+printf '%s\n' 'Inspected the possible transfer, verified the visible approval control did not advance the gate when clicked, then selected the human gate to enable it.' >> "$evidence/demo-trace.txt"
+
+click_demo_point
+wait_for_demo demo-after '^next responsibility: implementor$' '^approve demo plan$'
+grep -Ei 'implementor.plan' "$evidence/demo-after-lab.tsv"
+agreement_point "$evidence/demo-after-lab.tsv" '^demo approval recorded$' >/dev/null
+printf '%s\n' 'Approved the selected gate and observed IMPLEMENTOR_PLAN with responsibility assigned to Implementor.' >> "$evidence/demo-trace.txt"
+wait_for_demo demo-observed '^observed transfer$' '^approve demo plan$'
+click_demo_point
+wait_for_demo demo-confirmed '^connection: responsibility transfer$' '^approve demo plan$'
+agreement_point "$evidence/demo-confirmed-lab.tsv" '^expected revision: 1$' >/dev/null
+agreement_point "$evidence/demo-confirmed-lab.tsv" '^observed proposal$' >/dev/null
+printf '%s\n' 'Selected the observed transfer and verified the accepted event in the inspector.' >> "$evidence/demo-trace.txt"
