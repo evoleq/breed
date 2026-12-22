@@ -1,27 +1,33 @@
 # Breed Lab roadmap
 
-Planning baseline, 2026-12-21 · [Product goal #14](https://github.com/evoleq/breed/issues/14) · [Lab bootstrap #16](https://github.com/evoleq/breed/issues/16) · [Draft PR #15](https://github.com/evoleq/breed/pull/15)
+Planning baseline, 2026-12-21 · Status updated 2026-12-22 · [Product goal #14](https://github.com/evoleq/breed/issues/14) · [Lab bootstrap #16](https://github.com/evoleq/breed/issues/16) · [Merged PR #15](https://github.com/evoleq/breed/pull/15)
 
 Breed Lab should let a person see how a process is composed, follow a concrete run and act at a permitted point. Gradle supplies the initial configuration under version control. Lab will also let people edit that configuration visually. Both authoring paths should produce the same validated definition. Breed remains responsible for execution.
 
+## Current status · 2026-12-22
+
+- **004 is integrated.** The interactive synthetic component graph was accepted as `DONE` and merged through [PR #29](https://github.com/evoleq/breed/pull/29) after [PR #15](https://github.com/evoleq/breed/pull/15). `main` is at [`d03242e`](https://github.com/evoleq/breed/commit/d03242e56233fbf86ba45470f65b441552355f8a). The historical TDD evidence gap accepted at Mission 004 closure remains recorded separately.
+- **005 is verified but not integrated.** The implementation candidate is [`b6389f4`](https://github.com/evoleq/breed/commit/b6389f48e6a6f78bc494e1b7d7dfe9dc8aae2ce4). The original cooperation reached `HALTED` at its round limit after the correction and private GUI check. The separately authorized completion cooperation, recorded as [005.1 in #23](https://github.com/evoleq/breed/issues/23), independently verified the unchanged candidate, received an accepting review and closed as `DONE` at revision 14. The candidate is still outside `main`; [Verify Breed](https://github.com/evoleq/breed/actions/runs/50943953101) and [Verify Breed Lab](https://github.com/evoleq/breed/actions/runs/50943953155) passed on its exact commit.
+- **Real missions 001–004 were checked in the graph.** In an isolated IDEA Ultimate 2026.3.0.1 profile, the operator installed the checksum-verified CI ZIP from `b6389f4` and inspected each authorized local mission, its terminal state and historical revisions in the Tool Window. Missions 001 and 002 are `HALTED`; 003 and 004 are `DONE`. The private journals and GUI screenshots remain with the operator. CI separately exercises the installed plugin with synthetic data. This evidence does not make the 005 candidate part of `main`.
+
 ## Delivery sequence
 
-Numbers identify planned development missions. They do not indicate that a run was started. Lab 01–03 are earlier issue labels. Independent distribution [#18](https://github.com/evoleq/breed/issues/18) and model selection research [#22](https://github.com/evoleq/breed/issues/22) have separate scopes.
+Numbers identify development missions and their original intended outcomes. The status column records subsequent delivery; it does not rewrite the original plans. Lab 01–03 are earlier issue labels. Independent distribution [#18](https://github.com/evoleq/breed/issues/18) and model selection research [#22](https://github.com/evoleq/breed/issues/22) have separate scopes.
 
-| Mission | Outcome | Evidence required |
-| --- | --- | --- |
-| [004 · Interactive graph](https://github.com/evoleq/breed/issues/17) | A synthetic cooperation appears as a visible component graph inside the IDEA Tool Window. | One human approval changes the graph only after kernel acceptance. |
-| [005 · Local missions](https://github.com/evoleq/breed/issues/23) | Project persisted local runs onto the same graph. | Read-only historical replay first, then a separately authorized active pilot with refresh and reconnect. |
-| [006 · Shared process model](https://github.com/evoleq/breed/issues/24) | Define stable identities, typed properties, connections, nesting, authority and versions. | Equivalent definitions round-trip and reproduce a run without changing its history. |
-| [007 · Gradle Kotlin DSL](https://github.com/evoleq/breed/issues/25) | Configure several named missions and reusable defaults in one project. | Independent consumer, single-mission compatibility and deterministic export without dispatch. |
-| [008 · Visual editing](https://github.com/evoleq/breed/issues/26) | Configure components in the inspector, add roles, bind agents and compose subgraphs. | A reviewed edit validates and reloads through the same model. |
-| [009 · Orchestration decision](https://github.com/evoleq/breed/issues/27) | Evaluate sequential and parallel mission composition, joins and recovery. | Document a go/no-go decision before implementing orchestration. |
+| Mission | Intended outcome | Evidence required | Status |
+| --- | --- | --- | --- |
+| [004 · Interactive graph](https://github.com/evoleq/breed/issues/17) | A synthetic cooperation appears as a visible component graph inside the IDEA Tool Window. | One human approval changes the graph only after kernel acceptance. | `DONE`; merged through #29. |
+| [005 · Local missions](https://github.com/evoleq/breed/issues/23) | Project persisted local runs onto the same graph. | Read-only historical replay first, then a separately authorized active pilot with refresh and reconnect. | Original run `HALTED`; completion 005.1 `DONE` on `b6389f4`; integration pending. |
+| [006 · Shared process model](https://github.com/evoleq/breed/issues/24) | Define stable identities, typed properties, connections, nesting, authority and versions. | Equivalent definitions round-trip and reproduce a run without changing its history. | Planned. |
+| [007 · Gradle Kotlin DSL](https://github.com/evoleq/breed/issues/25) | Configure several named missions and reusable defaults in one project. | Independent consumer, single-mission compatibility and deterministic export without dispatch. | Planned. |
+| [008 · Visual editing](https://github.com/evoleq/breed/issues/26) | Configure components in the inspector, add roles, bind agents and compose subgraphs. | A reviewed edit validates and reloads through the same model. | Planned. |
+| [009 · Orchestration decision](https://github.com/evoleq/breed/issues/27) | Evaluate sequential and parallel mission composition, joins and recovery. | Document a go/no-go decision before implementing orchestration. | Planned. |
 
-## Starting point
+## Historical starting point for 004
 
 - The [Gradle extension](https://github.com/evoleq/breed/blob/a1dc77e605244c0c77fb048c964ba54ac2ad85c3/gradle-plugin/src/main/java/org/evoleq/breed/gradle/BreedExtension.java) holds one mission ID, project ID and verification contract ID. The [runner](runner.md) keeps a history per mission.
-- In PR #15, [MissionFixture](https://github.com/evoleq/breed/blob/90072f9b0c420d968ce7afa5b3c2c22917d58683/breed-lab/src/main/kotlin/org/evoleq/breed/lab/MissionFixture.kt) already demonstrates kernel replay and an approval preview. The [local adapter](https://github.com/evoleq/breed/blob/90072f9b0c420d968ce7afa5b3c2c22917d58683/breed-lab/src/main/kotlin/org/evoleq/breed/lab/LocalMissions.kt) lists persisted missions and supports two plan gates. The [panel](https://github.com/evoleq/breed/blob/90072f9b0c420d968ce7afa5b3c2c22917d58683/breed-lab/src/main/kotlin/org/evoleq/breed/lab/ui/MissionPanel.kt) displays text and recent notices. These links pin the inspected draft, not an accepted baseline.
-- Before 004, record the accepted #16 commit, target IDE, ZIP, checks and installation evidence. Reconcile reproduction notes and [Lab CI paths](https://github.com/evoleq/breed/blob/90072f9b0c420d968ce7afa5b3c2c22917d58683/.github/workflows/verify-lab.yml) with the actual runner and workflow dependencies. An earlier acceptance cannot establish compatibility for a changed candidate.
+- In the accepted [PR #15](https://github.com/evoleq/breed/pull/15), [MissionFixture](https://github.com/evoleq/breed/blob/3d4b328716ebeb137b30f32f8797e928d0880736/breed-lab/src/main/kotlin/org/evoleq/breed/lab/MissionFixture.kt) demonstrated kernel replay and an approval preview. The [local adapter](https://github.com/evoleq/breed/blob/3d4b328716ebeb137b30f32f8797e928d0880736/breed-lab/src/main/kotlin/org/evoleq/breed/lab/LocalMissions.kt) listed persisted missions and supported two plan gates. The [panel](https://github.com/evoleq/breed/blob/3d4b328716ebeb137b30f32f8797e928d0880736/breed-lab/src/main/kotlin/org/evoleq/breed/lab/ui/MissionPanel.kt) displayed text and recent notices. These links pin the accepted 004 starting point.
+- The 004 plan required an accepted #16 baseline, pinned IDE and ZIP, checks and installation evidence. The [Lab CI workflow](https://github.com/evoleq/breed/blob/3d4b328716ebeb137b30f32f8797e928d0880736/.github/workflows/verify-lab.yml) and the eventual [004 PR](https://github.com/evoleq/breed/pull/29) record how those prerequisites were checked. Each later candidate still needs its own verification.
 
 ## Incorporating parallel work
 
@@ -52,7 +58,7 @@ This sketch shows revision 1. The solid arrow is an observed handoff. The dashed
 | Approve once | Submit the displayed target and revision. Only an accepted event makes the second edge observed. At revision 2, `IMPLEMENTOR_PLAN` highlights Implementor. The approval is no longer available. |
 | Replay, repeat or reject | Replay reproduces the same graph. A duplicate adds no edge. Stale, invalid and unauthorized commands leave the journal unchanged. Show the outcome and reload the confirmed view. |
 
-### Implementation plan and gates for 004
+### Original implementation plan and gates for 004
 
 1. **Plan.** After a separate start decision, freeze the #16 baseline. Use Breed with an independent reviewer and implementor, an isolated worktree and human approval of the plan.
 2. **Project.** Extend the existing fixture tests before wiring Compose. Derive an immutable graph from a small explicit fixture topology, accepted events and the current kernel result. Keep stable component and edge IDs separate from event occurrences. Carry labels, status, action references and inspector details as data. Use existing functional abstractions where appropriate.
@@ -60,21 +66,24 @@ This sketch shows revision 1. The solid arrow is an observed handoff. The dashed
 4. **Interact.** Offer one typed initial approval through the demo boundary. Keep command handling outside rendering. Never interpret console output, mutate a journal from the UI or infer allowed actions from layout. Keep the demo isolated from local missions and providers.
 5. **Verify.** Run deterministic tests, Lab verification and relevant Kotlin and Lean checks on the exact candidate. Install the checksum-verified ZIP in the pinned IDEA build. Capture before/after screenshots and a GUI interaction trace proving selection, approval, and the change in nodes and edges. Record run, SHA, artifact, checksum, versions and reproduction steps. Require independent review and human acceptance.
 
-004 needs only the projection seam. Real mission access, general configuration editors, dynamic role execution, a public DSL and orchestration are separate work.
+004 used the projection seam. Real mission access became the separate 005 candidate. General configuration editors, dynamic role execution, a public DSL and orchestration remain separate work.
 
 ## Mission 005 • Closed missions and history on demand
 
+This section retains the original design intent. The status above records the verified candidate; the dedicated Closed catalog grouping and the follow-up proposals below are still open.
+
 The default graph answers what needs attention now. Show the current component, the last relevant handoff, the next action and any unresolved blocker or uncertain effect. A repeated edge may show a count. Selecting it reveals individual events and revisions. Offer the full timeline and replay on demand. Collapsing history must never hide an outstanding decision or discard evidence.
 
-### Historical examples for the first read-only check
+### Historical examples checked in the private GUI run
 
-| Lab mission | Catalog view | Recorded result | Revision |
+| Lab mission | Recorded result | Terminal revision | Historical view checked |
 | --- | --- | --- | --- |
-| 001 | Closed | HALTED | 19 |
-| 002 | Closed | HALTED | 58 |
-| 003 | Closed | DONE | 13 |
+| 001 | HALTED | 19 | `INITIAL_GATE` at r1, reopen and refresh. |
+| 002 | HALTED | 58 | `QUESTION` at r57, `INITIAL_GATE` at r1, reopen and refresh. |
+| 003 | DONE | 13 | `IMPLEMENT` at r9, `INITIAL_GATE` at r1, reopen and refresh. |
+| 004 | DONE | 49 | `FINAL_GATE` at r48, `INITIAL_GATE` at r1, refresh and regular IDE restart. |
 
-**Closed** groups terminal runs in the UI. Keep the actual outcome and reason visible, including any accepted risk or unresolved effect. Selecting a closed run opens a summary with evidence and the last confirmed handoff. No approval, retry, resume or agent dispatch is available in this view. These examples describe expected projections of authorized local records. Use synthetic equivalents in CI.
+The operator checked these authorized local records with the `b6389f4` CI ZIP in an isolated IDE profile. Historical views offered no executable approval action. The private checks cover graph selection, navigation, refresh and reconnect; their raw journals and screenshots stay with the operator. CI uses synthetic equivalents. A dedicated **Closed** catalog grouping remains a follow-up proposal: it should preserve the actual outcome and reason, including accepted risk or unresolved effects, and open a read-only summary without approval, retry, resume or agent dispatch.
 
 ### Follow-up proposals
 
