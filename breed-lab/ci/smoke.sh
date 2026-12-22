@@ -501,6 +501,31 @@ demo_observed_proposal_words() {
   demo_region "$name" observed-proposal "$((width * 9 / 14 + 19))" "$((height - 167))" 139 14 7
 }
 
+demo_still_possible() {
+  local words=$1 action_words=$2 muted_words=$3
+  local approval='^approve demo plan$'
+  local selected="^([[]possible transfer[]'’]|i: [[]possible transfer)$"
+  local point
+  # Count both spellings together so a canonical row cannot mask an OCR variant.
+  point=$(agreement_point "$words" "$selected") || return 1
+  agreement_point <(awk -F '\t' '$2 == "inspector"' "$words") "$selected" >/dev/null || return 1
+  agreement_point "$words" '^connection:' >/dev/null || return 1
+  agreement_point "$words" '^target:' >/dev/null || return 1
+  local inspector
+  inspector=$(awk -F '\t' '$2 == "inspector"' "$words") || return 1
+  agreement_point - '^connection: responsibility transfer$' <<< "$inspector" >/dev/null || return 1
+  agreement_point - '^target: reviewer-plan$' <<< "$inspector" >/dev/null || return 1
+  local graph
+  graph=$(awk -F '\t' '$2 == "graph"' "$words") || return 1
+  agreement_point - '^synthetic demo' <<< "$graph" >/dev/null || return 1
+  agreement_point - '^synthetic demo [-·] initial_gate [-·] revision: 1$' <<< "$graph" >/dev/null || return 1
+  agreement_point - '^next responsibility: human interaction$' <<< "$graph" >/dev/null || return 1
+  agreement_point - '^select the human gate to approve$' <<< "$graph" >/dev/null || return 1
+  agreement_point <(awk -F '\t' '$2 == "muted-action"' "$muted_words") "$approval" >/dev/null || return 1
+  agreement_point "$action_words" "$approval" absent || return 1
+  printf '%s\n' "$point"
+}
+
 wait_for_demo() {
   local name=$1 required=$2 forbidden=${3:-} region=${4:-panel} required_action=${5:-}
   local approval='^approve demo plan$' match_words
@@ -541,7 +566,9 @@ wait_for_demo() {
       fi
     fi
     if demo_point=$(
-      if [[ $region == replay-control ]]; then
+      if [[ $name == demo-still-possible ]]; then
+        demo_still_possible "$words" "$action_words" "$muted_words"
+      elif [[ $region == replay-control ]]; then
         case "$required" in
           catalog) agreement_point "$match_words" '^lab-smoke$' ;;
           prev) replay_latest_prev_point "$match_words" ;;
@@ -586,8 +613,7 @@ wait_for_demo demo-possible '^connection: responsibility transfer$' '' panel '^a
 wait_for_demo demo-disabled '^select the human gate to approve$' '' panel '^approve demo plan$'
 demo_point=$(agreement_point "$evidence/demo-disabled-muted-action.tsv" '^approve demo plan$')
 click_demo_point
-wait_for_demo demo-still-possible "^[[]possible transfer[]'’]$" '' panel '^approve demo plan$'
-grep -Ei 'initial.gate' "$evidence/demo-still-possible-lab.tsv"
+wait_for_demo demo-still-possible '' '' panel '^approve demo plan$'
 wait_for_demo demo-human '^human interaction [(]next[)]$' '' panel '^approve demo plan$'
 click_demo_point
 wait_for_demo demo-selected '^approve demo plan$' '^select the human gate to approve$'
