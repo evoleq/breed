@@ -13,9 +13,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.evoleq.breed.core.Role
 import org.evoleq.breed.lab.GraphConnection
-import org.evoleq.breed.lab.TransferKind
+import org.evoleq.breed.lab.GraphEndpoint
+import org.evoleq.breed.lab.GraphEdgeId
 import org.evoleq.breed.lab.ReplayProjection
 import org.evoleq.breed.lab.ReplayPosition
 import org.evoleq.breed.lab.ReplaySelection
@@ -31,7 +31,7 @@ internal fun ReplayPanel(
     refresh: () -> Unit,
     selectEvent: (ReplaySelection) -> Unit,
 ) {
-    var selected by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var selected by remember { mutableStateOf<GraphSelection<GraphEndpoint, GraphEdgeId>?>(null) }
     var timeline by remember { mutableStateOf(false) }
     val position = when (val resolved = replay.position(selection)) {
         is ReplayPosition.Frame -> resolved
@@ -47,32 +47,20 @@ internal fun ReplayPanel(
     }
     val index = position.index
     val frame = replay.revisions[index]
-    val edges = remember(replay, index) { replay.edgesThrough(frame.revision) }
+    val graph = remember(replay, index) { replay.graphThrough(frame.revision) }
     val actor = frame.phase.actor
     val responsible = when {
         actor == null -> "Terminal"
         else -> replay.participants[actor]?.id ?: "Unknown ($actor)"
     }
-    val labels = buildMap {
-        replay.participants.forEach { (role, participant) ->
-            put("participant:${participant.id}", "$role · ${participant.id}")
-        }
-        put("result", "Result")
-        put("unknown", "Unknown")
+    val labels = graph.nodes.associate { it.id to it.label }
+    val current = actor?.let(replay::endpoint) ?: GraphEndpoint.Result
+    val nodes = graph.nodes.mapIndexed { i, (id, label) ->
+        GraphNode(id, if (id == current) "Current · $label" else label, (i + .5f) / graph.nodes.size)
     }
-    fun nodeId(role: Role) =
-        replay.participants[role]?.let { "participant:${it.id}" } ?: "unknown"
-    val current = actor?.let { nodeId(it) } ?: "result"
-    val nodes = labels.entries.mapIndexed { i, (id, label) ->
-        DemoNode(id, if (id == current) "Current · $label" else label, (i + .5f) / labels.size, null)
-    }
-    val connections = edges.map {
-        val transfer = it.transfer
-        val from = nodeId(transfer.from)
-        val to = transfer.to?.let { role -> nodeId(role) }
-            ?: if (transfer.kind == TransferKind.RESULT) "result" else "unknown"
-        GraphConnection(transfer.toString(), from, to,
-            "${labels.getValue(from)} → ${labels.getValue(to)} · Observed ${transfer.kind} ×${it.eventIds.size}",
+    val connections = graph.edges.map { (id, events) ->
+        GraphConnection(id, id.from, id.to,
+            "${labels.getValue(id.from)} → ${labels.getValue(id.to)} · Observed ${id.kind} ×${events.size}",
             showEndpoints = false)
     }
     var questionOpen by remember(frame.question) { mutableStateOf(false) }
@@ -137,26 +125,20 @@ internal fun ReplayPanel(
                     claim?.let { Text("Claim: $it") }
                     attempt?.let { Text("Dispatch record: $it") }
                     effects?.quotaWait?.let { Text("Quota wait: $it") }
-                    val edge = edges.firstOrNull { selected == (false to it.transfer.toString()) }
-                    val component = nodes.firstOrNull { selected == (true to it.id) }
-                    component?.let { Text(it.label) }
-                    val componentRole = replay.participants.keys.firstOrNull { nodeId(it) == component?.id }
-                    val componentEvents = when {
-                        component == null -> emptyList()
-                        componentRole != null -> replay.componentEvents(componentRole, frame.revision)
-                        component.id == "result" -> replay.revisions.take(index + 1).filter { step ->
-                            step.transfers.any { it.kind == TransferKind.RESULT }
-                        }
-                        else -> replay.revisions.take(index + 1).filter { step ->
-                            step.transfers.any { transfer ->
-                                nodeId(transfer.from) == "unknown" ||
-                                    (transfer.to?.let { nodeId(it) == "unknown" }
-                                        ?: (transfer.kind != TransferKind.RESULT))
-                            }
-                        }
-                    }.mapNotNull { it.event?.id }.toSet()
+                    val selection = selected
+                    val eventIds = when (selection) {
+                        is GraphSelection.Edge -> graph.edges.firstOrNull { it.id == selection.id }?.eventIds.orEmpty()
+                        is GraphSelection.Node -> graph.edges.filter { it.id.touches(selection.id) }.flatMap { it.eventIds }
+                        null -> emptyList()
+                    }.toSet()
+                    if (selection is GraphSelection.Node) {
+                        nodes.firstOrNull { it.id == selection.id }?.let { Text(it.label) }
+                    }
                     for (step in replay.timelineAt(frame.revision)) {
-                        if (timeline || step.event?.id in edge?.eventIds.orEmpty() || step.event?.id in componentEvents) {
+                        val event = step.event
+                        val actedHere = selection is GraphSelection.Node && selection.id is GraphEndpoint.Role &&
+                            event?.participant?.let { replay.endpoint(it.role) } == selection.id
+                        if (timeline || event?.id in eventIds || actedHere) {
                             DefaultButton(onClick = { visit(step.revision.toInt()) }) {
                                 val command = step.event?.command?.javaClass?.simpleName
                                 Text(if (command == null) "r${step.revision}" else "r${step.revision} · $command")

@@ -38,12 +38,17 @@ import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Text
 
-internal data class DemoNode(val id: String, val label: String, val center: Float, val parentId: String?)
+internal data class GraphNode<N>(val id: N, val label: String, val center: Float, val parentId: N? = null)
 
-internal fun demoNodes(graph: DemoGraph): List<DemoNode> =
+internal sealed interface GraphSelection<out N, out E> {
+    data class Node<N>(val id: N) : GraphSelection<N, Nothing>
+    data class Edge<E>(val id: E) : GraphSelection<Nothing, E>
+}
+
+internal fun demoNodes(graph: DemoGraph): List<GraphNode<String>> =
     graph.components.mapIndexed { index, component ->
         val label = if (component.id == graph.next) "${component.label} (next)" else component.label
-        DemoNode(component.id, label, (index + .5f) / graph.components.size, component.parentId)
+        GraphNode(component.id, label, (index + .5f) / graph.components.size, component.parentId)
     }
 
 internal fun demoEdgeStatus(edge: DemoEdge): String = when (edge.event?.command) {
@@ -64,13 +69,13 @@ internal fun DemoPanel() {
 
 @Composable
 private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approval) -> Unit) {
-    var selected by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var selected by remember { mutableStateOf<GraphSelection<String, String>?>(null) }
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Synthetic demo · ${graph.phase} · Revision: ${graph.revision}")
         val next = graph.components.firstOrNull { it.id == graph.next }?.label
         Text(next?.let { "Next responsibility: $it" } ?: "No next action")
         graph.approval?.let { approval ->
-            val humanSelected = selected == (true to graph.next)
+            val humanSelected = graph.next?.let { selected == GraphSelection.Node(it) } == true
             DefaultButton(onClick = { approve(approval) }, enabled = humanSelected) {
                 Text("Approve demo plan")
             }
@@ -83,8 +88,8 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
         }, selected, { selected = it }, Modifier.weight(1f))
 
         Column(Modifier.fillMaxWidth().heightIn(max = 125.dp).verticalScroll(rememberScrollState())) {
-            val component = graph.components.firstOrNull { selected == (true to it.id) }
-            val edge = graph.edges.firstOrNull { selected == (false to it.link.id) }
+            val component = graph.components.firstOrNull { selected == GraphSelection.Node(it.id) }
+            val edge = graph.edges.firstOrNull { selected == GraphSelection.Edge(it.link.id) }
             if (component == null && edge == null) Text("Select a component or connection")
             component?.let {
                 Text("${it.label} · ${it.participant?.role ?: "Service"}")
@@ -110,11 +115,11 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
 
 
 @Composable
-internal fun ComponentGraph(
-    nodes: List<DemoNode>,
-    edges: List<GraphConnection>,
-    selected: Pair<Boolean, String>?,
-    select: (Pair<Boolean, String>) -> Unit,
+internal fun <N, E> ComponentGraph(
+    nodes: List<GraphNode<N>>,
+    edges: List<GraphConnection<N, E>>,
+    selected: GraphSelection<N, E>?,
+    select: (GraphSelection<N, E>) -> Unit,
     modifier: Modifier
 ) {
     var zoom by remember { mutableStateOf(1f) }
@@ -146,7 +151,7 @@ internal fun ComponentGraph(
         val routes = graphRoutes(edges)
         Canvas(Modifier.matchParentSize()) {
             edges.forEachIndexed { index, edge ->
-                val key = false to edge.id
+                val key = GraphSelection.Edge(edge.id)
                 val route = routes[index]
                 val lane = nodeLeft - maxWidth * .22f * route.lane
                 val start = (positions.getValue(edge.from) + boxHeight * route.fromPort).toPx()
@@ -164,7 +169,7 @@ internal fun ComponentGraph(
             }
         }
         for (node in nodes) {
-            val key = true to node.id
+            val key = GraphSelection.Node(node.id)
             Box(
                 Modifier.offset(nodeLeft, positions.getValue(node.id) - boxHeight / 2)
                     .width(maxWidth / 2).height(boxHeight)
@@ -181,7 +186,7 @@ internal fun ComponentGraph(
     }
     Column(Modifier.fillMaxWidth().heightIn(max = 80.dp).verticalScroll(rememberScrollState())) {
         for (edge in edges) {
-            val key = false to edge.id
+            val key = GraphSelection.Edge(edge.id)
             Row(
                 Modifier.fillMaxWidth().border(if (selected == key) 2.dp else 1.dp, ink)
                     .testTag("graph-transfer:${edge.id}")
