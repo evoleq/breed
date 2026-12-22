@@ -1,6 +1,29 @@
 # Synthetic approval consolidation
 
-## Before inventory
+## Current synthetic approval workflow
+
+A selected gate supplies the displayed target and revision. The host supplies
+the event ID and the fixture supplies the synthetic human participant. ToolKit
+Flow dispatches the request to the kernel and describes one sealed decision.
+Under its monitor, the fixture checks cardinality and installs the kernel
+snapshot only for an applied decision. Duplicate and rejected decisions return
+distinct feedback without graph replacement.
+
+After the monitor is released, the UI reads the committed view, projects it and
+replaces the full graph before reporting success. An ordinary failure repeats
+that observation once with a fresh view, even if the first replacement already
+assigned the graph. The retry can see a later revision and performs no
+submission. Two failures leave the approval committed and report that the
+graph could not be refreshed. Cancellation and IDEA control flow propagate.
+
+See [decision, admission and Flow boundary tests](../breed-lab/src/test/kotlin/org/evoleq/breed/lab/DemoApprovalTest.kt)
+and [click, graph and recovery tests](../breed-lab/src/test/kotlin/org/evoleq/breed/lab/DemoGraphTest.kt).
+
+## Historical account of CSA 001
+
+The following inventory and findings describe the 001 experiment and its own baseline.
+
+### Before inventory
 
 Baseline commit `76665d01c644c5763e02e4bd5afd3709a8f7925a`, tree
 `b4691504182f7a2c9f175dc1a98c3ffa7eeb0a30`. The Lab has six Kotlin

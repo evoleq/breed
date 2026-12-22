@@ -58,33 +58,13 @@ internal class MissionFixture {
     }
 
     fun approve(approval: Approval): Transition =
-        approve(ApprovalRequested(approval, UUID.randomUUID().toString())).first
+        approve(ApprovalRequested(approval, UUID.randomUUID().toString()))
 
     @Synchronized
-    internal fun approve(request: ApprovalRequested): Pair<Transition, List<ApprovalEffect>> {
-        val step = approvalFlow.evolve(ApprovalStep.Pending(state), request)
-        val decided = step.state
-        check(decided is ApprovalStep.Decided) { "Submitted approval requires a decision" }
-        val effects = step.commands.iterator()
-        val decision = decided.decision
-        if (decision is Transition.Applied) {
-            check(effects.hasNext() && effects.next() == ApprovalEffect.Commit(decision.state)) {
-                "Applied approval must commit its decided snapshot first"
-            }
-            state = decision.state
-        }
-        return decision to collectUiEffects(effects, mutableListOf())
-    }
-
-    private tailrec fun collectUiEffects(
-        effects: Iterator<ApprovalEffect>,
-        pending: MutableList<ApprovalEffect>
-    ): List<ApprovalEffect> {
-        if (!effects.hasNext()) return pending
-        val effect = effects.next()
-        check(effect !is ApprovalEffect.Commit) { "Unexpected approval commit" }
-        pending.add(effect)
-        return collectUiEffects(effects, pending)
+    internal fun approve(request: ApprovalRequested): Transition {
+        val decision = approvalFlow.evolve(state, request).commands.submittedDecision()
+        if (decision is Transition.Applied) state = decision.state
+        return decision
     }
 
     internal fun approvalEvent(approval: Approval): Event =

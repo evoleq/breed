@@ -1,5 +1,6 @@
 package org.evoleq.breed.lab
 
+import com.intellij.openapi.diagnostic.ControlFlowException
 import java.util.concurrent.CancellationException
 import org.evoleq.breed.core.Command
 import org.evoleq.breed.core.Transition
@@ -50,18 +51,33 @@ class DemoGraphTest {
     }
 
     @Test
-    fun publicationFailureRecoversFromCommitWithoutSubmittingAgain() {
+    fun publicationFailureRecoversBeforeReplacingTheGraph() {
+        assertPublicationRecovery(replaceBeforeFailure = false)
+    }
+
+    @Test
+    fun publicationFailureRecoversAfterReplacingTheGraph() {
+        assertPublicationRecovery(replaceBeforeFailure = true)
+    }
+
+    private fun assertPublicationRecovery(replaceBeforeFailure: Boolean) {
         val fixture = MissionFixture()
         val approval = assertNotNull(fixture.view().approval)
-        val observations = mutableListOf<DemoGraph>()
+        var displayed = projectDemo(fixture.view())
+        var attempts = 0
         val feedback = publishDemoApproval(fixture, approval, "recover") { graph ->
             assertEquals(projectDemo(fixture.view()), graph)
-            observations.add(graph)
-            if (observations.size == 1) error("Publication unavailable")
+            assertFalse(Thread.holdsLock(fixture))
+            assertEquals(2L, graph.revision)
+            attempts++
+            if (attempts == 1 && !replaceBeforeFailure) error("Publication failed before graph replacement")
+            displayed = graph
+            if (attempts == 1) error("Publication failed after graph replacement")
         }
         assertEquals("Demo approval recorded after refreshing the graph", feedback)
-        assertEquals(2, observations.size)
-        assertEquals(observations.first(), observations.last())
+        assertEquals(2, attempts)
+        assertEquals(projectDemo(fixture.view()), displayed)
+        assertEquals("recover", displayed.edges.single { it.link.id == "approval" }.event?.id)
         assertEquals(1, fixture.view().history.count { it.event.command is Command.Approve })
     }
 
@@ -121,6 +137,34 @@ class DemoGraphTest {
         assertEquals(1, fixture.view().history.count { it.event.command is Command.Approve })
         assertEquals(1, fixture.view().history.count { it.event.id == "cancelled-refresh" })
     }
+
+    @Test
+    fun ideaControlFlowPropagatesFromEitherPublicationAttempt() {
+        for (failingAttempt in 1..2) {
+            val fixture = MissionFixture()
+            val before = fixture.view()
+            val approval = assertNotNull(before.approval)
+            val signal = IdeaControlFlowSignal()
+            var attempts = 0
+
+            val thrown = assertFailsWith<IdeaControlFlowSignal> {
+                publishDemoApproval(fixture, approval, "idea-control-flow") {
+                    attempts++
+                    if (attempts == failingAttempt) throw signal
+                    error("Publication unavailable")
+                }
+            }
+
+            assertSame(signal, thrown)
+            assertEquals(failingAttempt, attempts)
+            val after = fixture.view()
+            assertEquals(before.revision + 1, after.revision)
+            assertEquals(before.history.map { it.event }, after.history.dropLast(1).map { it.event })
+            assertEquals("idea-control-flow", after.history.last().event.id)
+        }
+    }
+
+    private class IdeaControlFlowSignal : RuntimeException(), ControlFlowException
 
     @Test
     fun rendererDistinguishesProposalFromResponsibilityTransferAtBothRevisions() {
