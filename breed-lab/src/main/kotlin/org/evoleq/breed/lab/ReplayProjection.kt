@@ -39,8 +39,8 @@ internal data class ReplayProjection(
         else -> revisions.indexOfFirst { it.event?.id == eventId }.takeIf { it >= 0 } ?: 0
     }
 
-    fun timelineAt(revision: Long): List<TimelineEntry> = revisions.map {
-        TimelineEntry(it.revision, it.event.takeIf { _ -> it.revision <= revision })
+    fun timelineAt(revision: Long): List<TimelineEntry> = revisions.takeWhile { it.revision <= revision }.map {
+        TimelineEntry(it.revision, it.event)
     }
 
     fun componentEvents(role: Role?, revision: Long): List<ReplayRevision> =
@@ -91,8 +91,21 @@ private fun transfers(before: Cooperation, after: Cooperation, event: Event): Li
     val next = after.phase.actor
     val command = event.command
     val transfer = when (command) {
-        is Command.Propose, is Command.Agree, is Command.Ask, is Command.Handover ->
-            ReplayTransfer(actor, next, TransferKind.HANDOFF)
+        is Command.Propose -> when (before.phase) {
+            Phase.REVIEWER_PLAN -> Role.HUMAN
+            Phase.IMPLEMENTOR_PLAN, Phase.IMPLEMENTOR_DIALOGUE -> Role.REVIEWER
+            Phase.REVIEWER_DIALOGUE -> Role.IMPLEMENTOR
+            else -> null
+        }?.takeIf { it == next && it != actor }
+            ?.let { ReplayTransfer(actor, it, TransferKind.HANDOFF) }
+        is Command.Agree -> if (after.phase == Phase.PLAN_GATE)
+            ReplayTransfer(actor, Role.HUMAN, TransferKind.HANDOFF) else null
+        is Command.Ask -> ReplayTransfer(actor, Role.HUMAN, TransferKind.INFORMATION)
+        is Command.Handover -> when (after.phase) {
+            Phase.VERIFICATION -> ReplayTransfer(actor, Role.VERIFIER, TransferKind.HANDOFF)
+            Phase.REVIEW -> ReplayTransfer(actor, Role.REVIEWER, TransferKind.HANDOFF)
+            else -> null
+        }
         is Command.Resolve -> ReplayTransfer(actor, before.question?.from, TransferKind.INFORMATION)
         is Command.Approve -> ReplayTransfer(actor, next, TransferKind.APPROVAL)
         is Command.Verify, is Command.Review -> ReplayTransfer(actor, next, TransferKind.EVIDENCE)
@@ -101,9 +114,8 @@ private fun transfers(before: Cooperation, after: Cooperation, event: Event): Li
         is Command.AddressFeedback -> ReplayTransfer(actor, Role.HUMAN, TransferKind.INFORMATION)
     }
     return buildList {
-        add(transfer)
-        if (command is Command.Verify) add(ReplayTransfer(actor, actor, TransferKind.EXECUTION))
-        if (next == null && transfer.kind != TransferKind.RESULT) {
+        transfer?.let { add(it) }
+        if (next == null && transfer?.kind != TransferKind.RESULT) {
             add(ReplayTransfer(actor, null, TransferKind.RESULT))
         }
         addAll(event.messages.map { ReplayTransfer(actor, it.to, TransferKind.INFORMATION) })

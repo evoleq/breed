@@ -111,6 +111,11 @@ class LocalMissionsTest {
         val local = LocalMissions(project)
         assertTrue(local.list().isEmpty())
         assertEquals(genesis, local.loadExternal(external, project, "sample-project", "sample").state)
+        val config = external.resolve("pilot.properties")
+        val originalConfig = Files.readString(config)
+        Files.writeString(config, originalConfig.replace("runtimeDirectory=runtime", "runtimeDirectory=unselected"))
+        assertEquals(genesis, local.loadExternal(external, project, "sample-project", "sample").state)
+        Files.writeString(config, originalConfig)
         val replay = local.replayExternal(external, project, "sample-project", "sample")
         assertEquals(genesis, replay.snapshot.state)
         assertEquals(listOf(0L), replay.revisions.map { it.revision })
@@ -151,7 +156,7 @@ class LocalMissionsTest {
         assertEquals(listOf(genesis.phase, firstState.phase, secondState.phase), projection.revisions.map { it.phase })
         assertEquals(secondState, projection.snapshot.state)
         assertEquals(listOf(0L, 1L, 2L), projection.revisions.map { it.revision })
-        assertEquals(listOf(null, first.id, null), projection.timelineAt(1).map { it.event?.id })
+        assertEquals(listOf(null, first.id), projection.timelineAt(1).map { it.event?.id })
         assertEquals(listOf(first.id), projection.componentEvents(Role.REVIEWER, 1).map { it.event?.id })
         assertEquals(emptyList(), projection.edgesThrough(0))
         assertEquals(listOf(first.id), projection.edgesThrough(1).single().eventIds)
@@ -190,6 +195,7 @@ class LocalMissionsTest {
         assertEquals("Question 1", projection.revisions[3].question?.text)
         val edges = projection.edgesThrough(4)
         assertEquals(listOf("ask-0", "ask-1"), edges.single { it.transfer.from == Role.REVIEWER }.eventIds)
+        assertEquals(TransferKind.INFORMATION, edges.single { it.transfer.from == Role.REVIEWER }.transfer.kind)
         val answers = edges.single { it.transfer.from == Role.HUMAN }
         assertEquals(listOf("resolve-0", "resolve-1"), answers.eventIds)
         assertEquals(TransferKind.INFORMATION, answers.transfer.kind)
@@ -253,7 +259,7 @@ class LocalMissionsTest {
         assertEquals("Risk accepted", replay.revisions[12].terminalReason)
         assertEquals(listOf("close"), replay.edgesThrough(12)
             .single { it.transfer.kind == TransferKind.RESULT }.eventIds)
-        assertEquals(setOf("failed", "passed"), replay.edgesThrough(11)
+        assertEquals(emptySet(), replay.edgesThrough(11)
             .filter { it.transfer.from == Role.VERIFIER && it.transfer.kind.name == "EXECUTION" }
             .flatMap { it.eventIds }.toSet())
     }

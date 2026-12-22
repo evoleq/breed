@@ -50,3 +50,31 @@ inzwischen fehlt, zeigt Replay r0. Ohne gespeicherte Auswahl startet es
 bei der neuesten Revision. `GraphRoutesTest` prüft getrennte Anschlüsse
 und Spuren für Gegenrichtungen, parallele Verbindungen und Schleifen.
 Der Inspektor hält lange Ereignisdetails in einem scrollbaren Bereich.
+
+Die Quellbindung verwendet `pilot.properties` und `runtime/mission.bin`
+relativ zum ausgewählten Ordner. Der Operator legt autorisierte Kopien
+mit abweichender Ablage in diesem Layout bereit. Das importierte
+`runtimeDirectory` steuert den Replay-Dateizugriff nicht. Die operative
+Freigabe verlangt dieselbe Laufzeitablage wie die Karte.
+
+Die Timeline endet an der angezeigten Revision. Mit **Next** lässt sich
+der nächste Kernelzustand öffnen. Fragen und Antworten sind
+Informationsflüsse. Ein akzeptierter Verifikationsbeleg erscheint als
+Evidenz. Der tatsächliche Ausführungsablauf bleibt ohne separaten Beleg
+unbekannt.
+
+## Gegenprobe zum abgelehnten Review
+
+Ausgangscommit `4cc05e22757fe714f60a70cb0a1eee8bfd52ef2e`.
+`bash build/mission005-evidence/check-projection.sh` kompiliert die
+Kotlin-Quellen für den fokussierten JUnit-Lauf von `LocalMissionsTest`.
+Die Testquelle hatte vor und nach den Produktionsänderungen den SHA-256
+`9d9329889945857c0b274730a613c1ff30b6e98f6fd205657c67a6b303720a3d`.
+Vor der Korrektur scheiterten vier von zehn Tests fachlich. Die Timeline
+enthielt r2 in r1, die externe Quelle suchte den importierten Ordner
+`unselected`, die Frage erschien als Übergabe und Verifikationsbefunde
+erzeugten Ausführungskanten. Nach der Korrektur bestanden alle zehn
+Tests. Die lokalen Ausgaben liegen unter `build/mission005-evidence/`
+in `review-fixes-red.log` und `review-fixes-green.log`. Der
+Gradle-Start in der Rollen-Sandbox scheiterte beim Lock-Dienst vor dem
+Testlauf.

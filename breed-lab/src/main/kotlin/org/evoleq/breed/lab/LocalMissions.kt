@@ -132,11 +132,7 @@ internal class LocalMissions(projectDirectory: Path) {
         } else {
             require(projectId == externalProjectId) { "Different project identity" }
         }
-        val runtime = Path.of(value("runtimeDirectory"))
-        require(!runtime.isAbsolute && runtime.none { it.toString() == ".." || it.toString() == "." }) {
-            "Unsafe runtime path"
-        }
-        val journalPath = folder.resolve(runtime).resolve("mission.bin")
+        val journalPath = folder.resolve("runtime").resolve("mission.bin")
         val journal = captureFile(journalPath, 64 * 1024 * 1024)
         val genesis = genesis(missionId, projectId, value("verificationContract"))
         val result = decode(journal.bytes.inputStream(), genesis)
@@ -164,11 +160,9 @@ internal class LocalMissions(projectDirectory: Path) {
         val repository = folder.resolve(value("repository"))
         val declaredProject = repository.toRealPath()
         require(declaredProject == project) { "Different repository" }
-        val runtimeSetting = Path.of(value("runtimeDirectory"))
-        require(!runtimeSetting.isAbsolute && runtimeSetting.normalize() == runtimeSetting) { "Unsafe runtime path" }
-        val configuredRuntime = folder.resolve(runtimeSetting).normalize()
-        val runtime = configuredRuntime.toRealPath()
-        require(runtime.startsWith(folder) && Files.isDirectory(runtime, NOFOLLOW_LINKS) &&
+        require(value("runtimeDirectory") == "runtime") { "Approval requires the catalog runtime layout" }
+        val runtime = folder.resolve("runtime")
+        require(Files.isDirectory(runtime, NOFOLLOW_LINKS) &&
             Files.isRegularFile(runtime.resolve("mission.bin"), NOFOLLOW_LINKS) &&
             !Files.isSymbolicLink(runtime.resolve("mission.lock"))) { "Missing or unsafe mission state" }
         return genesis(mission, value("project"), value("verificationContract")) to runtime
