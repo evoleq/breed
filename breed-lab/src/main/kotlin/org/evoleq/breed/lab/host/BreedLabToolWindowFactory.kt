@@ -61,7 +61,8 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
             pending?.cancel(false)
             replay = null
             replayError = "Loading replay…"
-            reload = { inspect(key, sourceLabel, load) }
+            val refresh = requests.refreshAction(request) { inspect(key, sourceLabel, load) }
+            reload = refresh
             pending = application.executeOnPooledThread {
                 val result = runCatching { load(local()) }
                 application.invokeLater {
@@ -73,7 +74,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                                 "" -> ReplaySelection.Origin
                                 else -> ReplaySelection.AcceptedEvent(saved)
                             }
-                            replay = LoadedReplay(request, sourceLabel, it)
+                            replay = LoadedReplay(request, sourceLabel, it, refresh)
                             replayError = null
                         }.onFailure { replayError = "Replay unavailable: ${it.message}" }
                     }
@@ -125,15 +126,16 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                         replayError = null
                         run { null }
                     }) { Text("Sources") }
-                    if (replay == null && reload != null) {
-                        DefaultButton(onClick = { reload?.invoke() }) { Text("Refresh") }
+                    val retry = reload
+                    if (replay == null && retry != null) {
+                        DefaultButton(onClick = retry) { Text("Refresh") }
                     }
                 }
                 replayError?.let { Text(it) }
                 val current = replay
                 if (current != null) {
                     key(current.request.sourceKey) {
-                        ReplayPanel(current.projection, current.sourceLabel, selectedEvent, { reload?.invoke() }) { event ->
+                        ReplayPanel(current.projection, current.sourceLabel, selectedEvent, current.refresh) { event ->
                             requests.ifCurrent(current.request) {
                                 selectedEvent = event
                                 val saved = when (event) {
@@ -200,5 +202,6 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         val request: ReplayRequests.Request,
         val sourceLabel: String,
         val projection: ReplayProjection,
+        val refresh: () -> Unit,
     )
 }
