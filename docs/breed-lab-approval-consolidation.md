@@ -92,7 +92,7 @@ or NOTICE entry, and the matching source pin includes LICENSE and no NOTICE.
 The plugin resources carry the upstream license and artifact attribution
 under `META-INF/licenses/toolkit-evolution/`. The operator verified both entries in the Lab JAR inside the plugin ZIP.
 
-## Reproduction and verified worktree
+## Reproduction and historical r13 worktree verification
 
 Run from the repository root with Gradle 8.14.3 and Java 21.
 
@@ -108,7 +108,7 @@ Gradle check and Lean build. All 14 Lab tests passed without skips. The
 plugin verifier reported compatibility with IU-263.7307.353 and flagged
 four deprecated and six experimental API usages.
 
-The inspected ZIP had SHA-256
+The historical r13 worktree ZIP had SHA-256
 `2ccb9df014d1e7f1824dca5b47ef92de03e372a65fcd2aca186aeba80e5bca84`.
 The sole added JAR was the ToolKit JVM artifact with SHA-256
 `b4c829bfdbc10c8ebbfc0c4bc0e334ac371795cbf4c227d5b9bace96021a60fc`,
@@ -116,24 +116,12 @@ matching the clean registry consumer. The operator found no duplicate
 class paths among 1,159 paths and confirmed the packaged Apache license
 matches upstream and the attribution is present.
 
-Install that ZIP in an isolated IDEA Ultimate 2026.3.0.1 profile with Java
-21 and open the Breed Lab synthetic demo. At INITIAL_GATE revision 1,
-inspect the proposal and possible edge and confirm approval is disabled
-until the human node is selected. Approve once and confirm the feedback
-“Demo approval recorded,” IMPLEMENTOR_PLAN revision 2 and the observed
-transfer with expected revision 1 and reviewer-plan target. The operator
-passed this visual scenario with the exact ZIP. The unmodified local OCR
-automation failed due to startup and dialog geometry and Find Action
-recognition. Private harness adjustments and operator interaction were
-needed. Repository CI gates were left as configured. Hosted CI for an
-exact candidate commit is pending.
+The operator passed the synthetic approval scenario described below using
+the exact r13 worktree ZIP. The unmodified local OCR automation failed on
+startup and dialog geometry and Find Action recognition. The local visual
+smoke required private harness adjustments and operator interaction.
 
-The inventory shows one additional production file and an explicit
-transaction-local decision and effect boundary. It does not measure
-whether future changes take less effort. The paired change exercise has
-no observed outcomes for this worktree.
-
-## CSA correction and r21 verification
+## CSA correction and historical r21 worktree verification
 
 `cancelledRefreshPropagatesAfterOneObservationRetry` passed on the preceding implementation
 in a 15-test characterization run. It records propagation after exactly one
@@ -175,17 +163,43 @@ IU-263.7307.353 and flagged four deprecated and six experimental API
 usages. Bytecode inspection of both tail-recursive interpreters found
 backward branches and no recursive self calls.
 
-The r21 ZIP SHA-256 is
+The historical r21 worktree ZIP had SHA-256
 `08eb07f442f64ab16b55c75dbe080eb0a00ddda93b4c3254eb038ecfee68ffef`.
 It contained the eight expected JARs and 1,164 unique class paths, with no
 duplicates. The ToolKit JVM artifact matched the registry digest above.
 The packaged Apache license matched upstream and attribution was present.
 
-The operator installed this exact ZIP in a fresh isolated IDEA profile
-and passed the visual scenario above, including the disabled click and
-the observed transfer inspection. The operator used the same private
-startup adjustments as for r13. Stock OCR automation and hosted CI for
-an exact candidate commit remain unverified.
+The operator installed the exact r21 ZIP in a fresh isolated IDEA profile
+and passed the synthetic scenario below with the same private startup
+adjustments as for r13.
+
+## Verified CI distribution
+
+The first attempts of [Verify Breed](https://github.com/evoleq/breed/actions/runs/50989146969/attempts/1)
+and [Verify Breed Lab](https://github.com/evoleq/breed/actions/runs/50989147056/attempts/1)
+passed for commit `1561ca9594c72e16624a2944ad078abee5cf7116`.
+They cover Kotlin, Lean, 16 Lab tests, plugin verification, ZIP inspection
+and the unmodified installed IDEA smoke. The verified CI ZIP has SHA-256
+`3c3c73519c90b3801fabf62d62fdcc8eaa824911f96b71b39cb045f8d8550fa2`.
+It contains eight expected JARs, 1,164 distinct class paths, and the ToolKit
+license and attribution. A fresh detached build of the same commit matched
+the CI class contents, with a manifest difference. The earlier incremental
+local artifact differed. The r13 and r21 ZIPs document local checkpoints,
+each with its own checksum and visual smoke.
+
+For manual reproduction, install the checksum-identified CI ZIP in an
+isolated IDEA Ultimate 2026.3.0.1 profile with Java 21 and open the Breed
+Lab synthetic demo. At INITIAL_GATE revision 1, inspect the proposal and
+possible edge. Confirm approval is disabled until the human node is
+selected. Approve once and confirm “Demo approval recorded,”
+IMPLEMENTOR_PLAN revision 2, and the observed transfer with expected
+revision 1 and reviewer-plan target.
+
+The verified commit has eight Kotlin production files in Breed Lab, up
+from six at baseline. The two additions separate the transaction-local
+decision and effect description from UI publication and recovery. The
+inventory measures structure. The paired change exercise has no observed
+outcomes yet.
 
 ## Controlled local-extension exercise
 
