@@ -18,6 +18,8 @@ Keep the main walkthrough short (normally three to five focused excerpts, not a 
 
 ## CSA review questions
 
+Apply the [mandatory CSA policy](csa-policy.md) to the exact candidate. Use the questions below to examine its claims, including the reasoning scope for a specific reader and task.
+
 - Can the human recognize the business intention and the sequence of operations from the top-level code?
 - Are local contracts and composition explicit? Are the right details exposed rather than hidden by naming or an elaborate DSL?
 - Does the domain layer avoid incidental context plumbing, repeated error handling, transport and resource-management noise? Are these mechanics still inspectable at their appropriate boundaries?

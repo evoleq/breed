@@ -2,6 +2,8 @@
 
 A small, provider-independent library for project-owned human–AI cooperation. An agent's role, local context, capabilities and environment belong to the adopting project. GitHub, Jira, MCP, local processes and runners are optional boundaries, never dependencies of the kernel. Craigory remains independent; its integration contract is deliberately open.
 
+Contributors and agents must follow the [Breed CSA policy](docs/csa-policy.md) during planning, implementation and independent review.
+
 ## First vertical slice
 
 - `core`: pure event-driven evolution of one cooperation, with independently prepared plans, human approval, bounded dialogue, escalation, review, evidence references, idempotent event replay and revocation.

@@ -1,7 +1,7 @@
 # Breed Lab CSA Consolidation 002
 ## Typed composition, optics and Noise Reduction
 
-**Prepared for owner authorization.** Mission `breed-lab-csa-consolidation-002` follows the accepted synthetic approval slice in [001](../breed-lab-approval-consolidation.md). The reference for the experiment is `29375b26f238a3cd278407f8d00956c469db353d`. The preparation commit adds this brief only. Its branch is `feature/breed-lab-csa-consolidation-002`.
+**Prepared for owner authorization.** Mission `breed-lab-csa-consolidation-002` follows the accepted synthetic approval slice in [001](../breed-lab-approval-consolidation.md). The reference for the experiment is `29375b26f238a3cd278407f8d00956c469db353d`. The first preparation commit `4f58b7d` added the brief. The subsequent policy revision extends it without changing the product baseline. Its branch is `feature/breed-lab-csa-consolidation-002`.
 
 [Verify Breed](https://github.com/evoleq/breed/actions/runs/50991743582/attempts/1) and [Verify Breed Lab](https://github.com/evoleq/breed/actions/runs/50991748972/attempts/1) passed on the reference. The reference distribution SHA-256 is `c7ed7cf3603b210192e82c7629199c85acb7a96faf3c8afdb7b0c41f174fc892`. The baseline has eight production Kotlin files in Lab and 16 Lab tests. Preserve the historical TDD evidence gap of 004. Keep the two earlier worktree packages and the CI package for 1561ca9 distinct from this baseline.
 
@@ -10,6 +10,23 @@
 Can a developer follow the decision, commit, observation and recovery path with less incidental detail while adding a domain step locally? The owner's CSA hypothesis covers implementation effort and the operator's context, coordination and correction effort. Evaluate both. A shorter callback can still force a reader to navigate more files to understand a failed refresh.
 
 Focus on one synchronous synthetic approval. Breed core remains the only authority for admission and evolution. Compose presents the projected state and collects input. Treat CSA and genuine Evoleq/ToolKit use as design and coding requirements. Use the pinned manuscript for definitions and justify the placement of every abstraction by the task it simplifies.
+
+## Architectural questions for both plans
+
+Apply the [binding Breed CSA policy](../csa-policy.md) throughout planning, implementation and independent review. The preparation branch carries the policy and brief. Compare product behavior with the original 29375b2 baseline. Keep changes to setup and instructions separate from product changes when assessing effort.
+
+| Question | Required evidence for this slice |
+| --- | --- |
+| Reasoning scope and human judgment | Give the same approval and failed-refresh trace to a reader. Ask who authorized the change, what was committed, what can be retried and which evidence establishes each answer. Record accuracy, time to locate the answer, contracts traversed and assumptions discovered. Mark what still requires human judgment. |
+| Direction of knowledge and embedding | Show the dependency direction from the host to the local decision. Identify the adapter that supplies the participant and event ID and embeds the returned state. Check that the decision needs no IDEA, Compose, clock or storage access. Identify unaffected observations. |
+| Capability boundaries | Identify who may submit, commit, observe and publish. Show which capability each step receives, how unauthorized input is rejected and why a presentation failure cannot resubmit an approval. Keep the kernel authoritative. |
+| Composition of paradigms | Compare a typed handoff with the current interpreters. Keep resource lifetime and synchronization with their owners. Explain which mutable mechanics can stay local and which details leak into domain reasoning. Test behavior and failure order independently of coding style. |
+| Multiple interpretations | Map one approval from the kernel event to the graph and an executable test. Compare participant, target, expected revision, decision and observed transfer. Show that a possible transfer cannot masquerade as an accepted event. Use existing identities and evidence. Keep guidance, automation and new interpreters outside the implementation scope. |
+| Noise Reduction | Compare both the ordinary path and a failed refresh. Identify removed plumbing, newly required vocabulary and any authority, cost or failure information made harder to find. Separate the operator's coordination and correction work from implementation effort. |
+
+At INITIAL_GATE present this analysis with source ranges and falsifiable expectations. At PLAN_GATE specify the checks for each relevant claim. At HANDOVER and REVIEW report observed results and unresolved limits using the existing evidence categories. A reviewer must be able to explain the process and its limits to the owner before final acceptance.
+
+Defer dynamic component loading, capability revocation on disposal and version compatibility experiments to a separate runtime composition mission. Record any affected constraints here. No new runtime or plugin lifecycle feature is authorized.
 
 ## Reviewer investigation
 
