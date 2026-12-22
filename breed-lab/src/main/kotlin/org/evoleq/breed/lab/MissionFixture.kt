@@ -36,6 +36,7 @@ internal fun replay(genesis: Cooperation, journal: List<Event>): Pair<Cooperatio
 internal class MissionFixture {
     private val human = Participant("fixture-human", Role.HUMAN)
     private val reviewer = Participant("fixture-reviewer", Role.REVIEWER)
+    private val approvalFlow = demoApprovalFlow(human)
     internal val genesis = Cooperation.start(
         "breed-lab-demo",
         listOf(human, reviewer, Participant("fixture-implementor", Role.IMPLEMENTOR))
@@ -56,7 +57,35 @@ internal class MissionFixture {
         return MissionView(state.phase, state.revision, approval, replay(genesis, state.journal).second)
     }
 
-    fun approve(approval: Approval): Transition = submit(approvalEvent(approval))
+    fun approve(approval: Approval): Transition =
+        approve(ApprovalRequested(approval, UUID.randomUUID().toString())).first
+
+    @Synchronized
+    internal fun approve(request: ApprovalRequested): Pair<Transition, List<ApprovalEffect>> {
+        val step = approvalFlow.evolve(ApprovalStep.Pending(state), request)
+        val decided = step.state
+        check(decided is ApprovalStep.Decided) { "Submitted approval requires a decision" }
+        val effects = step.commands.iterator()
+        val decision = decided.decision
+        if (decision is Transition.Applied) {
+            check(effects.hasNext() && effects.next() == ApprovalEffect.Commit(decision.state)) {
+                "Applied approval must commit its decided snapshot first"
+            }
+            state = decision.state
+        }
+        return decision to collectUiEffects(effects, mutableListOf())
+    }
+
+    private tailrec fun collectUiEffects(
+        effects: Iterator<ApprovalEffect>,
+        pending: MutableList<ApprovalEffect>
+    ): List<ApprovalEffect> {
+        if (!effects.hasNext()) return pending
+        val effect = effects.next()
+        check(effect !is ApprovalEffect.Commit) { "Unexpected approval commit" }
+        pending.add(effect)
+        return collectUiEffects(effects, pending)
+    }
 
     internal fun approvalEvent(approval: Approval): Event =
         approvalEvent(approval.revision, approval.targetId, UUID.randomUUID().toString())

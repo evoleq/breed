@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import org.evoleq.breed.core.Command
-import org.evoleq.breed.core.Transition
+import java.util.UUID
 import org.evoleq.breed.lab.Approval
 import org.evoleq.breed.lab.DemoEdge
 import org.evoleq.breed.lab.DemoGraph
@@ -46,14 +46,7 @@ internal fun DemoPanel() {
     var graph by remember { mutableStateOf(projectDemo(fixture.view())) }
     var feedback by remember { mutableStateOf<String?>(null) }
     DemoGraphPanel(graph, feedback) { approval ->
-        feedback = when (val result = fixture.approve(approval)) {
-            is Transition.Applied -> {
-                graph = projectDemo(fixture.view())
-                "Demo approval recorded"
-            }
-            is Transition.Duplicate -> "Demo approval already delivered"
-            is Transition.Rejected -> "Demo approval rejected: ${result.reason}"
-        }
+        feedback = publishDemoApproval(fixture, approval, UUID.randomUUID().toString()) { graph = it }
     }
 }
 

@@ -1,12 +1,127 @@
 package org.evoleq.breed.lab
 
+import java.util.concurrent.CancellationException
 import org.evoleq.breed.core.Command
 import org.evoleq.breed.core.Transition
 import org.evoleq.breed.lab.ui.demoEdgeStatus
 import org.evoleq.breed.lab.ui.demoNodes
+import org.evoleq.breed.lab.ui.publishDemoApproval
 import kotlin.test.*
 
 class DemoGraphTest {
+    @Test
+    fun selectedApprovalUsesHostEventIdAndPublishesConfirmedGraph() {
+        val fixture = MissionFixture()
+        val before = projectDemo(fixture.view())
+        assertEquals("human", before.next)
+        val approval = assertNotNull(before.approval)
+        assertEquals(before, projectDemo(fixture.view()))
+        val published = mutableListOf<DemoGraph>()
+        val publish: (DemoGraph) -> Unit = { graph ->
+            assertEquals(projectDemo(fixture.view()), graph)
+            assertEquals(2L, graph.revision)
+            published.add(graph)
+        }
+
+        val stale = publishDemoApproval(fixture, approval.copy(revision = 0), "stale", publish)
+        assertTrue(stale.startsWith("Demo approval rejected:"))
+        assertTrue(published.isEmpty())
+        assertEquals(before, projectDemo(fixture.view()))
+
+        val wrongTarget = publishDemoApproval(fixture, approval.copy(targetId = "wrong"), "wrong", publish)
+        assertTrue(wrongTarget.startsWith("Demo approval rejected:"))
+        assertTrue(published.isEmpty())
+        assertEquals(before, projectDemo(fixture.view()))
+
+        val eventId = "selected-approval"
+        assertEquals("Demo approval recorded", publishDemoApproval(fixture, approval, eventId, publish))
+        val after = published.single()
+        assertEquals(before.edges.map { it.link.id }, after.edges.map { it.link.id })
+        assertEquals(eventId, after.edges.single { it.link.id == "approval" }.event?.id)
+        assertEquals(approval.destination, after.phase)
+        assertEquals("implementor", after.next)
+        assertNull(after.approval)
+        assertEquals(
+            "Demo approval already delivered",
+            publishDemoApproval(fixture, approval, eventId, publish)
+        )
+        assertEquals(listOf(after), published)
+        assertEquals(1, fixture.view().history.count { it.event.id == eventId })
+    }
+
+    @Test
+    fun publicationFailureRecoversFromCommitWithoutSubmittingAgain() {
+        val fixture = MissionFixture()
+        val approval = assertNotNull(fixture.view().approval)
+        val observations = mutableListOf<DemoGraph>()
+        val feedback = publishDemoApproval(fixture, approval, "recover") { graph ->
+            assertEquals(projectDemo(fixture.view()), graph)
+            observations.add(graph)
+            if (observations.size == 1) error("Publication unavailable")
+        }
+        assertEquals("Demo approval recorded after refreshing the graph", feedback)
+        assertEquals(2, observations.size)
+        assertEquals(observations.first(), observations.last())
+        assertEquals(1, fixture.view().history.count { it.event.command is Command.Approve })
+    }
+
+    @Test
+    fun repeatedPublicationFailureReportsTheCommittedApproval() {
+        val fixture = MissionFixture()
+        val approval = assertNotNull(fixture.view().approval)
+        var attempts = 0
+
+        val feedback = publishDemoApproval(fixture, approval, "refresh-failure") {
+            attempts++
+            error("Publication unavailable")
+        }
+
+        assertEquals("Demo approval recorded, but the graph could not be refreshed", feedback)
+        assertEquals(2, attempts)
+        assertEquals(1, fixture.view().history.count { it.event.id == "refresh-failure" })
+    }
+
+    @Test
+    fun cancelledPublicationPropagatesWithoutRetryingTheCommittedApproval() {
+        val fixture = MissionFixture()
+        val approval = assertNotNull(fixture.view().approval)
+        val cancellation = CancellationException("Publication cancelled")
+        var attempts = 0
+
+        val thrown = assertFailsWith<CancellationException> {
+            publishDemoApproval(fixture, approval, "cancelled") {
+                attempts++
+                throw cancellation
+            }
+        }
+
+        assertSame(cancellation, thrown)
+        assertEquals(1, attempts)
+        assertEquals(1, fixture.view().history.count { it.event.id == "cancelled" })
+    }
+
+    @Test
+    fun cancelledRefreshPropagatesAfterOneObservationRetry() {
+        val fixture = MissionFixture()
+        val approval = assertNotNull(fixture.view().approval)
+        val cancellation = CancellationException("Refresh cancelled")
+        val observations = mutableListOf<DemoGraph>()
+
+        val thrown = assertFailsWith<CancellationException> {
+            publishDemoApproval(fixture, approval, "cancelled-refresh") { graph ->
+                assertEquals(2L, graph.revision)
+                observations.add(graph)
+                if (observations.size == 1) error("Publication unavailable")
+                throw cancellation
+            }
+        }
+
+        assertSame(cancellation, thrown)
+        assertEquals(listOf(projectDemo(fixture.view()), projectDemo(fixture.view())), observations)
+        assertEquals(1, fixture.view().history.count { it.event.command is Command.Approve })
+        assertEquals(1, fixture.view().history.count { it.event.id == "cancelled-refresh" })
+    }
+
     @Test
     fun rendererDistinguishesProposalFromResponsibilityTransferAtBothRevisions() {
         val fixture = MissionFixture()

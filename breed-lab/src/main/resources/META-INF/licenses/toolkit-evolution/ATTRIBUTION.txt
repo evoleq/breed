@@ -1,0 +1,4 @@
+Evoleq ToolKit Evolution 0.7.1
+Artifact: org.evoleq.toolkit:toolkit-evolution-jvm:0.7.1
+Project: https://github.com/evoleq/toolkit
+License: Apache License, Version 2.0 (see LICENSE)
