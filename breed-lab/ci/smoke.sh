@@ -465,31 +465,31 @@ demo_words() {
 }
 
 replay_control_words() {
-  local name=$1 control=$2 width left
-  width=$(identify -format '%w' "$evidence/$name.png")
+  local name=$1 control=$2 width height left
+  read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
   left=$((width * 9 / 14))
   case "$control" in
     catalog) demo_region "$name" replay-control "$((left + 15))" 99 93 24 7 ;;
-    approval) demo_region "$name" replay-approval "$left" 68 "$((width - left))" 202 11 ;;
-    prev) demo_region "$name" replay-control "$left" 100 "$((width - left))" 170 11 ;;
-    refresh) demo_region "$name" replay-control "$((left + 98))" 75 115 24 7 ;;
+    approval) demo_region "$name" replay-approval "$left" 68 "$((width - left))" "$((height - 68))" 11 ;;
+    prev|refresh) demo_region "$name" replay-control "$left" 68 "$((width - left))" 105 11 ;;
     *) return 1 ;;
   esac
 }
 
 replay_latest_prev_point() {
   # At the head, Prev is enabled and Next drops out at 65% contrast.
-  # Timeline anchors the navigation row even when the heading wraps.
+  # Refresh anchors the navigation row. Its full label must be unique.
+  agreement_point "$1" '^(prev )?(next )?refresh replay$' '' refresh >/dev/null || return 1
   awk -F '\t' '
     tolower($12) == "prev" {
       prev++; px = $7; py = $8 + $10 / 2; right = $7 + $9
     }
     tolower($12) == "next" { next_labels++ }
-    tolower($12) == "timeline" {
-      timeline++; tx = $7; ty = $8 + $10 / 2
+    tolower($12) == "refresh" {
+      refresh++; tx = $7; ty = $8 + $10 / 2
     }
     END {
-      if (prev != 1 || timeline != 1 || next_labels ||
+      if (prev != 1 || refresh != 1 || next_labels ||
           right >= tx || tx - right > 200 || py - ty < -5 || py - ty > 5) exit 1
       print int((px + right) / 2), int(py)
     }' "$1"
@@ -499,6 +499,31 @@ demo_observed_proposal_words() {
   local name=$1 width height
   read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
   demo_region "$name" observed-proposal "$((width * 9 / 14 + 19))" "$((height - 167))" 139 14 7
+}
+
+demo_still_possible() {
+  local words=$1 action_words=$2 muted_words=$3
+  local approval='^approve demo plan$'
+  local selected="^([[]possible transfer[]'’]|i: [[]possible transfer)$"
+  local point
+  # Count both spellings together so a canonical row cannot mask an OCR variant.
+  point=$(agreement_point "$words" "$selected") || return 1
+  agreement_point <(awk -F '\t' '$2 == "inspector"' "$words") "$selected" >/dev/null || return 1
+  agreement_point "$words" '^connection:' >/dev/null || return 1
+  agreement_point "$words" '^target:' >/dev/null || return 1
+  local inspector
+  inspector=$(awk -F '\t' '$2 == "inspector"' "$words") || return 1
+  agreement_point - '^connection: responsibility transfer$' <<< "$inspector" >/dev/null || return 1
+  agreement_point - '^target: reviewer-plan$' <<< "$inspector" >/dev/null || return 1
+  local graph
+  graph=$(awk -F '\t' '$2 == "graph"' "$words") || return 1
+  agreement_point - '^synthetic demo' <<< "$graph" >/dev/null || return 1
+  agreement_point - '^synthetic demo [-·] initial_gate [-·] revision: 1$' <<< "$graph" >/dev/null || return 1
+  agreement_point - '^next responsibility: human interaction$' <<< "$graph" >/dev/null || return 1
+  agreement_point - '^select the human gate to approve$' <<< "$graph" >/dev/null || return 1
+  agreement_point <(awk -F '\t' '$2 == "muted-action"' "$muted_words") "$approval" >/dev/null || return 1
+  agreement_point "$action_words" "$approval" absent || return 1
+  printf '%s\n' "$point"
 }
 
 wait_for_demo() {
@@ -541,11 +566,13 @@ wait_for_demo() {
       fi
     fi
     if demo_point=$(
-      if [[ $region == replay-control ]]; then
+      if [[ $name == demo-still-possible ]]; then
+        demo_still_possible "$words" "$action_words" "$muted_words"
+      elif [[ $region == replay-control ]]; then
         case "$required" in
           catalog) agreement_point "$match_words" '^lab-smoke$' ;;
           prev) replay_latest_prev_point "$match_words" ;;
-          refresh) agreement_point "$match_words" '^refresh replay$' ;;
+          refresh) agreement_point "$match_words" '^(prev )?(next )?refresh replay$' '' refresh ;;
         esac
       else
         agreement_point "$match_words" "$required"
@@ -586,8 +613,7 @@ wait_for_demo demo-possible '^connection: responsibility transfer$' '' panel '^a
 wait_for_demo demo-disabled '^select the human gate to approve$' '' panel '^approve demo plan$'
 demo_point=$(agreement_point "$evidence/demo-disabled-muted-action.tsv" '^approve demo plan$')
 click_demo_point
-wait_for_demo demo-still-possible "^[[]possible transfer[]'’]$" '' panel '^approve demo plan$'
-grep -Ei 'initial.gate' "$evidence/demo-still-possible-lab.tsv"
+wait_for_demo demo-still-possible '' '' panel '^approve demo plan$'
 wait_for_demo demo-human '^human interaction [(]next[)]$' '' panel '^approve demo plan$'
 click_demo_point
 wait_for_demo demo-selected '^approve demo plan$' '^select the human gate to approve$'

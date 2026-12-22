@@ -16,6 +16,10 @@ internal class ReplayRequests(private val contentIsValid: () -> Boolean) {
         if (owns(request)) effect()
     }
 
+    /** Reload begins the next request synchronously on the IDE thread. */
+    fun refreshAction(request: Request, reload: () -> Unit): () -> Unit =
+        { ifCurrent(request, reload) }
+
     fun owns(request: Request): Boolean = current === request && contentIsValid()
 }
 

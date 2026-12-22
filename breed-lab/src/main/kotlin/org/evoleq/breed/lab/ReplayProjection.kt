@@ -16,6 +16,20 @@ internal enum class TransferKind { HANDOFF, APPROVAL, EXECUTION, EVIDENCE, INFOR
 internal data class ReplayTransfer(val from: Role, val to: Role?, val kind: TransferKind)
 internal data class ReplayEdge(val transfer: ReplayTransfer, val eventIds: List<String>)
 
+internal sealed interface GraphEndpoint {
+    data class Role(val participantId: String) : GraphEndpoint
+    data object Result : GraphEndpoint
+    data object Unknown : GraphEndpoint
+}
+
+internal data class GraphEdgeId(val from: GraphEndpoint, val to: GraphEndpoint, val kind: TransferKind) {
+    fun touches(node: GraphEndpoint): Boolean = from == node || to == node
+}
+
+internal data class ReplayGraphNode(val id: GraphEndpoint, val label: String)
+internal data class ReplayGraphEdge(val id: GraphEdgeId, val eventIds: List<String>)
+internal data class ReplayGraph(val nodes: List<ReplayGraphNode>, val edges: List<ReplayGraphEdge>)
+
 internal data class ReplayRevision(
     val revision: Long,
     val phase: Phase,
@@ -26,6 +40,17 @@ internal data class ReplayRevision(
     val terminalReason: String?
 )
 
+internal sealed interface ReplaySelection {
+    data object Origin : ReplaySelection
+    data object Latest : ReplaySelection
+    data class AcceptedEvent(val id: String) : ReplaySelection
+}
+
+internal sealed interface ReplayPosition {
+    data class Frame(val index: Int) : ReplayPosition
+    data class Invalidated(val event: ReplaySelection.AcceptedEvent) : ReplayPosition
+}
+
 internal data class ReplayProjection(
     val participants: Map<Role, Participant>,
     val revisions: List<ReplayRevision>,
@@ -33,11 +58,20 @@ internal data class ReplayProjection(
 ) {
     data class TimelineEntry(val revision: Long, val event: Event?)
 
-    fun revisionIndex(eventId: String?): Int = when (eventId) {
-        "" -> 0
-        null -> revisions.lastIndex
-        else -> revisions.indexOfFirst { it.event?.id == eventId }.takeIf { it >= 0 } ?: 0
+    fun position(selection: ReplaySelection): ReplayPosition = when (selection) {
+        ReplaySelection.Origin -> ReplayPosition.Frame(0)
+        ReplaySelection.Latest -> ReplayPosition.Frame(revisions.lastIndex)
+        is ReplaySelection.AcceptedEvent -> revisions.indexOfFirst { it.event?.id == selection.id }
+            .takeIf { it >= 0 }?.let { ReplayPosition.Frame(it) }
+            ?: ReplayPosition.Invalidated(selection)
     }
+
+    fun lastHandoffThrough(position: ReplayPosition.Frame): ReplaySelection.AcceptedEvent? =
+        (position.index downTo 0).firstNotNullOfOrNull { index ->
+            val step = revisions[index]
+            step.event?.takeIf { step.transfers.any { transfer -> transfer.kind == TransferKind.HANDOFF } }
+                ?.let { ReplaySelection.AcceptedEvent(it.id) }
+        }
 
     fun timelineAt(revision: Long): List<TimelineEntry> = revisions.takeWhile { it.revision <= revision }.map {
         TimelineEntry(it.revision, it.event)
@@ -51,16 +85,45 @@ internal data class ReplayProjection(
 
     fun effectsAt(revision: Long): Snapshot? = snapshot.takeIf { it.state.revision == revision }
 
-    fun edgesThrough(revision: Long): List<ReplayEdge> {
+    fun endpoint(role: Role): GraphEndpoint =
+        participants[role]?.let { GraphEndpoint.Role(it.id) } ?: GraphEndpoint.Unknown
+
+    fun graphThrough(revision: Long, labels: Map<GraphEndpoint, String> = emptyMap()): ReplayGraph {
+        val edges = groupTransfers(revision, ::edgeId).map { (id, events) -> ReplayGraphEdge(id, events) }
+        val nodes = participants.map { (role, participant) ->
+            ReplayGraphNode(endpoint(role), "$role · ${participant.id}")
+        } + listOf(
+            ReplayGraphNode(GraphEndpoint.Result, "Result"),
+            ReplayGraphNode(GraphEndpoint.Unknown, "Unknown")
+        )
+        return ReplayGraph(nodes.map { it.copy(label = labels[it.id] ?: it.label) }, edges)
+    }
+
+    private fun edgeId(transfer: ReplayTransfer): GraphEdgeId {
+        val destination = when {
+            transfer.to != null -> endpoint(transfer.to)
+            transfer.kind == TransferKind.RESULT -> GraphEndpoint.Result
+            else -> GraphEndpoint.Unknown
+        }
+        return GraphEdgeId(endpoint(transfer.from), destination, transfer.kind)
+    }
+
+    fun edgesThrough(revision: Long): List<ReplayEdge> =
+        groupTransfers(revision) { it }.map { (transfer, events) -> ReplayEdge(transfer, events) }
+
+    private fun <K> groupTransfers(
+        revision: Long,
+        keyOf: (ReplayTransfer) -> K
+    ): Map<K, List<String>> {
         require(revision in 0..revisions.last().revision)
-        val eventsByTransfer = linkedMapOf<ReplayTransfer, MutableList<String>>()
+        val eventsByKey = linkedMapOf<K, MutableList<String>>()
         for (frame in revisions.take(revision.toInt() + 1)) {
             val event = frame.event ?: continue
-            for (transfer in frame.transfers) {
-                eventsByTransfer.getOrPut(transfer) { mutableListOf() }.add(event.id)
+            for (key in frame.transfers.map(keyOf).distinct()) {
+                eventsByKey.getOrPut(key) { mutableListOf() }.add(event.id)
             }
         }
-        return eventsByTransfer.map { (transfer, events) -> ReplayEdge(transfer, events.toList()) }
+        return eventsByKey
     }
 }
 

@@ -18,6 +18,7 @@ import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.Content
 import org.evoleq.breed.lab.LocalMission
 import org.evoleq.breed.lab.LocalMissions
+import org.evoleq.breed.lab.ReplaySelection
 import org.evoleq.breed.lab.ReplayProjection
 import org.evoleq.breed.lab.ui.ReplayPanel
 import org.evoleq.breed.lab.ui.MissionPanel
@@ -43,7 +44,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         fun local() = LocalMissions(Path.of(requireNotNull(basePath)))
         var replay by mutableStateOf<LoadedReplay?>(null)
         var replayError by mutableStateOf<String?>(null)
-        var selectedEvent by mutableStateOf<String?>(null)
+        var selectedEvent by mutableStateOf<ReplaySelection>(ReplaySelection.Latest)
         var reload by mutableStateOf<(() -> Unit)?>(null)
         var externalSource by mutableStateOf<Triple<String, String, String>?>(null)
         val contentManager = toolWindow.contentManager
@@ -60,15 +61,20 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
             pending?.cancel(false)
             replay = null
             replayError = "Loading replay…"
-            reload = { inspect(key, sourceLabel, load) }
+            val refresh = requests.refreshAction(request) { inspect(key, sourceLabel, load) }
+            reload = refresh
             pending = application.executeOnPooledThread {
                 val result = runCatching { load(local()) }
                 application.invokeLater {
                     requests.ifCurrent(request) {
                         pending = null
                         result.onSuccess {
-                            selectedEvent = preferences.getValue(request.eventPreferenceKey)
-                            replay = LoadedReplay(request, sourceLabel, it)
+                            selectedEvent = when (val saved = preferences.getValue(request.eventPreferenceKey)) {
+                                null -> ReplaySelection.Latest
+                                "" -> ReplaySelection.Origin
+                                else -> ReplaySelection.AcceptedEvent(saved)
+                            }
+                            replay = LoadedReplay(request, sourceLabel, it, refresh)
                             replayError = null
                         }.onFailure { replayError = "Replay unavailable: ${it.message}" }
                     }
@@ -120,16 +126,24 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                         replayError = null
                         run { null }
                     }) { Text("Sources") }
-                    DefaultButton(onClick = { reload?.invoke() }, enabled = reload != null) { Text("Refresh replay") }
+                    val retry = reload
+                    if (replay == null && retry != null) {
+                        DefaultButton(onClick = retry) { Text("Refresh") }
+                    }
                 }
                 replayError?.let { Text(it) }
                 val current = replay
                 if (current != null) {
                     key(current.request.sourceKey) {
-                        ReplayPanel(current.projection, current.sourceLabel, selectedEvent) { event ->
+                        ReplayPanel(current.projection, current.sourceLabel, selectedEvent, current.refresh) { event ->
                             requests.ifCurrent(current.request) {
                                 selectedEvent = event
-                                preferences.setValue(current.request.eventPreferenceKey, event)
+                                val saved = when (event) {
+                                    ReplaySelection.Latest -> null
+                                    ReplaySelection.Origin -> ""
+                                    is ReplaySelection.AcceptedEvent -> event.id
+                                }
+                                preferences.setValue(current.request.eventPreferenceKey, saved)
                             }
                         }
                     }
@@ -188,5 +202,6 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         val request: ReplayRequests.Request,
         val sourceLabel: String,
         val projection: ReplayProjection,
+        val refresh: () -> Unit,
     )
 }

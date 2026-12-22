@@ -13,10 +13,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.style.TextOverflow
 import org.evoleq.breed.core.Command
 import java.util.UUID
 import org.evoleq.breed.lab.Approval
@@ -28,12 +38,17 @@ import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Text
 
-internal data class DemoNode(val id: String, val label: String, val center: Float, val parentId: String?)
+internal data class GraphNode<N>(val id: N, val label: String, val center: Float, val parentId: N? = null)
 
-internal fun demoNodes(graph: DemoGraph): List<DemoNode> =
+internal sealed interface GraphSelection<out N, out E> {
+    data class Node<N>(val id: N) : GraphSelection<N, Nothing>
+    data class Edge<E>(val id: E) : GraphSelection<Nothing, E>
+}
+
+internal fun demoNodes(graph: DemoGraph): List<GraphNode<String>> =
     graph.components.mapIndexed { index, component ->
         val label = if (component.id == graph.next) "${component.label} (next)" else component.label
-        DemoNode(component.id, label, (index + .5f) / graph.components.size, component.parentId)
+        GraphNode(component.id, label, (index + .5f) / graph.components.size, component.parentId)
     }
 
 internal fun demoEdgeStatus(edge: DemoEdge): String = when (edge.event?.command) {
@@ -54,13 +69,13 @@ internal fun DemoPanel() {
 
 @Composable
 private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approval) -> Unit) {
-    var selected by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var selected by remember { mutableStateOf<GraphSelection<String, String>?>(null) }
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Synthetic demo · ${graph.phase} · Revision: ${graph.revision}")
         val next = graph.components.firstOrNull { it.id == graph.next }?.label
         Text(next?.let { "Next responsibility: $it" } ?: "No next action")
         graph.approval?.let { approval ->
-            val humanSelected = selected == (true to graph.next)
+            val humanSelected = graph.next?.let { selected == GraphSelection.Node(it) } == true
             DefaultButton(onClick = { approve(approval) }, enabled = humanSelected) {
                 Text("Approve demo plan")
             }
@@ -73,8 +88,8 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
         }, selected, { selected = it }, Modifier.weight(1f))
 
         Column(Modifier.fillMaxWidth().heightIn(max = 125.dp).verticalScroll(rememberScrollState())) {
-            val component = graph.components.firstOrNull { selected == (true to it.id) }
-            val edge = graph.edges.firstOrNull { selected == (false to it.link.id) }
+            val component = graph.components.firstOrNull { selected == GraphSelection.Node(it.id) }
+            val edge = graph.edges.firstOrNull { selected == GraphSelection.Edge(it.link.id) }
             if (component == null && edge == null) Text("Select a component or connection")
             component?.let {
                 Text("${it.label} · ${it.participant?.role ?: "Service"}")
@@ -100,11 +115,11 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
 
 
 @Composable
-internal fun ComponentGraph(
-    nodes: List<DemoNode>,
-    edges: List<GraphConnection>,
-    selected: Pair<Boolean, String>?,
-    select: (Pair<Boolean, String>) -> Unit,
+internal fun <N, E> ComponentGraph(
+    nodes: List<GraphNode<N>>,
+    edges: List<GraphConnection<N, E>>,
+    selected: GraphSelection<N, E>?,
+    select: (GraphSelection<N, E>) -> Unit,
     modifier: Modifier
 ) {
     var zoom by remember { mutableStateOf(1f) }
@@ -131,12 +146,12 @@ internal fun ComponentGraph(
             node.id to (maxHeight / 2 + (maxHeight * node.center - maxHeight / 2) * zoom + dy)
         }
         val center = maxWidth / 2 + dx
-        val boxHeight = minOf(32.dp, spacing / 2 * zoom)
+        val boxHeight = minOf(32.dp, spacing * .8f * zoom)
         val nodeLeft = center - maxWidth / 4
         val routes = graphRoutes(edges)
         Canvas(Modifier.matchParentSize()) {
             edges.forEachIndexed { index, edge ->
-                val key = false to edge.id
+                val key = GraphSelection.Edge(edge.id)
                 val route = routes[index]
                 val lane = nodeLeft - maxWidth * .22f * route.lane
                 val start = (positions.getValue(edge.from) + boxHeight * route.fromPort).toPx()
@@ -154,28 +169,54 @@ internal fun ComponentGraph(
             }
         }
         for (node in nodes) {
-            val key = true to node.id
+            val key = GraphSelection.Node(node.id)
             Box(
                 Modifier.offset(nodeLeft, positions.getValue(node.id) - boxHeight / 2)
                     .width(maxWidth / 2).height(boxHeight)
                     .border(if (selected == key) 2.dp else 1.dp, ink)
-                    .clickable { select(key) },
+                    .testTag("graph-node:${node.id}")
+                    .semantics { this.selected = selected == key }
+                    .graphFocusRail(ink)
+                    .clickable(role = Role.Button) { select(key) },
                 contentAlignment = Alignment.Center
             ) {
-                Text(node.label)
+                Text(node.label, Modifier.padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
     Column(Modifier.fillMaxWidth().heightIn(max = 80.dp).verticalScroll(rememberScrollState())) {
         for (edge in edges) {
-            val key = false to edge.id
+            val key = GraphSelection.Edge(edge.id)
             Row(
                 Modifier.fillMaxWidth().border(if (selected == key) 2.dp else 1.dp, ink)
-                    .clickable { select(key) }.padding(horizontal = 4.dp)
+                    .testTag("graph-transfer:${edge.id}")
+                    .semantics { this.selected = selected == key }
+                    .graphFocusRail(ink)
+                    .clickable(role = Role.Button) { select(key) }.padding(start = 8.dp, end = 4.dp)
             ) {
                 Text(if (selected == key) "[${edge.label}]" else edge.label)
                 if (edge.showEndpoints) Text(" · ${edge.from} → ${edge.to}")
             }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.graphFocusRail(ink: Color): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return onFocusChanged { focused = it.isFocused }.drawWithContent {
+        drawContent()
+        if (focused) {
+            val margin = 4.dp.toPx()
+            val railX = if (layoutDirection == LayoutDirection.Ltr) margin else size.width - margin
+            val inset = 3.dp.toPx()
+            drawLine(
+                color = ink,
+                start = Offset(railX, inset),
+                end = Offset(railX, (size.height - inset).coerceAtLeast(inset)),
+                strokeWidth = 2.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()))
+            )
         }
     }
 }
