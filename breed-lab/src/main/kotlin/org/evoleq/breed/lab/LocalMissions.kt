@@ -11,10 +11,18 @@ import org.evoleq.breed.core.VerificationContract
 import org.evoleq.breed.runner.FileMissionStore
 import org.evoleq.breed.runner.Herd
 import org.evoleq.breed.runner.OutputKind
+import org.evoleq.breed.runner.Snapshot
 import org.evoleq.breed.runner.Runner
+import org.evoleq.breed.runner.decodeMissionSnapshot
+import org.evoleq.breed.runner.output
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.SecureDirectoryStream
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.attribute.BasicFileAttributeView
+import java.nio.channels.Channels
 import java.util.Properties
 import java.util.UUID
 
@@ -40,10 +48,9 @@ internal class LocalMissions(projectDirectory: Path) {
         return Files.list(directory).use { entries ->
             entries.filter { Files.isDirectory(it, NOFOLLOW_LINKS) }
                 .limit(101).toList().also { require(it.size <= 100) { "Too many local missions" } }
-                .mapNotNull { folder ->
+                .map { folder ->
                     val config = folder.resolve("pilot.properties")
-                    if (!Files.isRegularFile(config, NOFOLLOW_LINKS)) null
-                    else runCatching { inspect(config) }.getOrElse { error ->
+                    runCatching { inspect(config) }.getOrElse { error ->
                         LocalMission(folder.fileName.toString(), config, null, null, "",
                             error = error.message ?: error.javaClass.simpleName)
                     }
@@ -55,7 +62,9 @@ internal class LocalMissions(projectDirectory: Path) {
         require(card.phase in setOf(Phase.INITIAL_GATE, Phase.PLAN_GATE)) { "This phase has no simple approval" }
         val target = requireNotNull(card.approvalTarget) { "Approval target missing" }
         val revision = requireNotNull(card.revision)
-        val (mission, runner) = open(card.config)
+        val (genesis, runtime) = resolve(card.config)
+        val mission = genesis.mission
+        val runner = Runner(FileMissionStore(runtime, genesis), Herd())
         val current = runner.output()
         require(current.revision == revision && current.phase == card.phase &&
             current.next.kind == OutputKind.APPROVAL_REQUIRED && current.next.targetId == target &&
@@ -69,18 +78,76 @@ internal class LocalMissions(projectDirectory: Path) {
     }
 
     private fun inspect(config: Path): LocalMission {
-        val (mission, runner) = open(config)
-        val output = runner.output()
+        val snapshot = capture(config.parent, config.parent.fileName.toString(), externalProjectId = null, ::decodeMissionSnapshot)
+        val output = snapshot.output()
         val simpleGate = output.phase in setOf(Phase.INITIAL_GATE, Phase.PLAN_GATE) &&
             output.next.kind == OutputKind.APPROVAL_REQUIRED && output.next.text.length <= 20_000
-        return LocalMission(mission, config, output.phase, output.revision,
+        return LocalMission(snapshot.state.mission, config, output.phase, output.revision,
             if (output.next.text.length <= 20_000) output.next.text else
                 "Plan exceeds the UI review limit. Use the pilot CLI to inspect and decide.",
             if (simpleGate) output.next.targetId else null,
             output.notices.takeLast(10).map { "${it.kind}: ${it.text.take(300)}" })
     }
 
-    private fun open(config: Path): Pair<String, Runner> {
+    fun loadExternal(folder: Path, authorizedProject: Path, projectId: String, missionId: String): Snapshot {
+        return captureExternal(folder, authorizedProject, projectId, missionId, ::decodeMissionSnapshot)
+    }
+
+    fun replayExternal(folder: Path, authorizedProject: Path, projectId: String, missionId: String): ReplayProjection =
+        captureExternal(folder, authorizedProject, projectId, missionId, ::projectReplay)
+
+    fun replayLocal(card: LocalMission): ReplayProjection {
+        require(card.config.parent.parent == directory && card.config.fileName.toString() == "pilot.properties")
+        return capture(card.config.parent, card.id, null, ::projectReplay)
+    }
+
+    private fun <T> captureExternal(
+        folder: Path, authorizedProject: Path, projectId: String, missionId: String,
+        decode: (InputStream, Cooperation) -> T
+    ): T {
+        require(authorizedProject == project && projectId.isNotBlank() && missionId.isNotBlank()) {
+            "Missing authorization for this project"
+        }
+        val source = folder.toAbsolutePath().normalize()
+        require(!source.startsWith(directory) && list().none { it.id == missionId }) {
+            "External source conflicts with a project-local mission"
+        }
+        return capture(source, missionId, projectId, decode)
+    }
+
+    private fun <T> capture(
+        folder: Path, missionId: String, externalProjectId: String?,
+        decode: (InputStream, Cooperation) -> T
+    ): T {
+        val configPath = Path.of("pilot.properties")
+        val config = captureFile(folder.resolve(configPath), 64 * 1024)
+        val settings = Properties().apply { config.bytes.inputStream().reader().use(::load) }
+        fun value(key: String) = requireNotNull(settings.getProperty(key)?.takeIf(String::isNotBlank)) {
+            "Missing mission setting: $key"
+        }
+        require(value("mission") == missionId) { "Different mission" }
+        val projectId = value("project")
+        if (externalProjectId == null) {
+            require(folder.resolve(value("repository")).normalize() == project) { "Different repository" }
+        } else {
+            require(projectId == externalProjectId) { "Different project identity" }
+        }
+        val journalPath = folder.resolve("runtime").resolve("mission.bin")
+        val journal = captureFile(journalPath, 64 * 1024 * 1024)
+        val genesis = genesis(missionId, projectId, value("verificationContract"))
+        val result = decode(journal.bytes.inputStream(), genesis)
+        require(journal.matches(captureFile(journalPath, journal.bytes.size)) &&
+            config.matches(captureFile(folder.resolve(configPath), config.bytes.size))) { "Mission source changed" }
+        return result
+    }
+
+    private fun genesis(mission: String, projectId: String, contract: String) =
+        Cooperation.start(mission, listOf(owner,
+            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+            verificationContract = VerificationContract(projectId, contract,
+                verifierId = "verifier", requireCodeReview = true))
+
+    private fun resolve(config: Path): Pair<Cooperation, Path> {
         require(Files.isRegularFile(config, NOFOLLOW_LINKS)) { "Missing mission configuration" }
         val folder = config.parent.toRealPath()
         require(folder.parent == directory.toRealPath()) { "Mission outside project" }
@@ -90,17 +157,79 @@ internal class LocalMissions(projectDirectory: Path) {
         }
         val mission = value("mission")
         require(mission == folder.fileName.toString()) { "Mission ID and folder differ" }
-        require(folder.resolve(value("repository")).toRealPath() == project) { "Different repository" }
-        val runtimeSetting = Path.of(value("runtimeDirectory"))
-        require(!runtimeSetting.isAbsolute && runtimeSetting.normalize() == runtimeSetting) { "Unsafe runtime path" }
-        val runtime = folder.resolve(runtimeSetting).normalize().toRealPath()
-        require(runtime.startsWith(folder) && Files.isDirectory(runtime, NOFOLLOW_LINKS) &&
+        val repository = folder.resolve(value("repository"))
+        val declaredProject = repository.toRealPath()
+        require(declaredProject == project) { "Different repository" }
+        require(value("runtimeDirectory") == "runtime") { "Approval requires the catalog runtime layout" }
+        val runtime = folder.resolve("runtime")
+        require(Files.isDirectory(runtime, NOFOLLOW_LINKS) &&
             Files.isRegularFile(runtime.resolve("mission.bin"), NOFOLLOW_LINKS) &&
             !Files.isSymbolicLink(runtime.resolve("mission.lock"))) { "Missing or unsafe mission state" }
-        val genesis = Cooperation.start(mission, listOf(owner,
-            Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
-            verificationContract = VerificationContract(value("project"), value("verificationContract"),
-                verifierId = "verifier", requireCodeReview = true))
-        return mission to Runner(FileMissionStore(runtime, genesis), Herd())
+        return genesis(mission, value("project"), value("verificationContract")) to runtime
+    }
+}
+
+private data class CapturedFile(val identities: List<Any>, val bytes: ByteArray) {
+    fun matches(other: CapturedFile) = identities == other.identities && bytes.contentEquals(other.bytes)
+}
+
+/**
+ * IDEA's boot provider wraps secure directory streams in ordinary streams.
+ * Adapt only the known local routing wrappers, without a plugin linkage to
+ * boot classes. A changed provider API fails the capture before any file open.
+ */
+private fun localCapturePath(source: Path): Path {
+    val prefix = "com.intellij.platform.core.nio.fs."
+    val type = source.javaClass
+    val routed = if (type.name == prefix + "CorePath") {
+        val routing = source.fileSystem
+        require(routing.javaClass.name == prefix + "CoreRoutingFileSystem")
+        require(routing.javaClass.getMethod("isMountedFSPath", type).invoke(routing, source) == false) {
+            "Mission source is not local"
+        }
+        type.getMethod("getDelegate").invoke(source) as Path
+    } else source
+    val fileSystem = routed.fileSystem
+    val fileSystemType = fileSystem.javaClass
+    if (fileSystemType.name != prefix + "MultiRoutingFileSystem") return routed
+
+    val provider = fileSystem.provider()
+    val path = provider.javaClass.getMethod("toDelegatePath", Path::class.java).invoke(provider, routed) as Path
+    require(path.fileSystem === fileSystemType.getMethod("getDelegate").invoke(fileSystem)) {
+        "Mission source is not local"
+    }
+    return path
+}
+
+/** Resolve every component relative to an open directory, rejecting links at every step. */
+private fun captureFile(source: Path, limit: Int): CapturedFile {
+    val path = localCapturePath(source)
+    val components = path.toList()
+    fun read(directory: SecureDirectoryStream<Path>, index: Int, identities: List<Any>): CapturedFile {
+        val name = components[index]
+        val view = directory.getFileAttributeView(name, BasicFileAttributeView::class.java, NOFOLLOW_LINKS)
+        val before = view.readAttributes()
+        val key = requireNotNull(before.fileKey()) { "Mission source identity unavailable" }
+        val result = if (index == components.lastIndex) {
+            require(before.isRegularFile && before.size() <= limit) { "Invalid mission source file" }
+            val bytes = directory.newByteChannel(name, setOf(READ, NOFOLLOW_LINKS)).use {
+                Channels.newInputStream(it).readNBytes(limit + 1)
+            }
+            require(bytes.size.toLong() == before.size()) { "Mission source size changed" }
+            CapturedFile(identities + listOf(key, before.lastModifiedTime()), bytes)
+        } else {
+            require(before.isDirectory) { "Invalid mission source directory" }
+            directory.newDirectoryStream(name, NOFOLLOW_LINKS).use { read(it, index + 1, identities + key) }
+        }
+        val after = view.readAttributes()
+        require(after.fileKey() == key && (before.isDirectory ||
+            (after.size() == before.size() && after.lastModifiedTime() == before.lastModifiedTime()))) {
+            "Mission source changed while reading"
+        }
+        return result
+    }
+    return Files.newDirectoryStream(path.root).use {
+        require(it is SecureDirectoryStream<Path>) { "Secure mission source access unavailable" }
+        read(it, 0, emptyList())
     }
 }
