@@ -48,8 +48,9 @@ import org.evoleq.breed.lab.LocalMission
 import java.nio.file.Path
 
 fun main(args: Array<String>) {
-    require(args.isEmpty() || args.toList() == listOf("--status-only"))
-    val statusOnly = args.isNotEmpty()
+    val launch = previewLaunch(args.toList())
+    if (launch.xvfb) return runXvfbPreview(launch.statusOnly)
+    val statusOnly = launch.statusOnly
     val loader = Thread.currentThread().contextClassLoader
     listOf(
         "org.evoleq.breed.lab.ui.MissionPanelKt",
@@ -100,7 +101,7 @@ fun main(args: Array<String>) {
         }
         Window(
             onCloseRequest = {
-                println("Synthetic preview close requested")
+                println(PREVIEW_CLOSE_REQUEST)
                 exitApplication()
             },
             state = windowState,
