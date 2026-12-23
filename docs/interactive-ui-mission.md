@@ -1,4 +1,4 @@
-# Interactive UI development · Breed mission template v1
+# Interactive UI development · Breed mission template v1.1
 
 **PREPARED / HOLD** · Copy the brief below into the adopting project. Pin this template by commit. An operator can use the completed brief as the owner task. It is documentation and grants no execution authority. No new runner phase, Gradle task or automatic transition is assumed.
 
@@ -6,7 +6,7 @@ Based on [Breed Lab UI 002](breed-lab-ui-002.md). The transferable part is the d
 
 ## Copyable owner task
 
-> Mission {id} in {repository}, product parent {SHA}, preparation {branch}, template {permalink}. Owner {decision maker}. Status PREPARED / HOLD.
+> Mission {id} tracked by {issue} in {repository}, product parent {SHA}, preparation {branch}, template {permalink}. Owner {decision maker}. Status PREPARED / HOLD.
 >
 > As {user}, I need to {task}. Compare {one visible difference} on {production component and call site}. Keep {behaviour, authorization and surrounding contracts} unchanged. Exclude {non-goals}.
 >
@@ -51,3 +51,13 @@ One row per comparison. Use immutable references or a digest of a saved patch fo
 For each call record mission, round, role **including operator**, provider, model, effort, start/end UTC, input, cached subset, output, reasoning subset, source and coverage per [usage accounting](usage-accounting.md). Keep human interventions, retries, corrections and CI separate. Never count subsets twice. Store raw telemetry and private frames outside Git.
 
 Measure cold start separately. For each edit capture actual save and first stable visible frame on one clock, with reload or restart indicated. Missing start means unknown latency. Separate host setup, component work and integration. Compare what changed, files read, time and corrections. A quicker frame alone does not establish lower total effort.
+
+## Lessons from a second host
+
+The web pilot needed a persistent frame because the test runner disposed its UI. An automatically wrapped label also looked like a deliberate vertical layout at one width. Use these checks when adapting the loop.
+
+- Confirm the tracking issue, production entry point and real resources before dispatch. If the test host disappears, reuse the renderer in a disposable local host. Keep fixtures and entry points out of release artifacts. Preserve a stable captured frame for asynchronous decisions.
+- Capture the untouched anchor first. If accessible naming or extraction is necessary, verify it separately, then compare the common anchor against the original. Record any semantic differences even when pixels match.
+- Pin input mode, device profile, fonts and available content width. Check long content and adjacent controls. Record existing overlap separately. A matching button size establishes only local geometry.
+- Observe delivered events at the boundary, including keyboard input and restricted users. A disabled control swallowing a click does not exercise the authorization guard.
+- Retain the selected frame across revisions. Record setup, iteration and real integration separately. Check whether a push would deploy before requesting publication.

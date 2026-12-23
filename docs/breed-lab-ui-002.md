@@ -1,8 +1,26 @@
 # Breed Lab UI 002 · Iterate on a real component
 
-**PREPARED / HOLD** · 23 December 2026 · [Roadmap](breed-lab-roadmap.md)
+**Accepted through UI 002.1 · DONE** · 23 December 2026 · [Roadmap](breed-lab-roadmap.md)
 
-Mission `breed-lab-ui-002` · Branch `feature/breed-lab-ui-002` · Product parent `b26c172d36b25ac05d61022905a4df05a1884cc8` from [#33](https://github.com/evoleq/breed/pull/33). Keep preparation as an explicit documentation delta. No dispatch until the owner authorizes reviewer planning.
+Mission `breed-lab-ui-002` · Branch `feature/breed-lab-ui-002` · Product parent `b26c172d36b25ac05d61022905a4df05a1884cc8` from [#33](https://github.com/evoleq/breed/pull/33). The original UI 002 journal remains at revision 57. The separate verification cooperation UI 002.1 closed at revision 15 on [ad36963](https://github.com/evoleq/breed/commit/ad36963cf595c435f855a1ac26d01d1e4f005e9c).
+
+
+## Outcome and evidence
+
+The [developer gallery](../breed-lab/mission-preview.md) exercises the shared Mission panel without installing the plugin between edits. Compact viewer-relative badges and conversation cards are preview features. The installed panel shares the adaptive header and protects against approval on stale cards. [Core CI](https://github.com/evoleq/breed/actions/runs/51289902768) and [Lab CI](https://github.com/evoleq/breed/actions/runs/51289902749) passed for the accepted candidate. The earlier negative review remains in the record. A renewed independent review accepted the candidate after the owner recorded two historical exceptions.
+
+- **B1.** A pre-extraction [installed baseline](https://github.com/evoleq/breed/actions/runs/51175321033) exists. Dedicated characterization before extraction is incomplete.
+- **B2.** Surviving captures show the original layout, the inline edit and the adaptive edit. Original save-to-visible intervals are unavailable. Launch timings cannot establish faster iteration.
+
+## Follow-up work
+
+1. Check whether Mission callbacks survive content disposal. Exercise queued approval and delayed publication in an isolated IDE.
+2. Keep mission identity in approval feedback when several missions share a revision or a later read fails.
+3. Bind smoke evidence to the intended project, mission, revision and section. Reject unrelated text and conflicting receipts.
+4. Keep startup and close diagnostics separate. The original intermittent shutdown cause remains unresolved.
+5. For UI 003, characterize the baseline before extraction. Collect paired images, synchronized save and visible-frame times, restart mode, feedback and per-role consumption from the first edit.
+
+The sections below retain the original planning brief.
 
 ## Owner task
 
