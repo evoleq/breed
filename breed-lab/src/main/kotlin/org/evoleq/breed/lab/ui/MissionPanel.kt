@@ -18,9 +18,10 @@ import org.jetbrains.jewel.ui.component.Text
 
 @Composable
 internal fun MissionPanel(missions: List<LocalMission>, message: String?, busy: Boolean,
-                          onRefresh: () -> Unit, onApprove: (LocalMission) -> Unit) {
+                          onRefresh: () -> Unit, onApprove: (LocalMission) -> Unit, stale: Boolean = false) {
     MissionPanelContent(
         missions, message, busy, onRefresh, onApprove,
+        stale = stale,
         text = { Text(it) },
         button = { label, enabled, action ->
             DefaultButton(onClick = action, enabled = enabled) { Text(label) }
@@ -41,6 +42,7 @@ internal fun MissionPanelContent(
     cardColors: MissionCardColors? = null,
     showRefresh: Boolean = true,
     emptyMessage: String = "No missions found in .breed-operator/*/pilot.properties for this project.",
+    stale: Boolean = false,
 ) {
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
@@ -55,6 +57,7 @@ internal fun MissionPanelContent(
         else message?.let { text(it) }
         if (missions.isEmpty() && !busy) text(emptyMessage)
         missions.forEach { mission ->
+            previousCardLabel(stale)?.let { text(it) }
             if (statusCard != null && missions.size == 1 && cardColors != null &&
                 mission.phase != null && mission.revision != null && mission.error == null
             ) {
@@ -67,9 +70,8 @@ internal fun MissionPanelContent(
                 if (mission.error == null) text("Next step: ${mission.next}")
             }
             if (mission.error == null) {
-                if (mission.approvalTarget != null) {
-                    val label = if (mission.phase == Phase.INITIAL_GATE) "Approve initial plan" else "Approve plan"
-                    button(label, !busy) { onApprove(mission) }
+                approvalButton(mission, busy, stale)?.let { approval ->
+                    button(approval.label, approval.enabled) { if (approval.enabled) onApprove(mission) }
                 }
                 text("History")
                 if (mission.history.isEmpty()) text("No events yet.")
@@ -77,6 +79,17 @@ internal fun MissionPanelContent(
             }
         }
     }
+}
+
+internal fun previousCardLabel(stale: Boolean): String? =
+    if (stale) "Previous catalog data" else null
+
+internal data class MissionApprovalButton(val label: String, val enabled: Boolean)
+
+internal fun approvalButton(mission: LocalMission, busy: Boolean, stale: Boolean): MissionApprovalButton? {
+    if (mission.error != null || mission.approvalTarget == null) return null
+    val label = if (mission.phase == Phase.INITIAL_GATE) "Approve initial plan" else "Approve plan"
+    return MissionApprovalButton(label, !busy && !stale)
 }
 
 @Composable

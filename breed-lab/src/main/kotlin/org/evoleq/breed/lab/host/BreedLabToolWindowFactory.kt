@@ -16,7 +16,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.Content
-import org.evoleq.breed.lab.LocalMission
 import org.evoleq.breed.lab.LocalMissions
 import org.evoleq.breed.lab.ReplaySelection
 import org.evoleq.breed.lab.ReplayProjection
@@ -37,9 +36,6 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         ApplicationManager.getApplication().assertIsDispatchThread()
         val application = ApplicationManager.getApplication()
-        var missions by mutableStateOf(emptyList<LocalMission>())
-        var message by mutableStateOf<String?>(null)
-        var busy by mutableStateOf(false)
         val basePath = project.basePath
         fun local() = LocalMissions(Path.of(requireNotNull(basePath)))
         var replay by mutableStateOf<LoadedReplay?>(null)
@@ -90,23 +86,15 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
             }
         }
 
-        fun run(action: () -> String?) {
-            if (busy) return
-            if (basePath == null) { message = "Open a local project to inspect Breed missions."; return }
-            busy = true
-            application.executeOnPooledThread {
-                val result = runCatching { action() to local().list() }
-                application.invokeLater {
-                    if (!project.isDisposed) {
-                        result.onSuccess { (notice, cards) -> missions = cards; message = notice }
-                            .onFailure { message = "Could not read local missions: ${it.message ?: it.javaClass.simpleName}" }
-                        busy = false
-                    }
-                }
-            }
-        }
+        val catalog = MissionCatalog(
+            hasProject = basePath != null,
+            read = { local().list() },
+            approve = { local().approve(it) },
+            background = { work -> application.executeOnPooledThread { work() } },
+            publish = { update -> application.invokeLater { if (!project.isDisposed) update() } },
+        )
         toolWindow.addComposeTab("Mission") {
-            MissionPanel(missions, message, busy, { run { null } }, { card -> run { local().approve(card) } })
+            MissionPanel(catalog.cards, catalog.message, catalog.busy, catalog::refresh, catalog.approvalAction(), stale = catalog.stale)
         }
         toolWindow.addComposeTab("Synthetic Demo") { DemoPanel() }
         val externalFolder = TextFieldState()
@@ -124,7 +112,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                         reload = null
                         replay = null
                         replayError = null
-                        run { null }
+                        catalog.refresh()
                     }) { Text("Sources") }
                     val retry = reload
                     if (replay == null && retry != null) {
@@ -149,7 +137,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                     }
                 } else {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        for (card in missions) {
+                        for (card in catalog.cards) {
                             DefaultButton(onClick = {
                                 inspect("local:${card.config}:${card.id}", card.config.toString()) { it.replayLocal(card) }
                             }, enabled = card.error == null) { Text(card.id) }
@@ -195,7 +183,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                 else application.invokeLater(clearRequest)
             })
         }
-        run { null }
+        catalog.refresh()
     }
 
     private data class LoadedReplay(
