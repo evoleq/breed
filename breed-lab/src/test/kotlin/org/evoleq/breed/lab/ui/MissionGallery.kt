@@ -12,7 +12,6 @@ internal enum class GalleryVariant { EXECUTION_CONFIRMED, QUOTA_WAIT, CORRECTION
 internal data class GalleryExample(
     val phase: Phase,
     val title: String,
-    val tone: BadgeTone,
     val badge: String,
     val instruction: String,
     val detailTitle: String,
@@ -22,28 +21,75 @@ internal data class GalleryExample(
     val responsibleRole: Role? = phase.actor,
     val outcome: String = "",
 ) {
-    fun card(dark: Boolean = false) = MissionStatusCard(
-        title, badge,
-        if (dark) tone.darkInk else tone.ink,
-        if (dark) tone.darkFill else tone.fill,
-        responsibleRole?.label ?: outcome,
-        instruction, detailTitle, detail, message,
-    )
+    fun tone(viewer: GalleryViewer): BadgeTone = when {
+        phase == HALTED || phase == DONE_WITH_ACCEPTED_RISK || variant == GalleryVariant.QUOTA_WAIT ->
+            BadgeTone.WARNING
+        phase == DONE -> BadgeTone.SUCCESS
+        responsibleRole == HUMAN && viewer == GalleryViewer.OWNER -> BadgeTone.ACTION
+        else -> BadgeTone.INFO
+    }
+
+    fun card(
+        dark: Boolean = false,
+        viewer: GalleryViewer = GalleryViewer.OWNER,
+        context: ResponsibilityContext = ResponsibilityContext.CURRENT,
+    ): MissionStatusCard {
+        val tone = tone(viewer)
+        val replay = context == ResponsibilityContext.REPLAY
+        val colors = tone.colors(dark, replay)
+        val guidance = when {
+            replay -> "Read-only"
+            viewer == GalleryViewer.OBSERVER && responsibleRole == HUMAN -> "Der Mission Owner entscheidet."
+            else -> instruction
+        }
+        val label = if (replay) "Verlauf · $badge" else badge
+        return MissionStatusCard(
+            title, label, colors.ink, colors.fill,
+            responsibleRole?.label ?: outcome,
+            guidance, detailTitle, detail, message,
+            responsibilityContext = context,
+        )
+    }
+}
+
+internal enum class GalleryViewer { OWNER, OBSERVER }
+
+internal data class BadgeColors(val ink: Color, val fill: Color) {
+    fun muted(retain: Float) = BadgeColors(ink.muted(retain), fill.muted(retain))
+
+    // Move toward a neutral of similar brightness without reducing text opacity.
+    private fun Color.muted(retain: Float): Color {
+        val gray = 0.21f * red + 0.72f * green + 0.07f * blue
+        fun tint(channel: Float) = gray + (channel - gray) * retain
+        return Color(tint(red), tint(green), tint(blue))
+    }
 }
 
 internal enum class BadgeTone(
-    val ink: Color,
-    val fill: Color,
-    val darkInk: Color,
-    val darkFill: Color,
+    private val light: BadgeColors,
+    private val dark: BadgeColors,
 ) {
-    HUMAN(Color(0xFF8C4300), Color(0xFFFFF0D6), Color(0xFFFFD2A0), Color(0xFF583414)),
-    PLAN(Color(0xFF5C39A0), Color(0xFFEEE9FF), Color(0xFFDCC8FF), Color(0xFF433263)),
-    WORK(Color(0xFF124F8B), Color(0xFFE2F1FF), Color(0xFFB7DBFF), Color(0xFF203D60)),
-    VERIFY(Color(0xFF006664), Color(0xFFDCF6EF), Color(0xFFA0EEE5), Color(0xFF164847)),
-    DONE(Color(0xFF146538), Color(0xFFE0F6E8), Color(0xFFBAF0C6), Color(0xFF23492F)),
-    RISK(Color(0xFF784B05), Color(0xFFFAF0CB), Color(0xFFF8E398), Color(0xFF4E4217)),
-    STOP(Color(0xFFA32A39), Color(0xFFFFE8EB), Color(0xFFFFC2CB), Color(0xFF582D3B)),
+    INFO(
+        BadgeColors(Color(0xFF124F8B), Color(0xFFDEEEFF)),
+        BadgeColors(Color(0xFFBDDEFF), Color(0xFF1E416B))),
+    ACTION(
+        BadgeColors(Color(0xFF873900), Color(0xFFFFE6C7)),
+        BadgeColors(Color(0xFFFFD1A0), Color(0xFF63320E))),
+    WARNING(
+        BadgeColors(Color(0xFF9B1C32), Color(0xFFFFE1E6)),
+        BadgeColors(Color(0xFFFFC5CC), Color(0xFF642635))),
+    SUCCESS(
+        BadgeColors(Color(0xFF0C6034), Color(0xFFD8F6E5)),
+        BadgeColors(Color(0xFFB6F4D1), Color(0xFF154C36)));
+
+    fun colors(darkTheme: Boolean, replay: Boolean): BadgeColors {
+        val pair = if (darkTheme) dark else light
+        return when {
+            replay -> pair.muted(retain = 0.40f)
+            this == SUCCESS -> pair.muted(retain = 0.60f)
+            else -> pair
+        }
+    }
 }
 
 private val Role.label: String
@@ -58,68 +104,68 @@ private fun note(from: Role, to: Role, name: String?, body: String, outcome: Str
     MissionStatusMessage("${from.label} → ${to.label}", from.label, name, body, outcome)
 
 internal val galleryExamples = listOf(
-    GalleryExample(REVIEWER_PLAN, "Reviewer plant", BadgeTone.PLAN, "Planung",
+    GalleryExample(REVIEWER_PLAN, "Reviewer plant", "Planung",
         "Unabhängigen Erstplan erarbeiten.", "Auftrag liegt vor",
         "Für die Galerie sollen geeignete Vorschauwege verglichen werden."),
-    GalleryExample(INITIAL_GATE, "Erstplan prüfen", BadgeTone.HUMAN, "Freigabe offen",
+    GalleryExample(INITIAL_GATE, "Erstplan prüfen", "Freigabe offen",
         "Über den Erstplan des Reviewers entscheiden.", "Plan von Reviewer/Alex",
         "Zuerst die Compose-Galerie erproben, später die IDE-Integration prüfen.",
         note(REVIEWER, HUMAN, "Alex", "Die Galerie nutzt ausschließlich Beispieldaten.", "Hinweis · Keine Antwort erforderlich")),
-    GalleryExample(IMPLEMENTOR_PLAN, "Umsetzung planen", BadgeTone.WORK, "Planung",
+    GalleryExample(IMPLEMENTOR_PLAN, "Umsetzung planen", "Planung",
         "Eine eigene Umsetzung vorschlagen.", "Erstplan freigegeben",
         "Die gemeinsame Oberfläche soll auch ohne laufende IDE sichtbar sein."),
-    GalleryExample(REVIEWER_DIALOGUE, "Vorschlag begutachten", BadgeTone.PLAN, "Abstimmung",
+    GalleryExample(REVIEWER_DIALOGUE, "Vorschlag begutachten", "Abstimmung",
         "Den Vorschlag des Implementors prüfen und den gemeinsamen Plan ausarbeiten.", "Entwurf des Implementors",
         "Ein gemeinsames Layout soll die Darstellung für beide Hosts liefern.",
         note(IMPLEMENTOR, REVIEWER, "Chris", "Reicht ein einziger Renderer mit austauschbaren Bedienelementen?", "Zum Umsetzungsvorschlag")),
-    GalleryExample(IMPLEMENTOR_DIALOGUE, "Plan abstimmen", BadgeTone.WORK, "Abstimmung",
+    GalleryExample(IMPLEMENTOR_DIALOGUE, "Plan abstimmen", "Abstimmung",
         "Dem aktuellen Vorschlag zustimmen oder ihn überarbeiten.", "Gemeinsamer Entwurf",
         "Die Vorschau soll echte Anordnung und synthetische Eingaben kombinieren.",
         note(REVIEWER, IMPLEMENTOR, "Alex", "Bitte berücksichtige auch die Darstellung bei 240 Pixeln.", "Zum gemeinsamen Entwurf")),
-    GalleryExample(PLAN_GATE, "Gesamtplan freigeben", BadgeTone.HUMAN, "Freigabe offen",
+    GalleryExample(PLAN_GATE, "Gesamtplan freigeben", "Freigabe offen",
         "Über den gemeinsam vereinbarten Plan entscheiden.", "Beide Rollen haben sich geeinigt",
         "Geplant sind die adaptive Anordnung, eine erste Missionskarte und ein visueller Vergleich."),
-    GalleryExample(IMPLEMENT, "Umsetzung", BadgeTone.WORK, "Umsetzung vorgesehen",
+    GalleryExample(IMPLEMENT, "Umsetzung", "Geplant",
         "Den freigegebenen Schritt umsetzen.", "Nächste Änderung",
         "Bei Platzmangel soll der Status unter die Schaltfläche wechseln."),
-    GalleryExample(QUESTION, "Rückfrage", BadgeTone.HUMAN, "Antwort offen",
+    GalleryExample(QUESTION, "Rückfrage", "Antwort offen",
         "Über die Position des nächsten Schritts entscheiden.", "Rückfrage zur Missionskarte",
         "Die Umsetzung wartet auf eine Antwort.",
         note(IMPLEMENTOR, HUMAN, null, "Soll der nächste Schritt direkt unter dem Kartentitel stehen, damit er auch bei wenig Platz sichtbar ist?", "Antwort erforderlich · Danach zurück zur Umsetzung")),
-    GalleryExample(VERIFICATION, "Verifikation", BadgeTone.VERIFY, "Nachweis ausstehend",
+    GalleryExample(VERIFICATION, "Verifikation", "Nachweis offen",
         "Prüfergebnis für den übergebenen Stand liefern.", "Übergabe an den Reviewer",
         "Der Reviewer ist Empfänger der Übergabe. Zuerst wird der Prüfnachweis benötigt.",
         note(IMPLEMENTOR, REVIEWER, "Chris", "Der Kartenentwurf liegt zur Begutachtung bereit.", "Übergabe · Keine Antwort des Owners erforderlich")),
-    GalleryExample(REVIEW, "Begutachtung", BadgeTone.PLAN, "Review ausstehend",
+    GalleryExample(REVIEW, "Begutachtung", "Review offen",
         "Die Änderung und ihre Nachweise unabhängig prüfen.", "Prüfergebnis liegt vor",
         "Der Reviewer kann die Änderung akzeptieren oder zur Korrektur zurückgeben."),
-    GalleryExample(FINAL_GATE, "Abnahme", BadgeTone.HUMAN, "Abnahme offen",
+    GalleryExample(FINAL_GATE, "Abnahme", "Abnahme offen",
         "Nachweise prüfen und über den Abschluss entscheiden.", "Review angenommen",
         "Die unabhängige Begutachtung ist abgeschlossen. Die Mission wartet noch auf die menschliche Abnahme.",
         note(REVIEWER, HUMAN, "Alex", "Die Karte bleibt auch im schmalen Fenster lesbar. Ich empfehle die Abnahme.", "Empfehlung · Entscheidung steht noch aus")),
-    GalleryExample(DONE, "Abgeschlossen", BadgeTone.DONE, "Abgeschlossen",
+    GalleryExample(DONE, "Abgeschlossen", "Erledigt",
         "Die Mission ist beendet.", "Ergebnis", "Die geprüfte Änderung wurde abgenommen. Der Verlauf bleibt lesbar.",
         outcome = "Keine Aktion offen"),
-    GalleryExample(DONE_WITH_ACCEPTED_RISK, "Restrisiko akzeptiert", BadgeTone.RISK, "Mit Restrisiko abgeschlossen",
+    GalleryExample(DONE_WITH_ACCEPTED_RISK, "Restrisiko akzeptiert", "Erledigt mit Restrisiko",
         "Die Nacharbeit ist separat vermerkt.", "Akzeptierte Abweichung",
         "Die CI ist fehlgeschlagen. Das Restrisiko wurde bewusst angenommen und mit einer Folgeaufgabe verknüpft.",
         outcome = "Keine Aktion in dieser Mission"),
-    GalleryExample(HALTED, "Angehalten", BadgeTone.STOP, "Angehalten",
+    GalleryExample(HALTED, "Angehalten", "Limit erreicht",
         "Vor einer Fortsetzung muss das weitere Vorgehen geklärt werden.", "Grund des Stopps",
         "Das vereinbarte Rundenlimit wurde erreicht.", outcome = "Kein automatischer Folgeschritt"),
-    GalleryExample(IMPLEMENT, "Ausführung bestätigt", BadgeTone.WORK, "In Bearbeitung",
+    GalleryExample(IMPLEMENT, "Ausführung bestätigt", "In Bearbeitung",
         "Der Auftrag wurde übernommen. Auf das Ergebnis warten.", "Ausführung erfasst",
         "Ein Start ist belegt. Ein Abschluss steht noch aus.", variant = GalleryVariant.EXECUTION_CONFIRMED),
-    GalleryExample(IMPLEMENT, "Kontingent erschöpft", BadgeTone.RISK, "Wartet auf Kontingent",
+    GalleryExample(IMPLEMENT, "Kontingent erschöpft", "Wartet auf Kontingent",
         "Der automatische Versuch steht noch aus.", "Umsetzung pausiert",
         "Ein neuer Versuch ist erst nach Freigabe des Kontingents möglich.",
         variant = GalleryVariant.QUOTA_WAIT, responsibleRole = null, outcome = "Warten"),
-    GalleryExample(IMPLEMENT, "Korrektur", BadgeTone.WORK, "Korrektur angefordert",
+    GalleryExample(IMPLEMENT, "Korrektur", "Korrektur offen",
         "Den gemeldeten Fehler beheben und erneut übergeben.", "Review zurückgegeben",
         "Die Verifikation des geänderten Stands steht danach erneut an.",
         note(REVIEWER, IMPLEMENTOR, "Alex", "Der Status überlappt bei schmalen Karten die Schaltfläche.", "Korrekturauftrag"),
         variant = GalleryVariant.CORRECTION),
-    GalleryExample(PLAN_GATE, "Feedback offen", BadgeTone.HUMAN, "Freigabe blockiert",
+    GalleryExample(PLAN_GATE, "Feedback offen", "Freigabe blockiert",
         "Offenes Feedback klären oder ausdrücklich zurückstellen.", "Rückmeldung zum Plan",
         "Vor der Freigabe muss der Umgang mit der offenen Anforderung feststehen.", variant = GalleryVariant.OPEN_FEEDBACK),
 )
@@ -158,6 +204,7 @@ internal fun previewPanel(
     refreshCount: Int,
     statusOnly: Boolean,
     dark: Boolean = false,
+    viewer: GalleryViewer = GalleryViewer.OWNER,
 ): PreviewPanel {
     val selectedMission = mission.copy(
         phase = if (statusOnly) mission.phase else example.phase,
@@ -171,7 +218,9 @@ internal fun previewPanel(
         else -> listOf(selectedMission)
     }
     val card = if (statusOnly || missions.singleOrNull()?.error != null || missions.isEmpty()) null else {
-        val original = example.card(dark)
+        val context = if (condition == PanelCondition.REPLAY) ResponsibilityContext.REPLAY
+            else ResponsibilityContext.CURRENT
+        val original = example.card(dark, viewer, context)
         val sample = galleryExamples.first { it.phase == INITIAL_GATE }.message!!
         val message = original.message ?: sample
         when (condition) {
@@ -186,10 +235,17 @@ internal fun previewPanel(
                 additionalMessages = listOf(note(HUMAN, REVIEWER, null,
                     "I have read the synthetic note.", "Recorded message · no reply controls")),
             )
-            PanelCondition.REPLAY -> original.copy(
-                responsibilityContext = ResponsibilityContext.REPLAY,
-                instruction = "Read-only",
-            )
+            PanelCondition.STALE, PanelCondition.RETAINED_BUSY -> {
+                val stale = condition == PanelCondition.STALE
+                val tone = if (stale) BadgeTone.WARNING else BadgeTone.INFO
+                val colors = tone.colors(dark, replay = false)
+                original.copy(
+                    badge = if (stale) "Veraltete Daten" else "Aktualisierung läuft",
+                    badgeInk = colors.ink,
+                    badgeFill = colors.fill,
+                    instruction = "Letzter bekannter Stand · Bitte aktuelle Daten abwarten.",
+                )
+            }
             else -> original
         }
     }

@@ -29,8 +29,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
@@ -72,12 +74,16 @@ fun main(args: Array<String>) {
         var selected by remember { mutableStateOf(0) }
         var chooser by remember { mutableStateOf<Chooser?>(null) }
         var narrow by remember { mutableStateOf(false) }
+        var viewer by remember { mutableStateOf(GalleryViewer.OWNER) }
         var dark by remember { mutableStateOf(false) }
         var condition by remember { mutableStateOf(PanelCondition.NORMAL) }
         var refreshCount by remember { mutableStateOf(0) }
         var resetCount by remember { mutableStateOf(0) }
         val palette = if (dark) darkPalette else lightPalette
         val example = galleryExamples[selected]
+        fun switchViewer() {
+            viewer = if (viewer == GalleryViewer.OWNER) GalleryViewer.OBSERVER else GalleryViewer.OWNER
+        }
         fun select(index: Int) {
             selected = index
             chooser = null
@@ -101,6 +107,10 @@ fun main(args: Array<String>) {
             title = "MissionPanel · Synthetic data",
             onPreviewKeyEvent = { event ->
                 if (event.type != KeyEventType.KeyUp) false else when (event.key) {
+                    Key.F7 -> if (statusOnly) false else {
+                        switchViewer()
+                        true
+                    }
                     Key.F8 -> if (statusOnly) false else {
                         select(nextGalleryIndex(selected))
                         true
@@ -116,6 +126,7 @@ fun main(args: Array<String>) {
                     Key.F11 -> {
                         select(0)
                         selectCondition(PanelCondition.NORMAL)
+                        viewer = GalleryViewer.OWNER
                         dark = false
                         resize(false)
                         resetCount++
@@ -145,7 +156,12 @@ fun main(args: Array<String>) {
                                 }
                                 ThemeButton(dark) { dark = !dark }
                             }
-                            PreviewText("Condition · ${condition.label}", 13)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                PreviewButton(if (viewer == GalleryViewer.OWNER) "Owner · F7" else "Observer · F7",
+                                    enabled = true, action = ::switchViewer)
+                                PreviewText(condition.label, 13)
+                            }
                         }
                     }
                     when (chooser) {
@@ -161,11 +177,17 @@ fun main(args: Array<String>) {
                             }
                         }
                         null -> key(selected, condition, resetCount) {
-                            val panel = previewPanel(missions.single(), example, condition, refreshCount, statusOnly, dark = dark)
+                            val panel = previewPanel(missions.single(), example, condition, refreshCount, statusOnly, dark = dark, viewer = viewer)
                             MissionPanelContent(
                                 missions = panel.missions,
                                 statusCard = panel.card,
-                                cardColors = palette.card,
+                                cardColors = panel.card?.let { card ->
+                                    palette.card.copy(
+                                        accentSurface = lerp(
+                                            palette.card.surface, card.badgeFill, 0.42f,
+                                        ),
+                                    )
+                                } ?: palette.card,
                                 message = panel.status,
                                 busy = panel.busy,
                                 onRefresh = {
