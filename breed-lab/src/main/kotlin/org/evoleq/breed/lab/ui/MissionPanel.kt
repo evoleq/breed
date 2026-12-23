@@ -39,6 +39,8 @@ internal fun MissionPanelContent(
     button: @Composable (String, Boolean, () -> Unit) -> Unit,
     statusCard: MissionStatusCard? = null,
     cardColors: MissionCardColors? = null,
+    showRefresh: Boolean = true,
+    emptyMessage: String = "No missions found in .breed-operator/*/pilot.properties for this project.",
 ) {
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
@@ -46,11 +48,12 @@ internal fun MissionPanelContent(
     ) {
         text("Local missions")
         val statusContent: (@Composable () -> Unit)? = if (message == null) null else { { text(message) } }
-        RefreshStatus(
+        if (showRefresh) RefreshStatus(
             refresh = { button("Refresh", !busy, onRefresh) },
             status = statusContent,
         )
-        if (missions.isEmpty() && !busy) text("No missions found in .breed-operator/*/pilot.properties for this project.")
+        else message?.let { text(it) }
+        if (missions.isEmpty() && !busy) text(emptyMessage)
         missions.forEach { mission ->
             if (statusCard != null && missions.size == 1 && cardColors != null &&
                 mission.phase != null && mission.revision != null && mission.error == null

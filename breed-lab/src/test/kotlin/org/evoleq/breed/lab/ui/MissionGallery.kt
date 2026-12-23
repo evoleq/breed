@@ -5,6 +5,7 @@ import org.evoleq.breed.core.Phase
 import org.evoleq.breed.core.Phase.*
 import org.evoleq.breed.core.Role
 import org.evoleq.breed.core.Role.*
+import org.evoleq.breed.lab.LocalMission
 
 internal enum class GalleryVariant { EXECUTION_CONFIRMED, QUOTA_WAIT, CORRECTION, OPEN_FEEDBACK }
 
@@ -21,20 +22,28 @@ internal data class GalleryExample(
     val responsibleRole: Role? = phase.actor,
     val outcome: String = "",
 ) {
-    fun card() = MissionStatusCard(
-        title, badge, tone.ink, tone.fill, responsibleRole?.label ?: outcome,
+    fun card(dark: Boolean = false) = MissionStatusCard(
+        title, badge,
+        if (dark) tone.darkInk else tone.ink,
+        if (dark) tone.darkFill else tone.fill,
+        responsibleRole?.label ?: outcome,
         instruction, detailTitle, detail, message,
     )
 }
 
-internal enum class BadgeTone(val ink: Color, val fill: Color) {
-    HUMAN(Color(0xFF8C4300), Color(0xFFFFF0D6)),
-    PLAN(Color(0xFF5C39A0), Color(0xFFEEE9FF)),
-    WORK(Color(0xFF124F8B), Color(0xFFE2F1FF)),
-    VERIFY(Color(0xFF006664), Color(0xFFDCF6EF)),
-    DONE(Color(0xFF146538), Color(0xFFE0F6E8)),
-    RISK(Color(0xFF784B05), Color(0xFFFAF0CB)),
-    STOP(Color(0xFFA32A39), Color(0xFFFFE8EB)),
+internal enum class BadgeTone(
+    val ink: Color,
+    val fill: Color,
+    val darkInk: Color,
+    val darkFill: Color,
+) {
+    HUMAN(Color(0xFF8C4300), Color(0xFFFFF0D6), Color(0xFFFFD2A0), Color(0xFF583414)),
+    PLAN(Color(0xFF5C39A0), Color(0xFFEEE9FF), Color(0xFFDCC8FF), Color(0xFF433263)),
+    WORK(Color(0xFF124F8B), Color(0xFFE2F1FF), Color(0xFFB7DBFF), Color(0xFF203D60)),
+    VERIFY(Color(0xFF006664), Color(0xFFDCF6EF), Color(0xFFA0EEE5), Color(0xFF164847)),
+    DONE(Color(0xFF146538), Color(0xFFE0F6E8), Color(0xFFBAF0C6), Color(0xFF23492F)),
+    RISK(Color(0xFF784B05), Color(0xFFFAF0CB), Color(0xFFF8E398), Color(0xFF4E4217)),
+    STOP(Color(0xFFA32A39), Color(0xFFFFE8EB), Color(0xFFFFC2CB), Color(0xFF582D3B)),
 }
 
 private val Role.label: String
@@ -116,3 +125,79 @@ internal val galleryExamples = listOf(
 )
 
 internal fun nextGalleryIndex(index: Int): Int = (index + 1) % galleryExamples.size
+
+internal enum class PanelCondition(val label: String, val status: String, val busy: Boolean = false) {
+    NORMAL("Normal", ""),
+    LOADING("Loading", "Loading synthetic missions…", true),
+    RETAINED_BUSY("Retained busy", "Refreshing · showing previous data", true),
+    EMPTY("Empty", "Synthetic catalog is empty"),
+    LONG_TEXT("Long text", ""),
+    MISSING_ERROR("Missing/error", "Synthetic catalog read failed"),
+    STALE("Stale data", "Stale · showing previous data"),
+    MISSING_ATTRIBUTION("Missing attribution", ""),
+    REPEATED_MESSAGES("Repeated messages", ""),
+    COMMUNICATION("Communication", "Synthetic conversation · read-only"),
+    REPLAY("Replay", "At revision 1 · read-only"),
+    ;
+
+    fun next() = entries[(ordinal + 1) % entries.size]
+}
+
+internal data class PreviewPanel(
+    val missions: List<LocalMission>,
+    val card: MissionStatusCard?,
+    val status: String,
+    val busy: Boolean,
+    val showRefresh: Boolean,
+)
+
+internal fun previewPanel(
+    mission: LocalMission,
+    example: GalleryExample,
+    condition: PanelCondition,
+    refreshCount: Int,
+    statusOnly: Boolean,
+    dark: Boolean = false,
+): PreviewPanel {
+    val selectedMission = mission.copy(
+        phase = if (statusOnly) mission.phase else example.phase,
+        approvalTarget = null,
+    )
+    val missions = when (condition) {
+        PanelCondition.LOADING, PanelCondition.EMPTY -> emptyList()
+        PanelCondition.MISSING_ERROR -> listOf(selectedMission.copy(
+            phase = null, revision = null, error = "Synthetic snapshot unavailable",
+        ))
+        else -> listOf(selectedMission)
+    }
+    val card = if (statusOnly || missions.singleOrNull()?.error != null || missions.isEmpty()) null else {
+        val original = example.card(dark)
+        val sample = galleryExamples.first { it.phase == INITIAL_GATE }.message!!
+        val message = original.message ?: sample
+        when (condition) {
+            PanelCondition.LONG_TEXT -> original.copy(detail = List(8) { original.detail }.joinToString(" "))
+            PanelCondition.MISSING_ATTRIBUTION -> original.copy(
+                message = message.copy(name = null),
+                additionalMessages = listOf(message.copy(name = " ")),
+            )
+            PanelCondition.REPEATED_MESSAGES -> original.copy(message = message, additionalMessages = listOf(message))
+            PanelCondition.COMMUNICATION -> original.copy(
+                message = message,
+                additionalMessages = listOf(note(HUMAN, REVIEWER, null,
+                    "I have read the synthetic note.", "Recorded message · no reply controls")),
+            )
+            PanelCondition.REPLAY -> original.copy(
+                responsibilityContext = ResponsibilityContext.REPLAY,
+                instruction = "Read-only",
+            )
+            else -> original
+        }
+    }
+    return PreviewPanel(
+        missions, card,
+        listOf("Synthetic data · Refresh intents: $refreshCount", condition.status)
+            .filter { it.isNotEmpty() }.joinToString(" · "),
+        condition.busy || refreshCount > 0,
+        showRefresh = condition != PanelCondition.REPLAY && condition != PanelCondition.COMMUNICATION,
+    )
+}

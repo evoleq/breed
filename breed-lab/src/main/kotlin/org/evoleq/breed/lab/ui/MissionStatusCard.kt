@@ -20,6 +20,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.evoleq.breed.lab.LocalMission
 
+internal enum class ResponsibilityContext(val heading: String) {
+    CURRENT("Next"),
+    REPLAY("Next at this revision"),
+}
+
 internal data class MissionStatusCard(
     val title: String,
     val badge: String,
@@ -30,7 +35,12 @@ internal data class MissionStatusCard(
     val detailTitle: String,
     val detail: String,
     val message: MissionStatusMessage? = null,
-)
+    val additionalMessages: List<MissionStatusMessage> = emptyList(),
+    val responsibilityContext: ResponsibilityContext = ResponsibilityContext.CURRENT,
+) {
+    val responsibilityHeading: String
+        get() = "${responsibilityContext.heading} · $responsibility"
+}
 
 internal data class MissionStatusMessage(
     val direction: String,
@@ -77,12 +87,12 @@ internal fun MissionStatusCard(mission: LocalMission, card: MissionStatusCard, c
             Modifier.fillMaxWidth().background(colors.accentSurface, RoundedCornerShape(8.dp)).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            BasicText("Next · ${card.responsibility}", style = heading)
+            BasicText(card.responsibilityHeading, style = heading)
             BasicText(card.instruction, style = body)
         }
         BasicText(card.detailTitle, style = heading)
         BasicText(card.detail, style = body)
-        card.message?.let { message ->
+        (listOfNotNull(card.message) + card.additionalMessages).forEach { message ->
             Column(
                 Modifier.fillMaxWidth().border(1.dp, colors.border, RoundedCornerShape(8.dp)).padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
