@@ -97,3 +97,7 @@ JSON schema 4 adds group titles and reads schemas 1–3. Reading does not migrat
 Group projection includes user definitions independently of node kind. It sorts large frames before small overlapping frames with a stable ID tie-break, and hit priority uses the same order. Stable group keys preserve Compose identity. Overlapping rectangles remain flat membership containers; geometric containment does not imply nested groups. The window now derives positions, regions, hit projection and initial framing from the same loaded state. The startup effect captures readiness as an immutable value, preventing an older effect from observing a later ready flag while retaining pre-load positions. This fixes a framing race discovered by the world-coordinate GUI scenario.
 
 Renaming or deleting existing groups, empty-group creation, nesting, frame resizing, arbitrary membership editing and production IDEA integration remain subsequent refinements. This checkpoint awaits owner visual acceptance.
+
+## Group action label refinement
+
+The selection-menu action is labeled “Gruppe hinzufügen”; its name-editor confirmation is “Hinzufügen”. This renames the existing contextual action and preserves its validation, membership transfer and persistence semantics.

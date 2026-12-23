@@ -648,17 +648,17 @@ internal fun graphDesignPreview() = application {
                                                 },errorInk,12,modifier=Modifier.padding(10.dp))
                                                 if(pending) DraftText("Wird gespeichert …",card.secondary,13,modifier=Modifier.padding(12.dp))
                                                 else {
-                                                    if(groupName.isNotBlank() && !closing) DraftAction("Erstellen",card.text,card.surface) { create() }
-                                                    else DraftText("Erstellen",card.secondary,14,modifier=Modifier.padding(12.dp))
+                                                    if(groupName.isNotBlank() && !closing) DraftAction("Hinzufügen",card.text,card.surface) { create() }
+                                                    else DraftText("Hinzufügen",card.secondary,14,modifier=Modifier.padding(12.dp))
                                                     DraftAction("Abbrechen",card.text,card.surface) { groupEditor=false }
                                                 }
                                             } else {
                                                 DraftText("Auswahl · ${selection.nodeIds.size} Knoten",card.secondary,12,true,Modifier.padding(10.dp))
-                                                if(selection.nodeIds.isNotEmpty()) DraftAction("Gruppe erstellen",card.text,card.surface) {
+                                                if(selection.nodeIds.isNotEmpty()) DraftAction("Gruppe hinzufügen",card.text,card.surface) {
                                                     groupName=nextGroupName(graphPositions.groupTitles.values)
                                                     groupEditor=true
                                                 } else {
-                                                    DraftText("Gruppe erstellen",card.secondary,14,modifier=Modifier.padding(12.dp))
+                                                    DraftText("Gruppe hinzufügen",card.secondary,14,modifier=Modifier.padding(12.dp))
                                                     DraftText("Mindestens einen Knoten auswählen.",card.secondary,12,modifier=Modifier.padding(10.dp))
                                                 }
                                                 DraftAction("Bereich einpassen",card.text,card.surface) {
