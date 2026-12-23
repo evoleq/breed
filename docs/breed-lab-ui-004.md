@@ -33,3 +33,13 @@ INITIAL_GATE selects the first comparison. PLAN_GATE agrees the implementation s
 Record the misdirected conversation effort as unsuccessful scope alignment, with its private receipts retained. Do not relabel it as graph implementation. Attribute operator coordination and correction separately from role work. Track actual model, level, requests, input/cache/output, known costs and coverage. Unknown remains unknown. Preserve actual characterization and red/green chronology.
 
 For graph work measure source inspection, locality, dependencies, correction cycles, time to stable preview and owner choices. Treat reduced effort as a hypothesis. Carry existing accessibility, OCR, demo lifetime and preview-close observations forward without claiming them resolved.
+
+## Interactive graph backlog from owner refinement
+
+The next requested behavior is dragging an existing group together with its member nodes, plus assigning nodes to a group and detaching them. Group creation will be discussed later. Explicit membership replaces the current prototype's derivation solely from node kind. Proposed initial semantics give each node at most one visual parent group; membership is independent of its role, resource or service type.
+
+Model group translation and membership as immutable layout state. Moving a group changes one transform and preserves child-local positions. Attach/detach preserves the world position through coordinate conversion. A drop emits one atomic layout update for the affected state. Extend JSON with an explicit compatible schema migration that preserves existing saved positions. Test composition, detach/reassign, cancel, edges following members, reload and partial failure. These details are planning proposals awaiting refinement, not completed features.
+
+Additional owner goals for subsequent bounded slices are graph-based configuration editing, resource management, semantic arrangement of nodes/groups/edges, approving work through the graph and human intervention. Preserve existing Breed authority, revision checks and event provenance. Layout editing and mission execution have separately modeled effects.
+
+Operator suggestions to evaluate include undo/redo for layout edits, pinning manual positions before auto-arrangement, focusing incoming/outgoing paths and searching components, clearly displayed live/replay state, and a validated change preview showing configuration differences and affected components before application. These suggestions do not expand the current implementation authorization.

@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -37,6 +38,14 @@ import org.evoleq.breed.lab.LocalMission
 import java.nio.file.Path as FilePath
 
 private enum class DraftKind(val label: String) { ROLE("Rolle"), HUMAN("Human Gate"), MCP("MCP"), RESOURCE("Ressource"), SERVICE("Service") }
+private enum class DraftGroupKind(val title: String) {
+    ROLES("Rollen & Human Gates"), SERVICES("Services & MCPs"), RESOURCES("Ressourcen")
+}
+private fun groupFor(kind: DraftKind): DraftGroupKind = when (kind) {
+    DraftKind.ROLE, DraftKind.HUMAN -> DraftGroupKind.ROLES
+    DraftKind.SERVICE, DraftKind.MCP -> DraftGroupKind.SERVICES
+    DraftKind.RESOURCE -> DraftGroupKind.RESOURCES
+}
 private data class DraftNode(val id: String, val title: String, val kind: DraftKind, val status: String, val position: Offset)
 private data class DraftEdge(val id: String, val from: String, val to: String, val label: String, val pending: Boolean = true, val bottom: Boolean = false)
 private val draftNodes = listOf(
@@ -103,8 +112,6 @@ private fun DraftText(value: String, color: Color, size: Int = 14, bold: Boolean
 private fun DraftAction(value: String, ink: Color, surface: Color, action: () -> Unit) {
     DraftText(value,ink,14,true,Modifier.background(surface,RoundedCornerShape(8.dp)).clickable(role=Role.Button,onClick=action).padding(horizontal=14.dp,vertical=9.dp))
 }
-private data class LayoutDrop(val id: String, val point: LayoutPoint)
-
 private fun previewLayoutPath(): FilePath {
     val override = System.getenv("BREED_GRAPH_LAYOUT_PATH")?.takeIf { it.isNotBlank() }
     if (override != null) return FilePath.of(override)
@@ -117,23 +124,49 @@ internal fun graphDesignPreview() = application {
     val dark=System.getenv("BREED_GRAPH_THEME")=="dark"
     val palette=if(dark) darkPalette else lightPalette
     val card=palette.card
-    val positions=remember { mutableStateMapOf<String,Offset>().apply { draftNodes.forEach { put(it.id,it.position) } } }
+    val positionFlow = remember { graphPositionFlow() }
+    var graphPositions by remember { mutableStateOf(GraphPositionState(draftNodes.associate {
+        it.id to LayoutPoint(it.position.x, it.position.y)
+    })) }
+    val positions = graphPositions.positions.mapValues { (_, point) -> Offset(point.x, point.y) }
+    val groups = remember {
+        DraftGroupKind.entries.map { group ->
+            LayoutGroupSpec(group.name, group.title,
+                draftNodes.filter { groupFor(it.kind) == group }.map { it.id })
+        }
+    }
+    val regions = graphGroupRegions(groups, graphPositions.positions)
     val layoutStore = remember { JsonGraphLayoutStore(previewLayoutPath(), "ui004-synthetic-process-v1") }
-    val pendingDrops = remember { Channel<LayoutDrop>(Channel.UNLIMITED) }
+    val pendingDrops = remember { Channel<GraphPositionCommand.PersistNode>(Channel.UNLIMITED) }
     var layoutReady by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var layoutMessage by remember { mutableStateOf("Layout wird geladen …") }
-    LaunchedEffect(layoutStore) {
-        when (val loaded = withContext(Dispatchers.IO) { layoutStore.read() }) {
-            LayoutRead.Missing -> layoutMessage = "Ausgangslayout · Verschieben speichert lokal"
-            is LayoutRead.Loaded -> {
-                val defaults = draftNodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) }
-                restoreLayout(defaults, loaded.layout).forEach { (id, point) ->
-                    positions[id] = Offset(point.x, point.y)
+    fun dispatchPosition(action: GraphPositionAction) {
+        val evolved = positionFlow.evolve(graphPositions, action)
+        graphPositions = evolved.state
+        evolved.commands.forEach { command ->
+            when (command) {
+                is GraphPositionCommand.PersistNode -> {
+                    layoutMessage = "Layout wird gespeichert …"
+                    pendingDrops.trySend(command)
                 }
-                layoutMessage = "Lokales Layout geladen"
             }
-            is LayoutRead.Failed -> layoutMessage = "Layout konnte nicht geladen werden: ${loaded.message}"
+        }
+    }
+    LaunchedEffect(layoutStore) {
+        val loaded = withContext(Dispatchers.IO) { layoutStore.read() }
+        val saved = when (loaded) {
+            is LayoutRead.Loaded -> loaded.layout.positions
+            else -> emptyMap()
+        }
+        val generated = withContext(Dispatchers.Default) {
+            groupedGraphLayout(groups, draftEdges.map { LayoutLink(it.from, it.to) }, saved)
+        }
+        dispatchPosition(GraphPositionAction.Install(generated))
+        layoutMessage = when (loaded) {
+            LayoutRead.Missing -> "Gruppiertes Ausgangslayout · Verschieben speichert lokal"
+            is LayoutRead.Loaded -> "Gespeicherte Positionen geladen · übrige Knoten nach Typ gruppiert"
+            is LayoutRead.Failed -> "Automatisches Ausgangslayout · Layoutdatei fehlerhaft: ${loaded.message}"
         }
         layoutReady = true
         for (drop in pendingDrops) {
@@ -152,14 +185,21 @@ internal fun graphDesignPreview() = application {
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset(12f,12f)) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var initialFitPending by remember { mutableStateOf(true) }
     val density=LocalDensity.current.density
     fun fit() {
-        val minX=positions.values.minOf { it.x }-28f
-        val minY=positions.values.minOf { it.y }-28f
-        val width=positions.values.maxOf { it.x }+280f-minX
-        val height=positions.values.maxOf { it.y }+160f-minY
-        zoom=min(viewport.width/(width*density),viewport.height/(height*density)).coerceIn(.3f,1.3f)
+        val minX=min(positions.values.minOf { it.x }-28f, regions.minOf { it.x }-12f)
+        val minY=min(positions.values.minOf { it.y }-28f, regions.minOf { it.y }-12f)
+        val width=max(positions.values.maxOf { it.x }+280f, regions.maxOf { it.x+it.width }+12f)-minX
+        val height=max(positions.values.maxOf { it.y }+160f, regions.maxOf { it.y+it.height }+12f)-minY
+        zoom=min(viewport.width/(width*density),viewport.height/(height*density)).coerceIn(.05f,1.3f)
         pan=Offset(-minX*zoom*density,-minY*zoom*density)
+    }
+    LaunchedEffect(layoutReady, viewport) {
+        if (layoutReady && viewport.width > 0 && viewport.height > 0 && initialFitPending) {
+            fit()
+            initialFitPending = false
+        }
     }
     Window(onCloseRequest = {
         if (!closing) {
@@ -189,7 +229,7 @@ internal fun graphDesignPreview() = application {
                 }
             } else {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    DraftAction("−",card.text,card.surface) { zoom=(zoom/1.2f).coerceAtLeast(.3f) }
+                    DraftAction("−",card.text,card.surface) { zoom=(zoom/1.2f).coerceAtLeast(.05f) }
                     DraftAction("+",card.text,card.surface) { zoom=(zoom*1.2f).coerceAtMost(2f) }
                     DraftAction("Einpassen",card.text,card.surface) { fit() }
                     Spacer(Modifier.weight(1f))
@@ -198,15 +238,30 @@ internal fun graphDesignPreview() = application {
                     DraftAction("Details öffnen",card.text,card.surface) { detail=true }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
-                    .border(1.dp,card.border,RoundedCornerShape(12.dp)).onSizeChanged { viewport=it }
+                    .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
                     .pointerInput(Unit) { detectDragGestures { change,amount -> change.consume();pan+=amount } }) {
-                    Box(Modifier.size(1240.dp,760.dp).graphicsLayer {
-                        scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y;transformOrigin=TransformOrigin(0f,0f)
+                    val boardOrigin = Offset(min(0f, positions.values.minOf { it.x } - 24f),
+                        min(0f, positions.values.minOf { it.y } - 24f))
+                    val boardWidth = max(1240f, positions.values.maxOf { it.x } - boardOrigin.x + 280f)
+                    val boardHeight = max(760f, positions.values.maxOf { it.y } - boardOrigin.y + 160f)
+                    if (!layoutReady) {
+                        DraftText("Ausgangslayout wird berechnet …", card.secondary, 14,
+                            modifier = Modifier.padding(20.dp))
+                    } else Box(Modifier.size(boardWidth.dp,boardHeight.dp).graphicsLayer {
+                        scaleX=zoom;scaleY=zoom;translationX=pan.x+boardOrigin.x*density*zoom;translationY=pan.y+boardOrigin.y*density*zoom;transformOrigin=TransformOrigin(0f,0f)
                     }) {
+                        regions.forEach { region ->
+                            val shape = RoundedCornerShape(14.dp)
+                            Column(Modifier.offset((region.x-boardOrigin.x).dp, (region.y-boardOrigin.y).dp)
+                                .size(region.width.dp, region.height.dp)
+                                .background(palette.background, shape).border(1.dp, card.border, shape).padding(12.dp)) {
+                                DraftText("${region.group.title} · ${region.group.nodeIds.size}", card.secondary, 14, true)
+                            }
+                        }
                         val routes=draftEdges.associate { it.id to route(it,positions) }
                         Canvas(Modifier.matchParentSize()) {
                             for(edge in draftEdges) {
-                                val points=routes.getValue(edge.id).points.map { it*density }
+                                val points=routes.getValue(edge.id).points.map { (it-boardOrigin)*density }
                                 val ink=if(edge.id==edgeSelection) Color(0xFF3C78B8) else card.secondary
                                 val path=Path().apply { moveTo(points.first().x,points.first().y);points.drop(1).forEach { lineTo(it.x,it.y) } }
                                 drawPath(path,ink,style=Stroke(if(edge.id==edgeSelection)3.dp.toPx() else 1.5.dp.toPx(),
@@ -222,12 +277,12 @@ internal fun graphDesignPreview() = application {
                             }
                         }
                         for(edge in draftEdges) {
-                            val label=routes.getValue(edge.id).label
+                            val label=routes.getValue(edge.id).label-boardOrigin
                             DraftText(edge.label,card.secondary,11,modifier=Modifier.offset(label.x.dp-28.dp,label.y.dp-9.dp)
                                 .background(card.surface,RoundedCornerShape(4.dp)).clickable(role=Role.Button) { edgeSelection=edge.id }.padding(3.dp))
                         }
                         for(node in draftNodes) {
-                            val xy=positions.getValue(node.id)
+                            val xy=positions.getValue(node.id)-boardOrigin
                             val interaction=remember(node.id) { MutableInteractionSource() }
                             val hovered by interaction.collectIsHoveredAsState()
                             val active=node.id=="owner"
@@ -240,18 +295,15 @@ internal fun graphDesignPreview() = application {
                                 .border(if(selected==node.id)2.dp else 1.dp,if(selected==node.id)Color(0xFF3C78B8)else card.border,RoundedCornerShape(10.dp))
                                 .hoverable(interaction).pointerInput(node.id, zoom, layoutReady, closing) {
                                     if (layoutReady && !closing) {
-                                        var origin = positions.getValue(node.id)
+                                        var origin = graphPositions.positions.getValue(node.id)
                                         detectDragGestures(
-                                            onDragStart = { origin = positions.getValue(node.id) },
-                                            onDragCancel = { positions[node.id] = origin },
-                                            onDragEnd = {
-                                                val point = positions.getValue(node.id)
-                                                layoutMessage = "Layout wird gespeichert …"
-                                                pendingDrops.trySend(LayoutDrop(node.id, LayoutPoint(point.x, point.y)))
-                                            },
+                                            onDragStart = { origin = graphPositions.positions.getValue(node.id) },
+                                            onDragCancel = { dispatchPosition(GraphPositionAction.Cancel(node.id, origin)) },
+                                            onDragEnd = { dispatchPosition(GraphPositionAction.Drop(node.id)) },
                                         ) { change, amount ->
                                             change.consume()
-                                            positions[node.id] = positions.getValue(node.id) + amount / density
+                                            dispatchPosition(GraphPositionAction.Move(node.id,
+                                                LayoutPoint(amount.x / density, amount.y / density)))
                                         }
                                     }
                                 }.clickable(role=Role.Button) { selected=node.id;edgeSelection=null }
