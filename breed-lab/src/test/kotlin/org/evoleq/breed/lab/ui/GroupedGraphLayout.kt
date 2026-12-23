@@ -62,13 +62,15 @@ internal fun groupedGraphLayout(
     groups: List<LayoutGroupSpec>,
     links: List<LayoutLink>,
     pinned: Map<String, LayoutPoint> = emptyMap(),
+    unbound: Map<String, LayoutPoint> = emptyMap(),
 ): Map<String, LayoutPoint> {
     require(groups.map { it.id }.distinct().size == groups.size) { "Group IDs must be unique" }
-    val ids = groups.flatMap { it.nodeIds }
+    val ids = groups.flatMap { it.nodeIds } + unbound.keys
     require(ids.distinct().size == ids.size && ids.none(String::isBlank)) { "Each node has one declared group" }
     if (ids.all { it in pinned }) return placeLayoutNodes(ids.associateWith { pinned.getValue(it) }, pinned)
+    require(unbound.values.all { it.x.isFinite() && it.y.isFinite() })
     val preferred = groups.filter { it.nodeIds.isNotEmpty() }.map { arrangeGroup(it, links) }
-        .fold(PackedGroups(), ::packGroup).positions
+        .fold(PackedGroups(), ::packGroup).positions + unbound
     return placeLayoutNodes(preferred, pinned)
 }
 

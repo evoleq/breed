@@ -47,3 +47,9 @@ Operator suggestions to evaluate include undo/redo for layout edits, pinning man
 ## Architecture planning goal
 
 The owner also wants to use the graph for architectural planning. Support the future design of components, roles, services, resources, groups and relationships, with explicit distinction between a planned definition, observed execution and historical revision. Composition and dependencies should be inspectable, and a planned model should eventually be comparable with actual mission observations. Reuse the established graph vocabulary and CSA principles. Planning edits require an explicit model and validation boundary; a proposed connection must retain its proposed status until authoritative evidence establishes execution. This is a future goal, separate from the current node-detachment refinement.
+
+## Node-detachment refinement checkpoint
+
+The preview can detach a selected node from its visual group while retaining world coordinates and all graph relationships. ToolKit Flow describes a persistence command and tracks its request identity. Successful storage commits free membership; failure retains the original membership and permits retry. The local JSON codec reads version 1 and version 2 and writes explicit membership in version 2. Source/revision-independent layout membership carries no execution authority.
+
+This round implements detachment. Reassignment and moving a whole group remain subsequent refinements. A free node can remain geometrically inside a region spanning other members; its explicit free badge and selected-node label identify actual membership. Current graph routing remains a separate visual follow-up.

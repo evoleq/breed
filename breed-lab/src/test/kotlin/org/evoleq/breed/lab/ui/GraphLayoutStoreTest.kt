@@ -36,7 +36,7 @@ class GraphLayoutStoreTest {
         Files.createDirectories(path.parent)
         val invalid = listOf(
             "{unfinished",
-            """{"schemaVersion":2,"viewId":"mission-004","coordinateSpace":"dp","positions":{}}""",
+            """{"schemaVersion":3,"viewId":"mission-004","coordinateSpace":"dp","positions":{}}""",
             """{"schemaVersion":1,"viewId":"other","coordinateSpace":"dp","positions":{}}""",
             """{"schemaVersion":1,"viewId":"mission-004","coordinateSpace":"px","positions":{}}""",
             """{"schemaVersion":1,"viewId":"mission-004","coordinateSpace":"dp","positions":{"a":{"x":"NaN","y":0}}}"""

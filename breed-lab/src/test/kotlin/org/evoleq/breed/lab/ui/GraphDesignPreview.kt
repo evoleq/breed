@@ -125,19 +125,21 @@ internal fun graphDesignPreview() = application {
     val palette=if(dark) darkPalette else lightPalette
     val card=palette.card
     val positionFlow = remember { graphPositionFlow() }
-    var graphPositions by remember { mutableStateOf(GraphPositionState(draftNodes.associate {
-        it.id to LayoutPoint(it.position.x, it.position.y)
-    })) }
-    val positions = graphPositions.positions.mapValues { (_, point) -> Offset(point.x, point.y) }
-    val groups = remember {
+    val declaredGroups = remember {
         DraftGroupKind.entries.map { group ->
             LayoutGroupSpec(group.name, group.title,
                 draftNodes.filter { groupFor(it.kind) == group }.map { it.id })
         }
     }
+    var graphPositions by remember { mutableStateOf(GraphPositionState(
+        draftNodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) },
+        declaredMemberships(declaredGroups),
+    )) }
+    val positions = graphPositions.positions.mapValues { (_, point) -> Offset(point.x, point.y) }
+    val groups = activeLayoutGroups(declaredGroups, graphPositions.memberships)
     val regions = graphGroupRegions(groups, graphPositions.positions)
     val layoutStore = remember { JsonGraphLayoutStore(previewLayoutPath(), "ui004-synthetic-process-v1") }
-    val pendingDrops = remember { Channel<GraphPositionCommand.PersistNode>(Channel.UNLIMITED) }
+    val pendingDrops = remember { Channel<GraphPositionCommand>(Channel.UNLIMITED) }
     var layoutReady by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var layoutMessage by remember { mutableStateOf("Layout wird geladen …") }
@@ -145,33 +147,45 @@ internal fun graphDesignPreview() = application {
         val evolved = positionFlow.evolve(graphPositions, action)
         graphPositions = evolved.state
         evolved.commands.forEach { command ->
-            when (command) {
-                is GraphPositionCommand.PersistNode -> {
-                    layoutMessage = "Layout wird gespeichert …"
-                    pendingDrops.trySend(command)
-                }
+            layoutMessage = when (command) {
+                is GraphPositionCommand.PersistNode -> "Layout wird gespeichert …"
+                is GraphPositionCommand.PersistDetach -> "Gruppenzuordnung wird gespeichert …"
             }
+            pendingDrops.trySend(command)
         }
     }
     LaunchedEffect(layoutStore) {
         val loaded = withContext(Dispatchers.IO) { layoutStore.read() }
         val saved = when (loaded) {
-            is LayoutRead.Loaded -> loaded.layout.positions
-            else -> emptyMap()
+            is LayoutRead.Loaded -> loaded.layout
+            else -> GraphLayout(layoutStore.viewId, emptyMap())
         }
-        val generated = withContext(Dispatchers.Default) {
-            groupedGraphLayout(groups, draftEdges.map { LayoutLink(it.from, it.to) }, saved)
+        val restored = withContext(Dispatchers.Default) {
+            restoreMembershipLayout(declaredGroups, draftEdges.map { LayoutLink(it.from, it.to) },
+                draftNodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) }, saved)
         }
-        dispatchPosition(GraphPositionAction.Install(generated))
+        dispatchPosition(GraphPositionAction.Install(restored.positions, restored.memberships))
         layoutMessage = when (loaded) {
             LayoutRead.Missing -> "Gruppiertes Ausgangslayout · Verschieben speichert lokal"
             is LayoutRead.Loaded -> "Gespeicherte Positionen geladen · übrige Knoten nach Typ gruppiert"
             is LayoutRead.Failed -> "Automatisches Ausgangslayout · Layoutdatei fehlerhaft: ${loaded.message}"
         }
         layoutReady = true
-        for (drop in pendingDrops) {
-            layoutMessage = when (val result = withContext(Dispatchers.IO) { layoutStore.saveNode(drop.id, drop.point) }) {
-                LayoutWrite.Saved -> "Layout gespeichert"
+        for (command in pendingDrops) {
+            val result = withContext(Dispatchers.IO) {
+                when (command) {
+                    is GraphPositionCommand.PersistNode -> layoutStore.saveNode(command.id, command.point)
+                    is GraphPositionCommand.PersistDetach -> layoutStore.saveMembership(command.id, command.point, LayoutMembership.Free)
+                }
+            }
+            if (command is GraphPositionCommand.PersistDetach) {
+                dispatchPosition(when (result) {
+                    LayoutWrite.Saved -> GraphPositionAction.DetachWritten(command.id, command.requestId)
+                    is LayoutWrite.Failed -> GraphPositionAction.DetachFailed(command.id, command.requestId)
+                })
+            }
+            layoutMessage = when (result) {
+                LayoutWrite.Saved -> if (command is GraphPositionCommand.PersistDetach) "Knoten aus Gruppe gelöst" else "Layout gespeichert"
                 is LayoutWrite.Failed -> "Layout nicht gespeichert: ${result.message}"
             }
         }
@@ -188,10 +202,10 @@ internal fun graphDesignPreview() = application {
     var initialFitPending by remember { mutableStateOf(true) }
     val density=LocalDensity.current.density
     fun fit() {
-        val minX=min(positions.values.minOf { it.x }-28f, regions.minOf { it.x }-12f)
-        val minY=min(positions.values.minOf { it.y }-28f, regions.minOf { it.y }-12f)
-        val width=max(positions.values.maxOf { it.x }+280f, regions.maxOf { it.x+it.width }+12f)-minX
-        val height=max(positions.values.maxOf { it.y }+160f, regions.maxOf { it.y+it.height }+12f)-minY
+        val minX=min(positions.values.minOf { it.x }-28f, (regions.minOfOrNull { it.x } ?: positions.values.minOf { it.x })-12f)
+        val minY=min(positions.values.minOf { it.y }-28f, (regions.minOfOrNull { it.y } ?: positions.values.minOf { it.y })-12f)
+        val width=max(positions.values.maxOf { it.x }+280f, (regions.maxOfOrNull { it.x+it.width } ?: positions.values.maxOf { it.x })+12f)-minX
+        val height=max(positions.values.maxOf { it.y }+160f, (regions.maxOfOrNull { it.y+it.height } ?: positions.values.maxOf { it.y })+12f)-minY
         zoom=min(viewport.width/(width*density),viewport.height/(height*density)).coerceIn(.05f,1.3f)
         pan=Offset(-minX*zoom*density,-minY*zoom*density)
     }
@@ -234,8 +248,23 @@ internal fun graphDesignPreview() = application {
                     DraftAction("Einpassen",card.text,card.surface) { fit() }
                     Spacer(Modifier.weight(1f))
                     val edge=edgeSelection?.let { id -> draftEdges.first { it.id==id } }
-                    DraftText(edge?.let { "${it.from} → ${it.to} · ${it.label}" } ?: "Knoten wählen oder ziehen · Fläche verschieben",card.secondary,13)
-                    DraftAction("Details öffnen",card.text,card.surface) { detail=true }
+                    val membership = graphPositions.memberships[selected]
+                    val groupLabel = when (membership) {
+                        LayoutMembership.Free -> "Ohne Gruppe"
+                        is LayoutMembership.Group -> declaredGroups.firstOrNull { it.id == membership.id }?.title ?: "Gruppe nicht verfügbar"
+                        null -> "Gruppenzuordnung fehlt"
+                    }
+                    DraftText(edge?.let { "${it.from} → ${it.to} · ${it.label}" }
+                        ?: "${draftNodes.first { it.id == selected }.title} · $groupLabel", card.secondary, 13)
+                    when {
+                        edgeSelection != null -> Unit
+                        selected in graphPositions.pendingDetaches -> DraftText("Wird gelöst …", card.secondary, 13)
+                        graphPositions.memberships[selected] == LayoutMembership.Free -> Unit
+                        layoutReady && !closing -> DraftAction("Aus Gruppe lösen", card.text, card.surface) {
+                            dispatchPosition(GraphPositionAction.Detach(selected, java.util.UUID.randomUUID().toString()))
+                        }
+                    }
+                    if (edgeSelection == null) DraftAction("Details öffnen",card.text,card.surface) { detail=true }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
@@ -310,6 +339,11 @@ internal fun graphDesignPreview() = application {
                                 .padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                                 DraftText(node.title,card.text,14,true)
                                 DraftText("${node.kind.label} · ${if(active)"Deine Freigabe" else node.status}",card.secondary,11)
+                            }
+                            if (graphPositions.memberships[node.id] == LayoutMembership.Free) {
+                                DraftText("frei", card.text, 10, true,
+                                    Modifier.offset((xy.x+146f).dp,(xy.y-8f).dp)
+                                        .background(card.accentSurface,RoundedCornerShape(4.dp)).padding(3.dp))
                             }
                             if(hovered) DraftText(node.status,card.text,12,modifier=Modifier.offset(xy.x.dp,xy.y.dp-28.dp)
                                 .background(card.accentSurface,RoundedCornerShape(6.dp)).padding(5.dp))

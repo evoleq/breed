@@ -11,7 +11,15 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 internal data class LayoutPoint(val x: Float, val y: Float)
-internal data class GraphLayout(val viewId: String, val positions: Map<String, LayoutPoint>)
+internal sealed interface LayoutMembership {
+    data class Group(val id: String) : LayoutMembership
+    data object Free : LayoutMembership
+}
+internal data class GraphLayout(
+    val viewId: String,
+    val positions: Map<String, LayoutPoint>,
+    val memberships: Map<String, LayoutMembership> = emptyMap(),
+)
 
 internal sealed interface LayoutRead {
     data object Missing : LayoutRead
@@ -26,7 +34,8 @@ internal sealed interface LayoutWrite {
 
 internal fun decodeGraphLayout(text: String, expectedViewId: String): GraphLayout {
     val root = Json.parseToJsonElement(text).jsonObject
-    require(root["schemaVersion"]?.jsonPrimitive?.intOrNull == 1) { "Unbekannte Layoutversion" }
+    val version = root["schemaVersion"]?.jsonPrimitive?.intOrNull
+    require(version == 1 || version == 2) { "Unbekannte Layoutversion" }
     require(root["viewId"]?.jsonPrimitive?.content == expectedViewId) { "Layout gehört zu einer anderen Ansicht" }
     require(root["coordinateSpace"]?.jsonPrimitive?.content == "dp") { "Unbekannte Koordinateneinheit" }
     val positions = requireNotNull(root["positions"]) { "Knotenpositionen fehlen" }.jsonObject.mapValues { (id, value) ->
@@ -41,12 +50,26 @@ internal fun decodeGraphLayout(text: String, expectedViewId: String): GraphLayou
         }
         LayoutPoint(coordinate("x"), coordinate("y"))
     }
-    return GraphLayout(expectedViewId, positions)
+    val memberships = if (version == 1) emptyMap() else
+        requireNotNull(root["memberships"]) { "Gruppenzuordnung fehlt" }.jsonObject.mapValues { (id, value) ->
+            require(id in positions) { "Gruppenzuordnung ohne Knotenposition" }
+            val membership = value.jsonObject
+            when (membership["kind"]?.jsonPrimitive?.content) {
+                "free" -> LayoutMembership.Free
+                "group" -> {
+                    val group = requireNotNull(membership["groupId"]) { "Gruppen-ID fehlt" }.jsonPrimitive
+                    require(group.isString && group.content.isNotBlank()) { "Ungültige Gruppen-ID" }
+                    LayoutMembership.Group(group.content)
+                }
+                else -> throw IllegalArgumentException("Unbekannte Gruppenzuordnung")
+            }
+        }
+    return GraphLayout(expectedViewId, positions, memberships)
 }
 
 internal fun encodeGraphLayout(layout: GraphLayout): String {
     val json = buildJsonObject {
-        put("schemaVersion", 1)
+        put("schemaVersion", 2)
         put("viewId", layout.viewId)
         put("coordinateSpace", "dp")
         putJsonObject("positions") {
@@ -54,6 +77,19 @@ internal fun encodeGraphLayout(layout: GraphLayout): String {
                 putJsonObject(id) {
                     put("x", point.x)
                     put("y", point.y)
+                }
+            }
+        }
+        putJsonObject("memberships") {
+            for ((id, membership) in layout.memberships.toSortedMap()) {
+                putJsonObject(id) {
+                    when (membership) {
+                        LayoutMembership.Free -> put("kind", "free")
+                        is LayoutMembership.Group -> {
+                            put("kind", "group")
+                            put("groupId", membership.id)
+                        }
+                    }
                 }
             }
         }
@@ -80,9 +116,16 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
         if (Files.notExists(path)) LayoutRead.Missing
         else LayoutRead.Loaded(decodeGraphLayout(Files.readString(path), viewId))
 
-    fun saveNode(id: String, point: LayoutPoint): LayoutWrite = synchronized(writeMonitor) {
+    fun saveNode(id: String, point: LayoutPoint): LayoutWrite = updateNode(id, point, null)
+
+    fun saveMembership(id: String, point: LayoutPoint, membership: LayoutMembership): LayoutWrite =
+        updateNode(id, point, membership)
+
+    private fun updateNode(id: String, point: LayoutPoint, membership: LayoutMembership?): LayoutWrite =
+        synchronized(writeMonitor) {
         try {
             require(id.isNotBlank() && point.x.isFinite() && point.y.isFinite()) { "Ungültige Knotenposition" }
+            require(membership !is LayoutMembership.Group || membership.id.isNotBlank()) { "Ungültige Gruppen-ID" }
             Files.createDirectories(path.parent)
             val lockPath = path.resolveSibling(path.fileName.toString() + ".lock")
             FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
@@ -93,7 +136,10 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
                         is LayoutRead.Loaded -> loaded.layout
                         is LayoutRead.Failed -> throw IOException(loaded.message)
                     }
-                    val updated = current.copy(positions = current.positions + (id to point))
+                    val updated = current.copy(
+                        positions = current.positions + (id to point),
+                        memberships = if (membership == null) current.memberships else current.memberships + (id to membership),
+                    )
                     replaceAtomically(encodeGraphLayout(updated))
                 }
             }
