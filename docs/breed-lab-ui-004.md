@@ -53,3 +53,7 @@ The owner also wants to use the graph for architectural planning. Support the fu
 The preview can detach a selected node from its visual group while retaining world coordinates and all graph relationships. ToolKit Flow describes a persistence command and tracks its request identity. Successful storage commits free membership; failure retains the original membership and permits retry. The local JSON codec reads version 1 and version 2 and writes explicit membership in version 2. Source/revision-independent layout membership carries no execution authority.
 
 This round implements detachment. Reassignment and moving a whole group remain subsequent refinements. A free node can remain geometrically inside a region spanning other members; its explicit free badge and selected-node label identify actual membership. Current graph routing remains a separate visual follow-up.
+
+## Node action menu refinement
+
+Owner design guideline: component-specific actions belong in a dropdown directly on the component. Each graph node exposes a menu for inspection and detachment; the graph toolbar holds graph-wide operations. Detachment targets the node opening the menu and reuses the existing typed Flow and persistence boundary. An already free node shows its membership rather than offering another detach command. See the shared [UI mission design guideline](interactive-ui-mission.md#contextual-action-design-guideline).

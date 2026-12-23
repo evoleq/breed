@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -28,6 +29,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -196,6 +199,7 @@ internal fun graphDesignPreview() = application {
     var selected by remember { mutableStateOf("owner") }
     var edgeSelection by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf(false) }
+    var menuNode by remember { mutableStateOf<String?>(null) }
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset(12f,12f)) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
@@ -256,15 +260,7 @@ internal fun graphDesignPreview() = application {
                     }
                     DraftText(edge?.let { "${it.from} → ${it.to} · ${it.label}" }
                         ?: "${draftNodes.first { it.id == selected }.title} · $groupLabel", card.secondary, 13)
-                    when {
-                        edgeSelection != null -> Unit
-                        selected in graphPositions.pendingDetaches -> DraftText("Wird gelöst …", card.secondary, 13)
-                        graphPositions.memberships[selected] == LayoutMembership.Free -> Unit
-                        layoutReady && !closing -> DraftAction("Aus Gruppe lösen", card.text, card.surface) {
-                            dispatchPosition(GraphPositionAction.Detach(selected, java.util.UUID.randomUUID().toString()))
-                        }
-                    }
-                    if (edgeSelection == null) DraftAction("Details öffnen",card.text,card.surface) { detail=true }
+
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
@@ -337,7 +333,47 @@ internal fun graphDesignPreview() = application {
                                     }
                                 }.clickable(role=Role.Button) { selected=node.id;edgeSelection=null }
                                 .padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                                DraftText(node.title,card.text,14,true)
+                                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
+                                    DraftText(node.title,card.text,14,true,Modifier.weight(1f))
+                                    Box(Modifier.size(24.dp).semantics {
+                                        contentDescription = "Aktionen für ${node.title}"
+                                    }.clickable(role=Role.Button) {
+                                        selected=node.id
+                                        edgeSelection=null
+                                        menuNode=node.id
+                                    }, contentAlignment=Alignment.Center) {
+                                        DraftText("⋮",card.text,18,true)
+                                        if (menuNode == node.id) Popup(
+                                            alignment=Alignment.TopEnd,
+                                            offset=IntOffset(0, with(LocalDensity.current) { 28.dp.roundToPx() }),
+                                            onDismissRequest={ menuNode=null },
+                                            properties=PopupProperties(focusable=true),
+                                        ) {
+                                            Column(Modifier.width(210.dp)
+                                                .background(card.surface,RoundedCornerShape(8.dp))
+                                                .border(1.dp,card.border,RoundedCornerShape(8.dp))
+                                                .padding(4.dp)) {
+                                                DraftAction("Details öffnen",card.text,card.surface) {
+                                                    selected=node.id
+                                                    menuNode=null
+                                                    detail=true
+                                                }
+                                                when {
+                                                    node.id in graphPositions.pendingDetaches ->
+                                                        DraftText("Wird gelöst …",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                                    graphPositions.memberships[node.id] == LayoutMembership.Free ->
+                                                        DraftText("Ohne Gruppe",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                                    layoutReady && !closing ->
+                                                        DraftAction("Aus Gruppe lösen",card.text,card.surface) {
+                                                            menuNode=null
+                                                            dispatchPosition(GraphPositionAction.Detach(
+                                                                node.id, java.util.UUID.randomUUID().toString()))
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 DraftText("${node.kind.label} · ${if(active)"Deine Freigabe" else node.status}",card.secondary,11)
                             }
                             if (graphPositions.memberships[node.id] == LayoutMembership.Free) {

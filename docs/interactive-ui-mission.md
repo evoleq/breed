@@ -25,6 +25,12 @@ Based on [Breed Lab UI 002](breed-lab-ui-002.md). The transferable part is the d
 
 Follow [CSA](csa-policy.md) throughout planning, implementation and review. Apply the project's coding manifest. Trace state → projection → view → typed intent → effect owner. Keep domain decisions with their authority. Check real Evoleq/ToolKit structures and justify reuse or omission. Isolate adapters and capture infrastructure from shipped code. Name the task a reader should understand and what they need to inspect to change it.
 
+## Contextual action design guideline
+
+Place actions that affect a particular component in a dropdown directly on that component. A graph node exposes its actions through a visibly associated, accessibly named menu trigger. For example, “Detach from group” belongs to the affected node's menu. Reserve the graph toolbar for graph-wide operations such as zoom and fit.
+
+Opening the menu identifies its target. Dispatch typed intents with that target's stable identity, independently of any previous selection. Show pending and unavailable outcomes in context and preserve the existing domain validation and effect boundaries. Support keyboard activation and dismissal with Escape or an outside click. Apply this guideline during planning, implementation and visual review.
+
 ## One refinement loop
 
 1. **Anchor.** Characterize current behaviour with executable checks. Capture the unedited component in its real styles using immutable synthetic inputs. Pin fonts, device, viewport, zoom, locale and theme. Record the source revision and fixture hash. Keep the last accepted frame until replaced.

@@ -9,3 +9,5 @@ Observed costs are partial. Initial reviewer planning reported 314122 input and 
 Corrective rule: each planning gate names the existing accepted product decisions, the intended next capability and what concrete requirement motivates any change to an accepted component. Independent review must assess alignment with that intent as well as local code correctness. Successful tests and internally coherent plans did not establish task success in this case.
 
 UI 004 now concerns graph design. The accepted UI 003 vocabulary and components remain the foundation. The graph cooperation has separate runtime identity breed-lab-ui-004-graph so the unsuccessful history remains identifiable.
+
+During node-detachment refinement the owner rejected the toolbar action and established a reusable design guideline: component-specific actions belong in a dropdown on the component. The next comparison moves inspection and detachment into each node's menu while retaining the existing functional transition and persistence behavior. This is a presentation correction; visual acceptance remains a separate human decision.
