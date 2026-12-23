@@ -1,5 +1,6 @@
 package org.evoleq.breed.lab.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -7,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import org.evoleq.breed.core.Phase
 import org.evoleq.breed.lab.LocalMission
@@ -16,29 +19,93 @@ import org.jetbrains.jewel.ui.component.Text
 @Composable
 internal fun MissionPanel(missions: List<LocalMission>, message: String?, busy: Boolean,
                           onRefresh: () -> Unit, onApprove: (LocalMission) -> Unit) {
+    MissionPanelContent(
+        missions, message, busy, onRefresh, onApprove,
+        text = { Text(it) },
+        button = { label, enabled, action ->
+            DefaultButton(onClick = action, enabled = enabled) { Text(label) }
+        },
+    )
+}
+
+@Composable
+internal fun MissionPanelContent(
+    missions: List<LocalMission>,
+    message: String?,
+    busy: Boolean,
+    onRefresh: () -> Unit,
+    onApprove: (LocalMission) -> Unit,
+    text: @Composable (String) -> Unit,
+    button: @Composable (String, Boolean, () -> Unit) -> Unit,
+    statusCard: MissionStatusCard? = null,
+    cardColors: MissionCardColors? = null,
+) {
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Local missions")
-        DefaultButton(onClick = onRefresh, enabled = !busy) { Text("Refresh") }
-        message?.let { Text(it) }
-        if (missions.isEmpty() && !busy) Text("No missions found in .breed-operator/*/pilot.properties for this project.")
+        text("Local missions")
+        val statusContent: (@Composable () -> Unit)? = if (message == null) null else { { text(message) } }
+        RefreshStatus(
+            refresh = { button("Refresh", !busy, onRefresh) },
+            status = statusContent,
+        )
+        if (missions.isEmpty() && !busy) text("No missions found in .breed-operator/*/pilot.properties for this project.")
         missions.forEach { mission ->
-            Text("Mission: ${mission.id}")
-            mission.error?.let { Text("Could not load mission: $it") }
-            mission.phase?.let { Text("Phase: $it") }
-            mission.revision?.let { Text("Revision: $it") }
+            if (statusCard != null && missions.size == 1 && cardColors != null &&
+                mission.phase != null && mission.revision != null && mission.error == null
+            ) {
+                MissionStatusCard(mission, statusCard, cardColors)
+            } else {
+                text("Mission: ${mission.id}")
+                mission.error?.let { text("Could not load mission: $it") }
+                mission.phase?.let { text("Phase: $it") }
+                mission.revision?.let { text("Revision: $it") }
+                if (mission.error == null) text("Next step: ${mission.next}")
+            }
             if (mission.error == null) {
-                Text("Next step: ${mission.next}")
                 if (mission.approvalTarget != null) {
                     val label = if (mission.phase == Phase.INITIAL_GATE) "Approve initial plan" else "Approve plan"
-                    DefaultButton(onClick = { onApprove(mission) }, enabled = !busy) { Text(label) }
+                    button(label, !busy) { onApprove(mission) }
                 }
-                Text("History")
-                if (mission.history.isEmpty()) Text("No events yet.")
-                mission.history.forEach { Text(it) }
+                text("History")
+                if (mission.history.isEmpty()) text("No events yet.")
+                mission.history.forEach { text(it) }
             }
+        }
+    }
+}
+
+@Composable
+private fun RefreshStatus(refresh: @Composable () -> Unit, status: (@Composable () -> Unit)?) {
+    Layout(content = {
+        Box { refresh() }
+        status?.let { Box { it() } }
+    }) { items, constraints ->
+        val available = constraints.copy(minWidth = 0, minHeight = 0)
+        val button = items.first().measure(available)
+        val gap = 8.dp.roundToPx()
+        val message = items.getOrNull(1)
+        val remaining = constraints.maxWidth - button.width - gap
+        val inline = message != null && remaining >= 0 &&
+            message.maxIntrinsicWidth(Constraints.Infinity) <= remaining
+        val label = message?.measure(if (inline) available.copy(maxWidth = remaining) else available)
+        val width = when {
+            label == null -> button.width
+            inline -> button.width + gap + label.width
+            else -> maxOf(button.width, label.width)
+        }
+        val height = when {
+            label == null -> button.height
+            inline -> maxOf(button.height, label.height)
+            else -> button.height + gap + label.height
+        }
+        layout(width, height) {
+            button.placeRelative(0, if (inline) (height - button.height) / 2 else 0)
+            label?.placeRelative(
+                if (inline) button.width + gap else 0,
+                if (inline) (height - label.height) / 2 else button.height + gap,
+            )
         }
     }
 }

@@ -61,3 +61,16 @@ tasks.register<JavaExec>("writeSmokeMission") {
         listOf(providers.gradleProperty("breedLabSmokeProject").get())
     })
 }
+
+tasks.register<JavaExec>("runMissionPreview") {
+    dependsOn(tasks.testClasses)
+    val platform = intellijPlatform.platformPath
+    executable = platform.resolve("jbr/bin/java").toString()
+    val composePlugin = platform.resolve("plugins/platform-compose-plugin/lib")
+    classpath = sourceSets.test.get().runtimeClasspath +
+        fileTree(composePlugin) { include("*.jar", "modules/*.jar") } +
+        fileTree(platform.resolve("lib")) { include("*.jar", "modules/*.jar") }
+    mainClass = "org.evoleq.breed.lab.ui.MissionPreviewKt"
+    systemProperty("skiko.library.path", composePlugin.resolve("skiko-awt-runtime-all").toString())
+    systemProperty("java.library.path", composePlugin.resolve("skiko-awt-runtime-all").toString())
+}
