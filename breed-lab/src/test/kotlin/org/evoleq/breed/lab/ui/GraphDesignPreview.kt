@@ -134,6 +134,12 @@ internal fun graphDesignPreview() = application {
     val palette=if(dark) darkPalette else lightPalette
     val card=palette.card
     val positionFlow = remember { graphPositionFlow() }
+    val areaFlow=remember { graphAreaFlow() }
+    var areaSelection by remember { mutableStateOf<AreaSelection>(AreaSelection.Inactive) }
+    var areaGesture by remember { mutableStateOf(false) }
+    fun dispatchArea(action: AreaAction) {
+        areaSelection=areaFlow.evolve(areaSelection,action).state
+    }
     val declaredGroups = remember {
         DraftGroupKind.entries.map { group ->
             LayoutGroupSpec(group.name, group.title,
@@ -208,6 +214,10 @@ internal fun graphDesignPreview() = application {
     var edgeSelection by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf(false) }
     var context by remember { mutableStateOf<GraphContext?>(null) }
+    fun dismissContext() {
+        context=null
+        dispatchArea(AreaAction.Dismiss)
+    }
     var gestureEpoch by remember { mutableStateOf(0) }
     val focusRequester=remember { FocusRequester() }
     var dragTarget by remember { mutableStateOf<GraphTarget>(GraphTarget.Background) }
@@ -262,33 +272,67 @@ internal fun graphDesignPreview() = application {
             val world=(point-pan)/(density*zoom)
             return graphTargetAt(scene,LayoutPoint(world.x,world.y),7f/(density*zoom))
         }
-        val startGesture by rememberUpdatedState<(Offset)->Unit>({ point ->
-            context=null
+        fun worldPoint(point: Offset): LayoutPoint = ((point-pan)/(density*zoom)).let { LayoutPoint(it.x,it.y) }
+        val areaNodes=areaNodeIds(areaSelection,scene.nodes)
+        val startGesture by rememberUpdatedState<(Offset,Boolean)->Boolean>({ point,secondary ->
+            dismissContext()
             focusRequester.requestFocus()
-            dragTarget=hit(point)
-            if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph drag: $dragTarget")
-            select(dragTarget)
-            origins=dragOrigins(dragTarget,graphPositions)
-            panOrigin=pan
+            val target=hit(point)
+            areaGesture=secondary && target==GraphTarget.Background
+            if(secondary) {
+                if(areaGesture) {
+                    select(GraphTarget.Background)
+                    dispatchArea(AreaAction.Begin(worldPoint(point)))
+                    if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph area started")
+                }
+                areaGesture
+            } else {
+                dragTarget=target
+                if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph drag: $dragTarget")
+                select(dragTarget)
+                origins=dragOrigins(dragTarget,graphPositions)
+                panOrigin=pan
+                true
+            }
         })
         val moveGesture by rememberUpdatedState<(Offset)->Unit>({ delta ->
-            when(dragTarget) {
+            val selection=areaSelection
+            if(areaGesture) {
+                if(selection is AreaSelection.Dragging) dispatchArea(AreaAction.Extend(
+                    LayoutPoint(selection.anchor.x+delta.x/(density*zoom),selection.anchor.y+delta.y/(density*zoom))))
+            } else when(dragTarget) {
                 GraphTarget.Background -> pan=panOrigin+delta
                 is GraphTarget.Node, is GraphTarget.Group ->
                     dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(delta.x/(density*zoom),delta.y/(density*zoom))))
-                is GraphTarget.Edge -> Unit
+                is GraphTarget.Edge, GraphTarget.Area -> Unit
             }
         })
         val commitGesture by rememberUpdatedState<()->Unit>({
-            if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.DropSet(origins.keys))
+            if(areaGesture) {
+                val end=(areaSelection as? AreaSelection.Dragging)?.current
+                dispatchArea(AreaAction.Finish(scene.nodes))
+                val ready=areaSelection as? AreaSelection.Ready
+                if(ready!=null && end!=null) {
+                    val point=Offset(end.x,end.y)*(density*zoom)+pan
+                    context=GraphContext(GraphTarget.Area,IntOffset(point.x.roundToInt(),point.y.roundToInt()))
+                    if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph area ready: ${ready.nodeIds.sorted()} bounds=${ready.bounds}")
+                }
+                areaGesture=false
+            } else if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.DropSet(origins.keys))
             origins=emptyMap()
         })
         val cancelGesture by rememberUpdatedState<()->Unit>({
-            if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(0f,0f)))
-            if(dragTarget==GraphTarget.Background) pan=panOrigin
+            if(areaGesture) {
+                dismissContext()
+                areaGesture=false
+            } else {
+                if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(0f,0f)))
+                if(dragTarget==GraphTarget.Background) pan=panOrigin
+            }
             origins=emptyMap()
         })
         val clickGesture by rememberUpdatedState<(Offset,Boolean)->Unit>({ point,secondary ->
+            dismissContext()
             focusRequester.requestFocus()
             val target=hit(point)
             if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph click secondary=$secondary target=$target")
@@ -303,7 +347,7 @@ internal fun graphDesignPreview() = application {
         }
         Column(Modifier.fillMaxSize().focusRequester(focusRequester).onPreviewKeyEvent {
             if(it.type==KeyEventType.KeyDown && it.key==Key.Escape) {
-                context=null
+                dismissContext()
                 gestureEpoch++
                 true
             } else if(it.type==KeyEventType.KeyDown && it.key==Key.Enter && selected!=null) {
@@ -317,7 +361,7 @@ internal fun graphDesignPreview() = application {
                     is GraphTarget.Node -> positions.getValue(target.id)+Offset(90f,33f)
                     is GraphTarget.Group -> regions.first { it.group.id==target.id }.let { Offset(it.x+it.width/2,it.y+it.height/2) }
                     is GraphTarget.Edge -> routes.getValue(target.id).label
-                    GraphTarget.Background -> null
+                    GraphTarget.Area, GraphTarget.Background -> null
                 }
                 val point=world?.let { it*(density*zoom)+pan } ?: Offset(viewport.width/2f,viewport.height/2f)
                 context=GraphContext(target,IntOffset(point.x.roundToInt(),point.y.roundToInt()))
@@ -363,7 +407,7 @@ internal fun graphDesignPreview() = application {
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
                     .pointerInput(gestureEpoch,layoutReady,closing) {
                         if(layoutReady && !closing) detectGraphGestures(
-                            { startGesture(it) }, { moveGesture(it) }, { commitGesture() },
+                            { point, secondary -> startGesture(point,secondary) }, { moveGesture(it) }, { commitGesture() },
                             { cancelGesture() }, { point, secondary -> clickGesture(point,secondary) },
                         )
                     }) {
@@ -419,7 +463,7 @@ internal fun graphDesignPreview() = application {
                                 else -> palette.background
                             }
                             Column(Modifier.graphFocus(GraphTarget.Node(node.id),"${node.title} · ${node.kind.label} · ${node.status}").offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp).background(fill,RoundedCornerShape(10.dp))
-                                .border(if(selected==node.id)2.dp else 1.dp,if(selected==node.id)Color(0xFF3C78B8)else card.border,RoundedCornerShape(10.dp))
+                                .border(if(selected==node.id || node.id in areaNodes)2.dp else 1.dp,if(selected==node.id || node.id in areaNodes)Color(0xFF3C78B8)else card.border,RoundedCornerShape(10.dp))
                                 .hoverable(interaction)
                                 .padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                                 DraftText(node.title,card.text,14,true)
@@ -434,6 +478,25 @@ internal fun graphDesignPreview() = application {
                                 .background(card.accentSurface,RoundedCornerShape(6.dp)).padding(5.dp))
                         }
                     }
+                    areaBounds(areaSelection)?.let { bounds ->
+                        Canvas(Modifier.matchParentSize()) {
+                            val topLeft=Offset(bounds.x,bounds.y)*(density*zoom)+pan
+                            val size=androidx.compose.ui.geometry.Size(bounds.width*density*zoom,bounds.height*density*zoom)
+                            val ink=Color(0xFF3C78B8)
+                            drawRect(ink.copy(alpha=.08f),topLeft,size)
+                            drawRect(ink,topLeft,size,style=Stroke(2.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),4.dp.toPx()))))
+                        }
+                        val topLeft=Offset(bounds.x,bounds.y)*(density*zoom)+pan
+                        val caption="${areaNodes.size} Knoten"
+                        val captionSize=textMeasurer.measure(caption,
+                            TextStyle(fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold)).size
+                        val labelX=topLeft.x.coerceIn(0f,max(0f,viewport.width-captionSize.width-8f*density))
+                        val labelY=(topLeft.y-captionSize.height-8f*density)
+                            .coerceIn(0f,max(0f,viewport.height-captionSize.height-8f*density))
+                        DraftText(caption,card.text,12,true,Modifier
+                            .offset { IntOffset(labelX.roundToInt(),labelY.roundToInt()) }
+                            .background(card.accentSurface,RoundedCornerShape(4.dp)).padding(4.dp))
+                    }
                     context?.let { menu ->
                         Popup(popupPositionProvider=object : PopupPositionProvider {
                             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
@@ -441,7 +504,7 @@ internal fun graphDesignPreview() = application {
                                 (anchorBounds.left+menu.position.x).coerceIn(0,max(0,windowSize.width-popupContentSize.width)),
                                 (anchorBounds.top+menu.position.y).coerceIn(0,max(0,windowSize.height-popupContentSize.height)),
                             )
-                        }, onDismissRequest={ context=null },properties=PopupProperties(focusable=true)) {
+                        }, onDismissRequest={ dismissContext() },properties=PopupProperties(focusable=true)) {
                             Column(Modifier.width(235.dp).background(card.surface,RoundedCornerShape(8.dp))
                                 .border(1.dp,card.border,RoundedCornerShape(8.dp)).padding(4.dp)) {
                                 when(val target=menu.target) {
@@ -479,6 +542,18 @@ internal fun graphDesignPreview() = application {
                                             fitBounds(GraphBounds(x,y,path.maxOf { it.x }+212f-x,path.maxOf { it.y }+98f-y))
                                         }
                                     }
+                                    GraphTarget.Area -> {
+                                        val selection=areaSelection as? AreaSelection.Ready
+                                        if(selection!=null) {
+                                            DraftText("Auswahl · ${selection.nodeIds.size} Knoten",card.secondary,12,true,Modifier.padding(10.dp))
+                                            DraftAction("Bereich einpassen",card.text,card.surface) {
+                                                val bounds=selection.bounds
+                                                dismissContext()
+                                                fitBounds(GraphBounds(bounds.x-16f,bounds.y-16f,bounds.width+32f,bounds.height+32f))
+                                            }
+                                            DraftAction("Auswahl verwerfen",card.text,card.surface) { dismissContext() }
+                                        }
+                                    }
                                     GraphTarget.Background -> {
                                         DraftText("Zeichenfläche",card.secondary,12,true,Modifier.padding(10.dp))
                                         DraftAction("Alles einpassen",card.text,card.surface) { context=null;fit() }
@@ -488,7 +563,7 @@ internal fun graphDesignPreview() = application {
                         }
                     }
                 }
-                DraftText("Durchgezogen · eingereicht     Gestrichelt · ausstehend     Rechtsklick · Aktionen     Links ziehen · Verschieben",card.secondary,12)
+                DraftText("Durchgezogen · eingereicht     Gestrichelt · ausstehend     Rechtsklick · Aktionen     Rechts ziehen · Auswahl     Links ziehen · Verschieben",card.secondary,12)
                 DraftText(layoutMessage, card.secondary, 12)
                 DraftText(layoutStore.path.toString(), card.secondary, 11)
             }

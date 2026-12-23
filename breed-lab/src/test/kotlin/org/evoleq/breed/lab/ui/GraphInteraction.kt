@@ -6,6 +6,7 @@ internal sealed interface GraphTarget {
     data class Node(val id: String) : GraphTarget
     data class Group(val id: String) : GraphTarget
     data class Edge(val id: String) : GraphTarget
+    data object Area : GraphTarget
     data object Background : GraphTarget
 }
 internal data class GraphBounds(val x: Float,val y: Float,val width: Float,val height: Float) {
@@ -40,5 +41,5 @@ internal fun dragOrigins(target: GraphTarget,state: GraphPositionState): Map<Str
         val members=state.memberships.filterValues { it==LayoutMembership.Group(target.id) }.keys
         if(members.any { it in state.pendingDetaches }) emptyMap() else state.positions.filterKeys { it in members }
     }
-    is GraphTarget.Edge, GraphTarget.Background -> emptyMap()
+    is GraphTarget.Edge, GraphTarget.Area, GraphTarget.Background -> emptyMap()
 }

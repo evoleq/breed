@@ -6,7 +6,7 @@ import androidx.compose.ui.input.pointer.*
 
 /** Pointer resource owner. Domain changes and persistence remain in the supplied interpreter. */
 internal suspend fun PointerInputScope.detectGraphGestures(
-    onStart: (Offset) -> Unit,
+    onStart: (Offset, Boolean) -> Boolean,
     onDrag: (Offset) -> Unit,
     onCommit: () -> Unit,
     onCancel: () -> Unit,
@@ -19,6 +19,7 @@ internal suspend fun PointerInputScope.detectGraphGestures(
     val secondary=press.buttons.isSecondaryPressed
     val primary=press.buttons.isPrimaryPressed && !secondary
     var movedBeyondSlop=false
+    var startAttempted=false
     var dragging=false
     var completed=false
     try {
@@ -28,9 +29,9 @@ internal suspend fun PointerInputScope.detectGraphGestures(
             if(change.isConsumed) break
             val delta=change.position-down.position
             movedBeyondSlop=movedBeyondSlop || delta.getDistance()>viewConfiguration.touchSlop
-            if(primary && !dragging && movedBeyondSlop) {
-                onStart(down.position)
-                dragging=true
+            if(!startAttempted && movedBeyondSlop) {
+                startAttempted=true
+                dragging=onStart(down.position,secondary)
             }
             if(dragging) {
                 change.consume()
