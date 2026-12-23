@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+bash "$(dirname "${BASH_SOURCE[0]}")/test-recorded-approval.sh"
+
 ide=$(realpath "$1")
 delivery=$(realpath "$2")
 evidence=$(realpath -m breed-lab/build/smoke-evidence)
@@ -353,8 +355,42 @@ has_unique_phase() {
     }' "$1"
 }
 
+recorded_approval_point() {
+  agreement_point "$1" '^approval recorded at revision 2$' >/dev/null || return 1
+  # The receipt can move History vertically. Require one aligned status row
+  # below its heading. CI also reads "History" as "H story" and "STATUS:" as "STAIUS:".
+  awk -F '\t' '
+    $1 == 5 && $12 != "" {
+      line = $2 FS $3 FS $4 FS $5
+      if (!(line in words)) {
+        left[line] = $7
+        top[line] = $8
+        words[line] = tolower($12)
+      } else {
+        words[line] = words[line] " " tolower($12)
+        point[line] = ($7 + int($9/2)) " " ($8 + int($10/2))
+      }
+    }
+    END {
+      for (line in words) {
+        if (words[line] ~ /^(history|h i?story)$/) {
+          headings++
+          heading = line
+        }
+        if (words[line] ~ /^sta[ti]us:( |$)/) {
+          statuses++
+          status = line
+        }
+      }
+      if (headings != 1 || statuses != 1 || words[status] !~ /^sta[ti]us: approved$/ ||
+          top[status] <= top[heading] || left[status] < left[heading] - 4 ||
+          left[status] > left[heading] + 4) exit 1
+      print point[status]
+    }' "$1"
+}
+
 wait_for_lab_panel() {
-  local name=$1 phase=$2 label=$3 deadline=$((SECONDS + 180))
+  local name=$1 phase=$2 deadline=$((SECONDS + 180))
   local width height point
   until (( SECONDS >= deadline )); do
     [[ $(xdotool getactivewindow) == "$window" ]] || return 1
@@ -381,13 +417,7 @@ wait_for_lab_panel() {
         'srgb(56,113,225)' ]] || point=
     else
       # The final screenshot must show the recorded approval and its history.
-      if agreement_point "$evidence/$name.tsv" '^approval recorded at revision 2$' >/dev/null; then
-        point=$(agreement_point <(awk -F '\t' '
-          $1 == 5 && $7 >= 275 && $7 < 360 && $8 >= 300 && $8 < 330
-        ' "$evidence/$name.tsv") "$label") || point=
-      else
-        point=
-      fi
+      point=$(recorded_approval_point "$evidence/$name.tsv") || point=
     fi
     if has_unique_phase "$evidence/$name.tsv" "$phase" && [[ -n $point ]]; then
       read -r panel_click_x panel_click_y <<< "$point"
@@ -402,11 +432,11 @@ wait_for_lab_panel() {
   return 1
 }
 
-wait_for_lab_panel initial initial_gate '^approve initial plan$'
+wait_for_lab_panel initial initial_gate
 xdotool mousemove --window "$window" "$((panel_x + panel_click_x))" "$panel_click_y"
 [[ $(xdotool getactivewindow) == "$window" ]]
 xdotool click 1
-wait_for_lab_panel final-phase implementor_plan '^approved$'
+wait_for_lab_panel final-phase implementor_plan
 [[ -s $project/.breed-operator/lab-smoke/runtime/mission.bin ]]
 
 # Read the tab, graph and inspector independently. Map scaled OCR boxes
