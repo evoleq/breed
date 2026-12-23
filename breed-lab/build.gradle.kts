@@ -19,6 +19,7 @@ dependencies {
     implementation(project(":runner"))
     implementation("org.evoleq.toolkit:toolkit-evolution:0.7.1")
     testImplementation(kotlin("test"))
+    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     intellijPlatform {
         if (localIdePath == null) intellijIdeaUltimate("2026.3.0.1") else local(localIdePath)
         bundledModule("intellij.platform.jewel.foundation")

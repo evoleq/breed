@@ -48,6 +48,10 @@ import org.evoleq.breed.lab.LocalMission
 import java.nio.file.Path
 
 fun main(args: Array<String>) {
+    if (System.getenv("BREED_GRAPH_DESIGN") != null) {
+        if ("--xvfb" in args) runXvfbPreview(false) else graphDesignPreview()
+        return
+    }
     val launch = previewLaunch(args.toList())
     if (launch.xvfb) return runXvfbPreview(launch.statusOnly)
     val statusOnly = launch.statusOnly
