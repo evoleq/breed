@@ -27,9 +27,9 @@ Follow [CSA](csa-policy.md) throughout planning, implementation and review. Appl
 
 ## Contextual action design guideline
 
-Place actions that affect a particular component in a dropdown directly on that component. A graph node exposes its actions through a visibly associated, accessibly named menu trigger. For example, “Detach from group” belongs to the affected node's menu. Reserve the graph toolbar for graph-wide operations such as zoom and fit.
+Place actions that affect a particular component in a dropdown directly on that component. Use direct right-click context menus and an equivalent keyboard path for graph components. A visible menu button is optional and requires a design choice. For example, “Detach from group” belongs to the affected node's menu. Reserve the graph toolbar for graph-wide operations such as zoom and fit.
 
-Opening the menu identifies its target. Dispatch typed intents with that target's stable identity, independently of any previous selection. Show pending and unavailable outcomes in context and preserve the existing domain validation and effect boundaries. Support keyboard activation and dismissal with Escape or an outside click. Apply this guideline during planning, implementation and visual review.
+Use direct primary-button dragging for movable components and canvas panning. This interaction requires no persistent tool mode. Opening the menu identifies its target. Dispatch typed intents with that target's stable identity, independently of any previous selection. Show pending and unavailable outcomes in context and preserve the existing domain validation and effect boundaries. Support keyboard activation and dismissal with Escape or an outside click. Apply this guideline during planning, implementation and visual review.
 
 ## One refinement loop
 

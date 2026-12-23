@@ -116,16 +116,18 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
         if (Files.notExists(path)) LayoutRead.Missing
         else LayoutRead.Loaded(decodeGraphLayout(Files.readString(path), viewId))
 
-    fun saveNode(id: String, point: LayoutPoint): LayoutWrite = updateNode(id, point, null)
+    fun saveNode(id: String, point: LayoutPoint): LayoutWrite = saveNodes(mapOf(id to point))
+
+    fun saveNodes(positions: Map<String, LayoutPoint>): LayoutWrite = updateNodes(positions, emptyMap())
 
     fun saveMembership(id: String, point: LayoutPoint, membership: LayoutMembership): LayoutWrite =
-        updateNode(id, point, membership)
+        updateNodes(mapOf(id to point), mapOf(id to membership))
 
-    private fun updateNode(id: String, point: LayoutPoint, membership: LayoutMembership?): LayoutWrite =
+    private fun updateNodes(positions: Map<String, LayoutPoint>, memberships: Map<String, LayoutMembership>): LayoutWrite =
         synchronized(writeMonitor) {
         try {
-            require(id.isNotBlank() && point.x.isFinite() && point.y.isFinite()) { "Ungültige Knotenposition" }
-            require(membership !is LayoutMembership.Group || membership.id.isNotBlank()) { "Ungültige Gruppen-ID" }
+            require(positions.isNotEmpty() && positions.all { (id, point) -> id.isNotBlank() && point.x.isFinite() && point.y.isFinite() }) { "Ungültige Knotenposition" }
+            require(memberships.all { (id, membership) -> id in positions && (membership !is LayoutMembership.Group || membership.id.isNotBlank()) }) { "Ungültige Gruppen-ID" }
             Files.createDirectories(path.parent)
             val lockPath = path.resolveSibling(path.fileName.toString() + ".lock")
             FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
@@ -137,8 +139,8 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
                         is LayoutRead.Failed -> throw IOException(loaded.message)
                     }
                     val updated = current.copy(
-                        positions = current.positions + (id to point),
-                        memberships = if (membership == null) current.memberships else current.memberships + (id to membership),
+                        positions = current.positions + positions,
+                        memberships = current.memberships + memberships,
                     )
                     replaceAtomically(encodeGraphLayout(updated))
                 }

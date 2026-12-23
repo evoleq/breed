@@ -1,10 +1,10 @@
 package org.evoleq.breed.lab.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -15,7 +15,10 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
@@ -39,6 +43,8 @@ import kotlin.math.*
 import org.evoleq.breed.core.Phase
 import org.evoleq.breed.lab.LocalMission
 import java.nio.file.Path as FilePath
+
+private data class GraphContext(val target: GraphTarget, val position: IntOffset)
 
 private enum class DraftKind(val label: String) { ROLE("Rolle"), HUMAN("Human Gate"), MCP("MCP"), RESOURCE("Ressource"), SERVICE("Service") }
 private enum class DraftGroupKind(val title: String) {
@@ -151,7 +157,7 @@ internal fun graphDesignPreview() = application {
         graphPositions = evolved.state
         evolved.commands.forEach { command ->
             layoutMessage = when (command) {
-                is GraphPositionCommand.PersistNode -> "Layout wird gespeichert …"
+                is GraphPositionCommand.PersistNode, is GraphPositionCommand.PersistNodes -> "Layout wird gespeichert …"
                 is GraphPositionCommand.PersistDetach -> "Gruppenzuordnung wird gespeichert …"
             }
             pendingDrops.trySend(command)
@@ -178,6 +184,7 @@ internal fun graphDesignPreview() = application {
             val result = withContext(Dispatchers.IO) {
                 when (command) {
                     is GraphPositionCommand.PersistNode -> layoutStore.saveNode(command.id, command.point)
+                    is GraphPositionCommand.PersistNodes -> layoutStore.saveNodes(command.positions)
                     is GraphPositionCommand.PersistDetach -> layoutStore.saveMembership(command.id, command.point, LayoutMembership.Free)
                 }
             }
@@ -196,29 +203,20 @@ internal fun graphDesignPreview() = application {
         exitApplication()
     }
 
-    var selected by remember { mutableStateOf("owner") }
+    var selected by remember { mutableStateOf<String?>("owner") }
+    var groupSelection by remember { mutableStateOf<String?>(null) }
     var edgeSelection by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf(false) }
-    var menuNode by remember { mutableStateOf<String?>(null) }
+    var context by remember { mutableStateOf<GraphContext?>(null) }
+    var gestureEpoch by remember { mutableStateOf(0) }
+    val focusRequester=remember { FocusRequester() }
+    var dragTarget by remember { mutableStateOf<GraphTarget>(GraphTarget.Background) }
+    var origins by remember { mutableStateOf<Map<String,LayoutPoint>>(emptyMap()) }
+    var panOrigin by remember { mutableStateOf(Offset.Zero) }
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset(12f,12f)) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var initialFitPending by remember { mutableStateOf(true) }
-    val density=LocalDensity.current.density
-    fun fit() {
-        val minX=min(positions.values.minOf { it.x }-28f, (regions.minOfOrNull { it.x } ?: positions.values.minOf { it.x })-12f)
-        val minY=min(positions.values.minOf { it.y }-28f, (regions.minOfOrNull { it.y } ?: positions.values.minOf { it.y })-12f)
-        val width=max(positions.values.maxOf { it.x }+280f, (regions.maxOfOrNull { it.x+it.width } ?: positions.values.maxOf { it.x })+12f)-minX
-        val height=max(positions.values.maxOf { it.y }+160f, (regions.maxOfOrNull { it.y+it.height } ?: positions.values.maxOf { it.y })+12f)-minY
-        zoom=min(viewport.width/(width*density),viewport.height/(height*density)).coerceIn(.05f,1.3f)
-        pan=Offset(-minX*zoom*density,-minY*zoom*density)
-    }
-    LaunchedEffect(layoutReady, viewport) {
-        if (layoutReady && viewport.width > 0 && viewport.height > 0 && initialFitPending) {
-            fit()
-            initialFitPending = false
-        }
-    }
     Window(onCloseRequest = {
         if (!closing) {
             closing = true
@@ -228,7 +226,104 @@ internal fun graphDesignPreview() = application {
     },
         title="Breed Graph Design · Synthetic preview",
         state=rememberWindowState(size=DpSize(1320.dp,940.dp))) {
-        Column(Modifier.fillMaxSize().background(palette.background).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        val density=LocalDensity.current.density
+        fun fitBounds(bounds: GraphBounds) {
+            zoom=min(viewport.width/(bounds.width*density),viewport.height/(bounds.height*density)).coerceIn(.05f,1.3f)
+            pan=Offset(-bounds.x*zoom*density,-bounds.y*zoom*density)
+        }
+        fun fit() {
+            val minX=min(positions.values.minOf { it.x }-28f, (regions.minOfOrNull { it.x } ?: positions.values.minOf { it.x })-12f)
+            val minY=min(positions.values.minOf { it.y }-28f, (regions.minOfOrNull { it.y } ?: positions.values.minOf { it.y })-12f)
+            val width=max(positions.values.maxOf { it.x }+280f, (regions.maxOfOrNull { it.x+it.width } ?: positions.values.maxOf { it.x })+12f)-minX
+            val height=max(positions.values.maxOf { it.y }+160f, (regions.maxOfOrNull { it.y+it.height } ?: positions.values.maxOf { it.y })+12f)-minY
+            fitBounds(GraphBounds(minX,minY,width,height))
+        }
+        fun select(target: GraphTarget) {
+            selected=(target as? GraphTarget.Node)?.id
+            groupSelection=(target as? GraphTarget.Group)?.id
+            edgeSelection=(target as? GraphTarget.Edge)?.id
+        }
+        fun Modifier.graphFocus(target: GraphTarget,label: String): Modifier =
+            semantics { contentDescription=label }
+                .onFocusChanged { if(it.isFocused) select(target) }.focusable()
+        val textMeasurer=rememberTextMeasurer()
+        val routes=draftEdges.associate { it.id to route(it,positions) }
+        val scene=GraphHitScene(
+            draftNodes.associate { node -> positions.getValue(node.id).let { node.id to GraphBounds(it.x,it.y,180f,66f) } },
+            regions.associate { it.group.id to GraphBounds(it.x,it.y,it.width,it.height) },
+            routes.mapValues { (_,r) -> r.points.map { LayoutPoint(it.x,it.y) } },
+            routes.mapValues { (id,r) ->
+                val size=textMeasurer.measure(draftEdges.first { it.id==id }.label,
+                    TextStyle(fontSize=11.sp,lineHeight=15.sp)).size
+                GraphBounds(r.label.x-28f,r.label.y-9f,size.width/density+6f,size.height/density+6f)
+            },
+        )
+        fun hit(point: Offset): GraphTarget {
+            val world=(point-pan)/(density*zoom)
+            return graphTargetAt(scene,LayoutPoint(world.x,world.y),7f/(density*zoom))
+        }
+        val startGesture by rememberUpdatedState<(Offset)->Unit>({ point ->
+            context=null
+            focusRequester.requestFocus()
+            dragTarget=hit(point)
+            if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph drag: $dragTarget")
+            select(dragTarget)
+            origins=dragOrigins(dragTarget,graphPositions)
+            panOrigin=pan
+        })
+        val moveGesture by rememberUpdatedState<(Offset)->Unit>({ delta ->
+            when(dragTarget) {
+                GraphTarget.Background -> pan=panOrigin+delta
+                is GraphTarget.Node, is GraphTarget.Group ->
+                    dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(delta.x/(density*zoom),delta.y/(density*zoom))))
+                is GraphTarget.Edge -> Unit
+            }
+        })
+        val commitGesture by rememberUpdatedState<()->Unit>({
+            if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.DropSet(origins.keys))
+            origins=emptyMap()
+        })
+        val cancelGesture by rememberUpdatedState<()->Unit>({
+            if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(0f,0f)))
+            if(dragTarget==GraphTarget.Background) pan=panOrigin
+            origins=emptyMap()
+        })
+        val clickGesture by rememberUpdatedState<(Offset,Boolean)->Unit>({ point,secondary ->
+            focusRequester.requestFocus()
+            val target=hit(point)
+            if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph click secondary=$secondary target=$target")
+            select(target)
+            context=if(secondary) GraphContext(target,IntOffset(point.x.roundToInt(),point.y.roundToInt())) else null
+        })
+        LaunchedEffect(layoutReady, viewport) {
+            if (layoutReady && viewport.width > 0 && viewport.height > 0 && initialFitPending) {
+                fit()
+                initialFitPending = false
+            }
+        }
+        Column(Modifier.fillMaxSize().focusRequester(focusRequester).onPreviewKeyEvent {
+            if(it.type==KeyEventType.KeyDown && it.key==Key.Escape) {
+                context=null
+                gestureEpoch++
+                true
+            } else if(it.type==KeyEventType.KeyDown && it.key==Key.Enter && selected!=null) {
+                detail=true
+                true
+            } else if(it.type==KeyEventType.KeyDown && it.key==Key.F10 && it.isShiftPressed) {
+                val target=selected?.let { GraphTarget.Node(it) }
+                    ?: groupSelection?.let { GraphTarget.Group(it) }
+                    ?: edgeSelection?.let { GraphTarget.Edge(it) } ?: GraphTarget.Background
+                val world=when(target) {
+                    is GraphTarget.Node -> positions.getValue(target.id)+Offset(90f,33f)
+                    is GraphTarget.Group -> regions.first { it.group.id==target.id }.let { Offset(it.x+it.width/2,it.y+it.height/2) }
+                    is GraphTarget.Edge -> routes.getValue(target.id).label
+                    GraphTarget.Background -> null
+                }
+                val point=world?.let { it*(density*zoom)+pan } ?: Offset(viewport.width/2f,viewport.height/2f)
+                context=GraphContext(target,IntOffset(point.x.roundToInt(),point.y.roundToInt()))
+                true
+            } else false
+        }.focusable().background(palette.background).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                 Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     DraftText("Mission · Prozessgraph",card.text,24,true)
@@ -236,7 +331,7 @@ internal fun graphDesignPreview() = application {
                 }
                 DraftText("INITIAL_GATE · Revision 1",card.secondary,13)
             }
-            if(detail) {
+            if(detail && selected != null) {
                 DraftAction("← Zurück zum Graphen",card.text,card.surface) { detail=false }
                 val node=draftNodes.first { it.id==selected }
                 Box(Modifier.widthIn(max=680.dp)) {
@@ -259,12 +354,19 @@ internal fun graphDesignPreview() = application {
                         null -> "Gruppenzuordnung fehlt"
                     }
                     DraftText(edge?.let { "${it.from} → ${it.to} · ${it.label}" }
-                        ?: "${draftNodes.first { it.id == selected }.title} · $groupLabel", card.secondary, 13)
+                        ?: selected?.let { "${draftNodes.first { node -> node.id == it }.title} · $groupLabel" }
+                        ?: groupSelection?.let { id -> "${declaredGroups.first { it.id==id }.title} · Gruppe" }
+                        ?: "Zeichenfläche", card.secondary, 13)
 
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
-                    .pointerInput(Unit) { detectDragGestures { change,amount -> change.consume();pan+=amount } }) {
+                    .pointerInput(gestureEpoch,layoutReady,closing) {
+                        if(layoutReady && !closing) detectGraphGestures(
+                            { startGesture(it) }, { moveGesture(it) }, { commitGesture() },
+                            { cancelGesture() }, { point, secondary -> clickGesture(point,secondary) },
+                        )
+                    }) {
                     val boardOrigin = Offset(min(0f, positions.values.minOf { it.x } - 24f),
                         min(0f, positions.values.minOf { it.y } - 24f))
                     val boardWidth = max(1240f, positions.values.maxOf { it.x } - boardOrigin.x + 280f)
@@ -277,13 +379,13 @@ internal fun graphDesignPreview() = application {
                     }) {
                         regions.forEach { region ->
                             val shape = RoundedCornerShape(14.dp)
-                            Column(Modifier.offset((region.x-boardOrigin.x).dp, (region.y-boardOrigin.y).dp)
+                            Column(Modifier.graphFocus(GraphTarget.Group(region.group.id),region.group.title)
+                                .offset((region.x-boardOrigin.x).dp, (region.y-boardOrigin.y).dp)
                                 .size(region.width.dp, region.height.dp)
-                                .background(palette.background, shape).border(1.dp, card.border, shape).padding(12.dp)) {
+                                .background(palette.background, shape).border(if(groupSelection==region.group.id)2.dp else 1.dp, if(groupSelection==region.group.id)Color(0xFF3C78B8)else card.border, shape).padding(12.dp)) {
                                 DraftText("${region.group.title} · ${region.group.nodeIds.size}", card.secondary, 14, true)
                             }
                         }
-                        val routes=draftEdges.associate { it.id to route(it,positions) }
                         Canvas(Modifier.matchParentSize()) {
                             for(edge in draftEdges) {
                                 val points=routes.getValue(edge.id).points.map { (it-boardOrigin)*density }
@@ -303,8 +405,8 @@ internal fun graphDesignPreview() = application {
                         }
                         for(edge in draftEdges) {
                             val label=routes.getValue(edge.id).label-boardOrigin
-                            DraftText(edge.label,card.secondary,11,modifier=Modifier.offset(label.x.dp-28.dp,label.y.dp-9.dp)
-                                .background(card.surface,RoundedCornerShape(4.dp)).clickable(role=Role.Button) { edgeSelection=edge.id }.padding(3.dp))
+                            DraftText(edge.label,card.secondary,11,modifier=Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}").offset(label.x.dp-28.dp,label.y.dp-9.dp)
+                                .background(card.surface,RoundedCornerShape(4.dp)).padding(3.dp))
                         }
                         for(node in draftNodes) {
                             val xy=positions.getValue(node.id)-boardOrigin
@@ -316,64 +418,11 @@ internal fun graphDesignPreview() = application {
                                 node.id=="review" -> if(dark)Color(0xFF23372D)else Color(0xFFE8EFEA)
                                 else -> palette.background
                             }
-                            Column(Modifier.offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp).background(fill,RoundedCornerShape(10.dp))
+                            Column(Modifier.graphFocus(GraphTarget.Node(node.id),"${node.title} · ${node.kind.label} · ${node.status}").offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp).background(fill,RoundedCornerShape(10.dp))
                                 .border(if(selected==node.id)2.dp else 1.dp,if(selected==node.id)Color(0xFF3C78B8)else card.border,RoundedCornerShape(10.dp))
-                                .hoverable(interaction).pointerInput(node.id, zoom, layoutReady, closing) {
-                                    if (layoutReady && !closing) {
-                                        var origin = graphPositions.positions.getValue(node.id)
-                                        detectDragGestures(
-                                            onDragStart = { origin = graphPositions.positions.getValue(node.id) },
-                                            onDragCancel = { dispatchPosition(GraphPositionAction.Cancel(node.id, origin)) },
-                                            onDragEnd = { dispatchPosition(GraphPositionAction.Drop(node.id)) },
-                                        ) { change, amount ->
-                                            change.consume()
-                                            dispatchPosition(GraphPositionAction.Move(node.id,
-                                                LayoutPoint(amount.x / density, amount.y / density)))
-                                        }
-                                    }
-                                }.clickable(role=Role.Button) { selected=node.id;edgeSelection=null }
+                                .hoverable(interaction)
                                 .padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
-                                    DraftText(node.title,card.text,14,true,Modifier.weight(1f))
-                                    Box(Modifier.size(24.dp).semantics {
-                                        contentDescription = "Aktionen für ${node.title}"
-                                    }.clickable(role=Role.Button) {
-                                        selected=node.id
-                                        edgeSelection=null
-                                        menuNode=node.id
-                                    }, contentAlignment=Alignment.Center) {
-                                        DraftText("⋮",card.text,18,true)
-                                        if (menuNode == node.id) Popup(
-                                            alignment=Alignment.TopEnd,
-                                            offset=IntOffset(0, with(LocalDensity.current) { 28.dp.roundToPx() }),
-                                            onDismissRequest={ menuNode=null },
-                                            properties=PopupProperties(focusable=true),
-                                        ) {
-                                            Column(Modifier.width(210.dp)
-                                                .background(card.surface,RoundedCornerShape(8.dp))
-                                                .border(1.dp,card.border,RoundedCornerShape(8.dp))
-                                                .padding(4.dp)) {
-                                                DraftAction("Details öffnen",card.text,card.surface) {
-                                                    selected=node.id
-                                                    menuNode=null
-                                                    detail=true
-                                                }
-                                                when {
-                                                    node.id in graphPositions.pendingDetaches ->
-                                                        DraftText("Wird gelöst …",card.secondary,13,modifier=Modifier.padding(12.dp))
-                                                    graphPositions.memberships[node.id] == LayoutMembership.Free ->
-                                                        DraftText("Ohne Gruppe",card.secondary,13,modifier=Modifier.padding(12.dp))
-                                                    layoutReady && !closing ->
-                                                        DraftAction("Aus Gruppe lösen",card.text,card.surface) {
-                                                            menuNode=null
-                                                            dispatchPosition(GraphPositionAction.Detach(
-                                                                node.id, java.util.UUID.randomUUID().toString()))
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                DraftText(node.title,card.text,14,true)
                                 DraftText("${node.kind.label} · ${if(active)"Deine Freigabe" else node.status}",card.secondary,11)
                             }
                             if (graphPositions.memberships[node.id] == LayoutMembership.Free) {
@@ -385,8 +434,61 @@ internal fun graphDesignPreview() = application {
                                 .background(card.accentSurface,RoundedCornerShape(6.dp)).padding(5.dp))
                         }
                     }
+                    context?.let { menu ->
+                        Popup(popupPositionProvider=object : PopupPositionProvider {
+                            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
+                                layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset = IntOffset(
+                                (anchorBounds.left+menu.position.x).coerceIn(0,max(0,windowSize.width-popupContentSize.width)),
+                                (anchorBounds.top+menu.position.y).coerceIn(0,max(0,windowSize.height-popupContentSize.height)),
+                            )
+                        }, onDismissRequest={ context=null },properties=PopupProperties(focusable=true)) {
+                            Column(Modifier.width(235.dp).background(card.surface,RoundedCornerShape(8.dp))
+                                .border(1.dp,card.border,RoundedCornerShape(8.dp)).padding(4.dp)) {
+                                when(val target=menu.target) {
+                                    is GraphTarget.Node -> {
+                                        val node=draftNodes.first { it.id==target.id }
+                                        DraftText(node.title,card.secondary,12,true,Modifier.padding(10.dp))
+                                        DraftAction("Details öffnen",card.text,card.surface) {
+                                            selected=target.id;context=null;detail=true
+                                        }
+                                        when {
+                                            target.id in graphPositions.pendingDetaches -> DraftText("Wird gelöst …",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                            graphPositions.memberships[target.id]==LayoutMembership.Free -> DraftText("Ohne Gruppe",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                            layoutReady && !closing -> DraftAction("Aus Gruppe lösen",card.text,card.surface) {
+                                                context=null
+                                                dispatchPosition(GraphPositionAction.Detach(target.id,java.util.UUID.randomUUID().toString()))
+                                            }
+                                        }
+                                    }
+                                    is GraphTarget.Group -> {
+                                        val region=regions.first { it.group.id==target.id }
+                                        DraftText("${region.group.title} · ${region.group.nodeIds.size}",card.secondary,12,true,Modifier.padding(10.dp))
+                                        DraftAction("Gruppe einpassen",card.text,card.surface) {
+                                            context=null
+                                            fitBounds(GraphBounds(region.x-16f,region.y-16f,region.width+32f,region.height+32f))
+                                        }
+                                    }
+                                    is GraphTarget.Edge -> {
+                                        val edge=draftEdges.first { it.id==target.id }
+                                        DraftText(edge.label,card.secondary,12,true,Modifier.padding(10.dp))
+                                        DraftText("${draftNodes.first { it.id==edge.from }.title} → ${draftNodes.first { it.id==edge.to }.title}",card.text,13,modifier=Modifier.padding(10.dp))
+                                        DraftAction("Verbindung einpassen",card.text,card.surface) {
+                                            val path=routes.getValue(target.id).points + listOf(positions.getValue(edge.from),positions.getValue(edge.to))
+                                            val x=path.minOf { it.x }-32f;val y=path.minOf { it.y }-32f
+                                            context=null
+                                            fitBounds(GraphBounds(x,y,path.maxOf { it.x }+212f-x,path.maxOf { it.y }+98f-y))
+                                        }
+                                    }
+                                    GraphTarget.Background -> {
+                                        DraftText("Zeichenfläche",card.secondary,12,true,Modifier.padding(10.dp))
+                                        DraftAction("Alles einpassen",card.text,card.surface) { context=null;fit() }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                DraftText("Durchgezogen · eingereicht     Gestrichelt · ausstehend oder geplante Nutzung     Auswahl → Details",card.secondary,12)
+                DraftText("Durchgezogen · eingereicht     Gestrichelt · ausstehend     Rechtsklick · Aktionen     Links ziehen · Verschieben",card.secondary,12)
                 DraftText(layoutMessage, card.secondary, 12)
                 DraftText(layoutStore.path.toString(), card.secondary, 11)
             }

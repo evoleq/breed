@@ -17,12 +17,15 @@ internal sealed interface GraphPositionAction {
     ) : GraphPositionAction
     data class Move(val id: String, val delta: LayoutPoint) : GraphPositionAction
     data class Cancel(val id: String, val origin: LayoutPoint) : GraphPositionAction
+    data class Translate(val origins: Map<String, LayoutPoint>, val delta: LayoutPoint) : GraphPositionAction
+    data class DropSet(val ids: Set<String>) : GraphPositionAction
     data class Drop(val id: String) : GraphPositionAction
     data class Detach(val id: String, val requestId: String) : GraphPositionAction
     data class DetachWritten(val id: String, val requestId: String) : GraphPositionAction
     data class DetachFailed(val id: String, val requestId: String) : GraphPositionAction
 }
 internal sealed interface GraphPositionCommand {
+    data class PersistNodes(val positions: Map<String, LayoutPoint>) : GraphPositionCommand
     data class PersistNode(val id: String, val point: LayoutPoint) : GraphPositionCommand
     data class PersistDetach(val id: String, val point: LayoutPoint, val requestId: String) : GraphPositionCommand
 }
@@ -34,6 +37,11 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
         require(action.positions.values.all { it.finite() })
         require(action.memberships.keys.all { it in action.positions })
         Evolve(GraphPositionState(action.positions.toMap(), action.memberships.toMap()))
+    }
+    on<GraphPositionAction.Translate> { state, action ->
+        val translated = action.origins.mapValues { (_, p) -> LayoutPoint(p.x+action.delta.x,p.y+action.delta.y) }
+        Evolve(if (translated.isNotEmpty() && translated.keys.all { it in state.positions } &&
+            translated.values.all { it.finite() }) state.copy(positions=state.positions+translated) else state)
     }
     on<GraphPositionAction.Move> { state, action ->
         val origin = state.positions[action.id]
@@ -47,6 +55,10 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
 }
 
 private fun positionPersistence() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
+    on<GraphPositionAction.DropSet> { state, action ->
+        if (action.ids.isEmpty() || action.ids.any { it !in state.positions }) Evolve(state)
+        else Evolve(state, GraphPositionCommand.PersistNodes(state.positions.filterKeys { it in action.ids }))
+    }
     on<GraphPositionAction.Drop> { state, action ->
         val point = state.positions[action.id]
         if (point == null) Evolve(state)
