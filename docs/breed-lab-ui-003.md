@@ -2,7 +2,7 @@
 
 Mission `breed-lab-ui-003` · [Product #14](https://github.com/evoleq/breed/issues/14) · Branch `feature/breed-lab-ui-003` · Human decision maker is the mission owner.
 
-[Product parent](https://github.com/evoleq/breed/commit/64d607e964ac10694752e0284fd676726231b248) includes UI 002 via #34. The [original template](https://github.com/evoleq/breed/commit/c0d4095e2caba792e3be389403a894cf13a2844c) and this preparation change documentation only. Pin the [adapted template](interactive-ui-mission.md) and this brief at the same dispatch SHA in the private receipt. Only independent reviewer planning through INITIAL_GATE is authorized.
+[Product parent](https://github.com/evoleq/breed/commit/64d607e964ac10694752e0284fd676726231b248) includes UI 002 via #34. The [original template](https://github.com/evoleq/breed/commit/c0d4095e2caba792e3be389403a894cf13a2844c) and this preparation change documentation only. Pin the [adapted template](interactive-ui-mission.md) and this brief at the same dispatch SHA in the private receipt. Completed with DONE at Breed revision 37 on candidate 6208c69. Independent review and both CI workflows passed, including installed-IDE automation. Merge awaits owner authorization.
 
 ## Owner task
 
@@ -31,3 +31,7 @@ Compare the existing QUESTION card with a version that changes only the gap betw
 ## Experiment record
 
 Start a fresh series. [B1 and B2](breed-lab-ui-002.md) remain historical exceptions. Record each comparison privately with revision, diff hash, fixture and environment, paired frame hashes, one variable, expected observation, actual decision and reason. Record save and first stable frame on one clock, restart mode, corrections and touched components. Report missing intervals as unknown. Separate setup, iteration, human wait, integration and review. Record provider, model, effort, input, cache, output and coverage per role including operator. Distinguish shared quota from attributable usage. Compare change locality and readability in UI 004/005 without inferring causation from a single trial.
+
+## Completion
+
+Owner retained 12 dp and accepted viewer-specific question and approval labels, a pinned narrow PLAN_GATE badge, and the two-tone focus outline. All 77 Lab tests passed. Follow-ups include duplicate badge accessibility, manual resize, QUESTION scrolling, OCR sensitivity, Demo lifetime, preview shutdown diagnosis and package reproducibility. These foundations remain provisional for UI 004 and UI 005.
