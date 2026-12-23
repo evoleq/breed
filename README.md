@@ -4,6 +4,8 @@ A small, provider-independent library for project-owned human–AI cooperation. 
 
 Contributors and agents must follow the [Breed CSA policy](docs/csa-policy.md) during planning, implementation and independent review.
 
+See the [interactive UI mission template](docs/interactive-ui-mission.md) for a reusable, owner-guided preview and refinement process.
+
 ## First vertical slice
 
 - `core`: pure event-driven evolution of one cooperation, with independently prepared plans, human approval, bounded dialogue, escalation, review, evidence references, idempotent event replay and revocation.

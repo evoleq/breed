@@ -197,6 +197,20 @@ internal data class PreviewPanel(
     val showRefresh: Boolean,
 )
 
+private fun GalleryExample.viewerBadge(condition: PanelCondition, viewer: GalleryViewer): String? {
+    if (condition == PanelCondition.COMMUNICATION || condition == PanelCondition.REPLAY) return null
+
+    val ownerBadge = when (phase) {
+        QUESTION -> "Deine Antwort"
+        INITIAL_GATE, PLAN_GATE, FINAL_GATE -> if (variant == null) "Deine Freigabe" else return null
+        else -> return null
+    }
+    return when (viewer) {
+        GalleryViewer.OWNER -> ownerBadge
+        GalleryViewer.OBSERVER -> "Wartet auf Owner"
+    }
+}
+
 internal fun previewPanel(
     mission: LocalMission,
     example: GalleryExample,
@@ -220,7 +234,8 @@ internal fun previewPanel(
     val card = if (statusOnly || missions.singleOrNull()?.error != null || missions.isEmpty()) null else {
         val context = if (condition == PanelCondition.REPLAY) ResponsibilityContext.REPLAY
             else ResponsibilityContext.CURRENT
-        val original = example.card(dark, viewer, context)
+        val baseCard = example.card(dark, viewer, context)
+        val original = example.viewerBadge(condition, viewer)?.let { baseCard.copy(badge = it) } ?: baseCard
         val sample = galleryExamples.first { it.phase == INITIAL_GATE }.message!!
         val message = original.message ?: sample
         when (condition) {

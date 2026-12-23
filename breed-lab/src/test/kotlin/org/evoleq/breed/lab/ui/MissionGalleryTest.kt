@@ -119,6 +119,80 @@ class GalleryAttentionTest {
     private val sample = org.evoleq.breed.lab.LocalMission(
         "Preview", java.nio.file.Path.of("synthetic"), Phase.IMPLEMENT, 1, "Next",
     )
+    private val openApprovalLabels = mapOf(
+        Phase.INITIAL_GATE to "Freigabe offen",
+        Phase.PLAN_GATE to "Freigabe offen",
+        Phase.FINAL_GATE to "Abnahme offen",
+    )
+
+    @Test
+    fun currentOpenApprovalsNameWhoMustDecideForEachViewer() {
+        for (phase in openApprovalLabels.keys) {
+            val gate = galleryExamples.single { it.phase == phase && it.variant == null }
+            for (dark in listOf(false, true)) for (viewer in GalleryViewer.entries) {
+                val panel = previewPanel(sample, gate, PanelCondition.NORMAL, 0, false, dark, viewer)
+                val card = requireNotNull(panel.card)
+                val expected = when (viewer) {
+                    GalleryViewer.OWNER -> "Deine Freigabe"
+                    GalleryViewer.OBSERVER -> "Wartet auf Owner"
+                }
+                val scenario = "$phase, $viewer, dark=$dark"
+                assertEquals(expected, card.badge, scenario)
+                assertEquals("Next · Mission Owner", card.responsibilityHeading, scenario)
+                assertEquals(gate.card(dark, viewer).copy(badge = expected), card, scenario)
+            }
+        }
+    }
+
+    @Test
+    fun readOnlyApprovalsKeepTheirOriginalLabels() {
+        for ((phase, label) in openApprovalLabels) {
+            val gate = galleryExamples.single { it.phase == phase && it.variant == null }
+            for (dark in listOf(false, true)) for (viewer in GalleryViewer.entries) {
+                val communication = previewPanel(sample, gate, PanelCondition.COMMUNICATION, 0, false, dark, viewer)
+                val replay = previewPanel(sample, gate, PanelCondition.REPLAY, 0, false, dark, viewer)
+                val scenario = "$phase, $viewer, dark=$dark"
+                assertEquals(label, requireNotNull(communication.card).badge, "Communication, $scenario")
+                assertEquals("Verlauf · $label", requireNotNull(replay.card).badge, "Replay, $scenario")
+            }
+        }
+    }
+
+    @Test
+    fun busyAndStaleBadgesOverrideOpenApprovalWording() {
+        for (phase in openApprovalLabels.keys) {
+            val gate = galleryExamples.single { it.phase == phase && it.variant == null }
+            for (dark in listOf(false, true)) for (viewer in GalleryViewer.entries) {
+                for (condition in listOf(PanelCondition.RETAINED_BUSY, PanelCondition.STALE)) {
+                    val panel = previewPanel(sample, gate, condition, 0, false, dark, viewer)
+                    val card = requireNotNull(panel.card)
+                    val stale = condition == PanelCondition.STALE
+                    val expected = if (stale) "Veraltete Daten" else "Aktualisierung läuft"
+                    val colors = (if (stale) BadgeTone.WARNING else BadgeTone.INFO).colors(dark, replay = false)
+                    val scenario = "$phase, $condition, $viewer, dark=$dark"
+                    assertEquals(expected, card.badge, scenario)
+                    assertEquals(colors.ink, card.badgeInk, scenario)
+                    assertEquals(colors.fill, card.badgeFill, scenario)
+                    assertEquals("Next · Mission Owner", card.responsibilityHeading, scenario)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun otherCurrentExamplesKeepTheirOriginalCards() {
+        val unchanged = galleryExamples.filter {
+            it.phase != Phase.QUESTION && (it.phase !in openApprovalLabels || it.variant != null)
+        }
+        for (example in unchanged) for (dark in listOf(false, true)) for (viewer in GalleryViewer.entries) {
+            val panel = previewPanel(sample, example, PanelCondition.NORMAL, 0, false, dark, viewer)
+            val scenario = "${example.title}, $viewer, dark=$dark"
+            assertEquals(example.card(dark, viewer), panel.card, scenario)
+            if (example.variant == GalleryVariant.OPEN_FEEDBACK) {
+                assertEquals("Freigabe blockiert", requireNotNull(panel.card).badge, scenario)
+            }
+        }
+    }
 
     @Test
     fun planningWorkAndVerificationShareOneInformationalColor() {
@@ -179,19 +253,35 @@ class GalleryAttentionTest {
             "Korrektur offen", "Freigabe blockiert",
         )
         for (dark in listOf(false, true)) for (viewer in GalleryViewer.entries) {
-            assertEquals(expected, galleryExamples.map { it.card(dark, viewer).badge })
+            assertEquals(expected.filterIndexed { index, _ -> galleryExamples[index].phase != Phase.QUESTION },
+                galleryExamples.filter { it.phase != Phase.QUESTION }.map { it.card(dark, viewer).badge })
             assertEquals(expected.map { "Verlauf · $it" },
                 galleryExamples.map { it.card(dark, viewer, ResponsibilityContext.REPLAY).badge })
         }
     }
 
     @Test
-    fun currentQuestionUsesOnlyTheStatusTextForBothViewers() {
+    fun currentQuestionNamesWhoMustAnswerForEachViewer() {
         val question = galleryExamples.single { it.phase == Phase.QUESTION }
         for (dark in listOf(false, true)) for (viewer in GalleryViewer.entries) {
-            val card = question.card(dark, viewer)
-            assertEquals("Antwort offen", card.badge)
+            val card = requireNotNull(previewPanel(sample, question, PanelCondition.NORMAL, 0, false, dark, viewer).card)
+            val expected = when (viewer) {
+                GalleryViewer.OWNER -> "Deine Antwort"
+                GalleryViewer.OBSERVER -> "Wartet auf Owner"
+            }
+            assertEquals(expected, card.badge, "$viewer, dark=$dark")
             assertEquals("Next · Mission Owner", card.responsibilityHeading)
+        }
+    }
+
+    @Test
+    fun readOnlyQuestionKeepsNeutralBadgesForBothViewers() {
+        val question = galleryExamples.single { it.phase == Phase.QUESTION }
+        for (dark in listOf(false, true)) for (viewer in GalleryViewer.entries) {
+            val communication = previewPanel(sample, question, PanelCondition.COMMUNICATION, 0, false, dark, viewer)
+            val replay = previewPanel(sample, question, PanelCondition.REPLAY, 0, false, dark, viewer)
+            assertEquals("Antwort offen", requireNotNull(communication.card).badge, "$viewer, dark=$dark")
+            assertEquals("Verlauf · Antwort offen", requireNotNull(replay.card).badge, "$viewer, dark=$dark")
         }
     }
 
@@ -205,7 +295,9 @@ class GalleryAttentionTest {
             assertEquals(if (ownerAction) BadgeTone.INFO else owner, observer)
             assertEquals(e.card().responsibility, e.card(viewer = GalleryViewer.OBSERVER).responsibility)
             assertEquals(e.phase == Phase.DONE, owner == BadgeTone.SUCCESS)
-            assertEquals(e.card().badge, e.card(viewer = GalleryViewer.OBSERVER).badge)
+            if (e.phase != Phase.QUESTION) {
+                assertEquals(e.card().badge, e.card(viewer = GalleryViewer.OBSERVER).badge)
+            }
         }
     }
 
