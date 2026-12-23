@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
@@ -150,13 +151,6 @@ internal fun graphDesignPreview() = application {
         draftNodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) },
         declaredMemberships(declaredGroups),
     )) }
-    val positions = graphPositions.positions.mapValues { (_, point) -> Offset(point.x, point.y) }
-    val groups = activeLayoutGroups(declaredGroups, graphPositions.memberships)
-    val regions = graphGroupRegions(groups, graphPositions.positions).map { region ->
-        graphPositions.groupBounds[region.group.id]?.let { bounds ->
-            region.copy(x=bounds.x,y=bounds.y,width=bounds.width,height=bounds.height)
-        } ?: region
-    }
     val layoutStore = remember { JsonGraphLayoutStore(previewLayoutPath(), "ui004-synthetic-process-v1") }
     val pendingDrops = remember { Channel<GraphPositionCommand>(Channel.UNLIMITED) }
     var layoutReady by remember { mutableStateOf(false) }
@@ -169,6 +163,7 @@ internal fun graphDesignPreview() = application {
             layoutMessage = when (command) {
                 is GraphPositionCommand.PersistNode, is GraphPositionCommand.PersistNodes -> "Layout wird gespeichert …"
                 is GraphPositionCommand.PersistDetach -> "Gruppenzuordnung wird gespeichert …"
+                is GraphPositionCommand.PersistGroupCreation -> "Gruppe wird gespeichert …"
             }
             pendingDrops.trySend(command)
         }
@@ -183,7 +178,7 @@ internal fun graphDesignPreview() = application {
             restoreMembershipLayout(declaredGroups, draftEdges.map { LayoutLink(it.from, it.to) },
                 draftNodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) }, saved)
         }
-        dispatchPosition(GraphPositionAction.Install(restored.positions, restored.memberships,restored.groupBounds))
+        dispatchPosition(GraphPositionAction.Install(restored.positions,restored.memberships,restored.groupBounds,restored.groupTitles))
         layoutMessage = when (loaded) {
             LayoutRead.Missing -> "Gruppiertes Ausgangslayout · Verschieben speichert lokal"
             is LayoutRead.Loaded -> "Gespeicherte Positionen geladen · übrige Knoten nach Typ gruppiert"
@@ -196,6 +191,7 @@ internal fun graphDesignPreview() = application {
                     is GraphPositionCommand.PersistNode -> layoutStore.saveNode(command.id, command.point)
                     is GraphPositionCommand.PersistNodes -> layoutStore.saveNodes(command.positions,command.groupBounds)
                     is GraphPositionCommand.PersistDetach -> layoutStore.saveMembership(command.id, command.point, LayoutMembership.Free,command.positions,command.groupBounds)
+                    is GraphPositionCommand.PersistGroupCreation -> layoutStore.saveCreatedGroup(command.creation)
                 }
             }
             if (command is GraphPositionCommand.PersistDetach) {
@@ -204,8 +200,19 @@ internal fun graphDesignPreview() = application {
                     is LayoutWrite.Failed -> GraphPositionAction.DetachFailed(command.id, command.requestId)
                 })
             }
+            if(command is GraphPositionCommand.PersistGroupCreation) {
+                dispatchPosition(when(result) {
+                    LayoutWrite.Saved -> GraphPositionAction.GroupCreationWritten(command.creation.requestId)
+                    is LayoutWrite.Failed -> GraphPositionAction.GroupCreationFailed(command.creation.requestId)
+                })
+                if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph group creation result=$result title=${command.creation.title}")
+            }
             layoutMessage = when (result) {
-                LayoutWrite.Saved -> if (command is GraphPositionCommand.PersistDetach) "Knoten aus Gruppe gelöst" else "Layout gespeichert"
+                LayoutWrite.Saved -> when(command) {
+                    is GraphPositionCommand.PersistDetach -> "Knoten aus Gruppe gelöst"
+                    is GraphPositionCommand.PersistGroupCreation -> "Gruppe erstellt: ${command.creation.title}"
+                    else -> "Layout gespeichert"
+                }
                 is LayoutWrite.Failed -> "Layout nicht gespeichert: ${result.message}"
             }
         }
@@ -218,8 +225,12 @@ internal fun graphDesignPreview() = application {
     var edgeSelection by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf(false) }
     var context by remember { mutableStateOf<GraphContext?>(null) }
+    var groupEditor by remember { mutableStateOf(false) }
+    var groupName by remember { mutableStateOf("") }
+    var awaitingGroupId by remember { mutableStateOf<String?>(null) }
     fun dismissContext() {
         context=null
+        groupEditor=false
         dispatchArea(AreaAction.Dismiss)
     }
     var gestureEpoch by remember { mutableStateOf(0) }
@@ -228,7 +239,6 @@ internal fun graphDesignPreview() = application {
     var origins by remember { mutableStateOf<Map<String,LayoutPoint>>(emptyMap()) }
     var groupOrigins by remember { mutableStateOf<Map<String,GraphBounds>>(emptyMap()) }
     var nodeDrag by remember { mutableStateOf<NodeDragSnapshot?>(null) }
-    val boundaryProblem=nodeDrag?.let { drag -> graphPositions.positions[drag.id]?.let { nodeDropProblem(drag,it) } }
     val errorInk=if(dark)Color(0xFFF2A6A0)else Color(0xFFB3261E)
     var panOrigin by remember { mutableStateOf(Offset.Zero) }
     var zoom by remember { mutableStateOf(1f) }
@@ -244,6 +254,10 @@ internal fun graphDesignPreview() = application {
     },
         title="Breed Graph Design · Synthetic preview",
         state=rememberWindowState(size=DpSize(1320.dp,940.dp))) {
+        val positions = graphPositions.positions.mapValues { (_, point) -> Offset(point.x, point.y) }
+        val groups = activeLayoutGroups(declaredGroups,graphPositions.memberships,graphPositions.groupTitles)
+        val regions=projectGroupRegions(groups,graphPositions.positions,graphPositions.groupBounds)
+        val boundaryProblem=nodeDrag?.let { drag -> graphPositions.positions[drag.id]?.let { nodeDropProblem(drag,it) } }
         val density=LocalDensity.current.density
         fun fitBounds(bounds: GraphBounds) {
             zoom=min(viewport.width/(bounds.width*density),viewport.height/(bounds.height*density)).coerceIn(.05f,1.3f)
@@ -363,9 +377,22 @@ internal fun graphDesignPreview() = application {
             select(target)
             context=if(secondary) GraphContext(target,IntOffset(point.x.roundToInt(),point.y.roundToInt())) else null
         })
-        LaunchedEffect(layoutReady, viewport) {
-            if (layoutReady && viewport.width > 0 && viewport.height > 0 && initialFitPending) {
+        LaunchedEffect(graphPositions.pendingGroupCreation,graphPositions.groupTitles,graphPositions.groupCreationProblem) {
+            val id=awaitingGroupId
+            if(id!=null && graphPositions.pendingGroupCreation==null) {
+                if(id in graphPositions.groupTitles) {
+                    select(GraphTarget.Group(id))
+                    dismissContext()
+                }
+                awaitingGroupId=null
+            }
+        }
+        val readyForInitialFit=layoutReady
+        val initialViewport=viewport
+        LaunchedEffect(readyForInitialFit,initialViewport) {
+            if (readyForInitialFit && initialViewport.width > 0 && initialViewport.height > 0 && initialFitPending) {
                 fit()
+                if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph initial fit viewport=$initialViewport owner=${positions["owner"]} zoom=$zoom pan=$pan")
                 initialFitPending = false
             }
         }
@@ -418,19 +445,19 @@ internal fun graphDesignPreview() = application {
                     val membership = graphPositions.memberships[selected]
                     val groupLabel = when (membership) {
                         LayoutMembership.Free -> "Ohne Gruppe"
-                        is LayoutMembership.Group -> declaredGroups.firstOrNull { it.id == membership.id }?.title ?: "Gruppe nicht verfügbar"
+                        is LayoutMembership.Group -> groups.firstOrNull { it.id == membership.id }?.title ?: "Gruppe nicht verfügbar"
                         null -> "Gruppenzuordnung fehlt"
                     }
                     DraftText(edge?.let { "${it.from} → ${it.to} · ${it.label}" }
                         ?: selected?.let { "${draftNodes.first { node -> node.id == it }.title} · $groupLabel" }
-                        ?: groupSelection?.let { id -> "${declaredGroups.first { it.id==id }.title} · Gruppe" }
+                        ?: groupSelection?.let { id -> "${groups.first { it.id==id }.title} · Gruppe" }
                         ?: "Zeichenfläche", card.secondary, 13)
 
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
-                    .pointerInput(gestureEpoch,layoutReady,closing) {
-                        if(layoutReady && !closing) detectGraphGestures(
+                    .pointerInput(gestureEpoch,layoutReady,closing,graphPositions.pendingGroupCreation!=null) {
+                        if(layoutReady && !closing && graphPositions.pendingGroupCreation==null) detectGraphGestures(
                             { point, secondary -> startGesture(point,secondary) }, { moveGesture(it) }, { commitGesture() },
                             { cancelGesture() }, { point, secondary -> clickGesture(point,secondary) },
                         )
@@ -446,17 +473,19 @@ internal fun graphDesignPreview() = application {
                         scaleX=zoom;scaleY=zoom;translationX=pan.x+boardOrigin.x*density*zoom;translationY=pan.y+boardOrigin.y*density*zoom;transformOrigin=TransformOrigin(0f,0f)
                     }) {
                         regions.forEach { region ->
-                            val shape = RoundedCornerShape(14.dp)
-                            val invalid=boundaryProblem!=null && (nodeDrag?.limit as? NodeDragLimit.Group)?.id==region.group.id
-                            Column(Modifier.graphFocus(GraphTarget.Group(region.group.id),region.group.title)
-                                .offset((region.x-boardOrigin.x).dp, (region.y-boardOrigin.y).dp)
-                                .size(region.width.dp, region.height.dp)
-                                .background(palette.background, shape).border(if(invalid || groupSelection==region.group.id)2.dp else 1.dp, when {
-                                    invalid -> errorInk
-                                    groupSelection==region.group.id -> Color(0xFF3C78B8)
-                                    else -> card.border
-                                }, shape).padding(12.dp)) {
-                                DraftText("${region.group.title} · ${region.group.nodeIds.size}", card.secondary, 14, true)
+                            key(region.group.id) {
+                                val shape = RoundedCornerShape(14.dp)
+                                val invalid=boundaryProblem!=null && (nodeDrag?.limit as? NodeDragLimit.Group)?.id==region.group.id
+                                Column(Modifier.graphFocus(GraphTarget.Group(region.group.id),region.group.title)
+                                    .offset((region.x-boardOrigin.x).dp, (region.y-boardOrigin.y).dp)
+                                    .size(region.width.dp, region.height.dp)
+                                    .background(palette.background, shape).border(if(invalid || groupSelection==region.group.id)2.dp else 1.dp, when {
+                                        invalid -> errorInk
+                                        groupSelection==region.group.id -> Color(0xFF3C78B8)
+                                        else -> card.border
+                                    }, shape).padding(12.dp)) {
+                                    DraftText("${region.group.title} · ${region.group.nodeIds.size}", card.secondary, 14, true)
+                                }
                             }
                         }
                         Canvas(Modifier.matchParentSize()) {
@@ -581,13 +610,64 @@ internal fun graphDesignPreview() = application {
                                     GraphTarget.Area -> {
                                         val selection=areaSelection as? AreaSelection.Ready
                                         if(selection!=null) {
-                                            DraftText("Auswahl · ${selection.nodeIds.size} Knoten",card.secondary,12,true,Modifier.padding(10.dp))
-                                            DraftAction("Bereich einpassen",card.text,card.surface) {
-                                                val bounds=selection.bounds
-                                                dismissContext()
-                                                fitBounds(GraphBounds(bounds.x-16f,bounds.y-16f,bounds.width+32f,bounds.height+32f))
+                                            if(groupEditor) {
+                                                val nameFocus=remember { FocusRequester() }
+                                                val pending=graphPositions.pendingGroupCreation!=null
+                                                val previousGroups=selection.nodeIds.mapNotNull {
+                                                    (graphPositions.memberships[it] as? LayoutMembership.Group)?.id
+                                                }.distinct().size
+                                                fun create() {
+                                                    if(groupName.isNotBlank() && !pending && !closing) {
+                                                        val id="group-"+java.util.UUID.randomUUID().toString()
+                                                        awaitingGroupId=id
+                                                        dispatchPosition(GraphPositionAction.CreateGroup(id,groupName,selection.nodeIds,
+                                                            java.util.UUID.randomUUID().toString()))
+                                                    }
+                                                }
+                                                DraftText("Neue Gruppe",card.secondary,12,true,Modifier.padding(10.dp))
+                                                DraftText("Name",card.secondary,12,modifier=Modifier.padding(horizontal=10.dp))
+                                                BasicTextField(groupName,{ groupName=it },Modifier.fillMaxWidth().padding(8.dp)
+                                                    .focusRequester(nameFocus).semantics { contentDescription="Gruppenname" }
+                                                    .onPreviewKeyEvent {
+                                                        if(it.type==KeyEventType.KeyDown && it.key==Key.Enter) { create();true } else false
+                                                    }.border(1.dp,card.border,RoundedCornerShape(6.dp)).padding(8.dp),
+                                                    enabled=!pending,singleLine=true,textStyle=TextStyle(color=card.text,fontSize=14.sp))
+                                                LaunchedEffect(Unit) { nameFocus.requestFocus() }
+                                                DraftText("${selection.nodeIds.size} Knoten · $previousGroups bisherige Gruppen",card.secondary,12,
+                                                    modifier=Modifier.padding(horizontal=10.dp,vertical=4.dp))
+                                                if(previousGroups>0) DraftText("Ausgewählte Knoten wechseln in die neue Gruppe.",card.text,12,
+                                                    modifier=Modifier.padding(horizontal=10.dp,vertical=4.dp))
+                                                val problem=graphPositions.groupCreationProblem
+                                                if(problem!=null) DraftText(when(problem) {
+                                                    GroupCreationProblem.EMPTY_SELECTION -> "Keine Knoten ausgewählt."
+                                                    GroupCreationProblem.UNKNOWN_NODE -> "Auswahl nicht mehr verfügbar."
+                                                    GroupCreationProblem.INVALID_NAME -> "Bitte einen Namen eingeben."
+                                                    GroupCreationProblem.ID_CONFLICT -> "Gruppe bereits vorhanden. Bitte erneut versuchen."
+                                                    GroupCreationProblem.BUSY -> "Bitte laufende Speicherung abwarten."
+                                                    GroupCreationProblem.STORAGE_FAILURE -> "Gruppe nicht gespeichert. Bitte erneut versuchen."
+                                                },errorInk,12,modifier=Modifier.padding(10.dp))
+                                                if(pending) DraftText("Wird gespeichert …",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                                else {
+                                                    if(groupName.isNotBlank() && !closing) DraftAction("Erstellen",card.text,card.surface) { create() }
+                                                    else DraftText("Erstellen",card.secondary,14,modifier=Modifier.padding(12.dp))
+                                                    DraftAction("Abbrechen",card.text,card.surface) { groupEditor=false }
+                                                }
+                                            } else {
+                                                DraftText("Auswahl · ${selection.nodeIds.size} Knoten",card.secondary,12,true,Modifier.padding(10.dp))
+                                                if(selection.nodeIds.isNotEmpty()) DraftAction("Gruppe erstellen",card.text,card.surface) {
+                                                    groupName=nextGroupName(graphPositions.groupTitles.values)
+                                                    groupEditor=true
+                                                } else {
+                                                    DraftText("Gruppe erstellen",card.secondary,14,modifier=Modifier.padding(12.dp))
+                                                    DraftText("Mindestens einen Knoten auswählen.",card.secondary,12,modifier=Modifier.padding(10.dp))
+                                                }
+                                                DraftAction("Bereich einpassen",card.text,card.surface) {
+                                                    val bounds=selection.bounds
+                                                    dismissContext()
+                                                    fitBounds(GraphBounds(bounds.x-16f,bounds.y-16f,bounds.width+32f,bounds.height+32f))
+                                                }
+                                                DraftAction("Auswahl verwerfen",card.text,card.surface) { dismissContext() }
                                             }
-                                            DraftAction("Auswahl verwerfen",card.text,card.surface) { dismissContext() }
                                         }
                                     }
                                     GraphTarget.Background -> {

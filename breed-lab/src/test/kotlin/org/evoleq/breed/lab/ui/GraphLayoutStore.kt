@@ -20,6 +20,7 @@ internal data class GraphLayout(
     val positions: Map<String, LayoutPoint>,
     val memberships: Map<String, LayoutMembership> = emptyMap(),
     val groupBounds: Map<String, GraphBounds> = emptyMap(),
+    val groupTitles: Map<String,String> = emptyMap(),
 )
 
 internal sealed interface LayoutRead {
@@ -36,7 +37,7 @@ internal sealed interface LayoutWrite {
 internal fun decodeGraphLayout(text: String, expectedViewId: String): GraphLayout {
     val root = Json.parseToJsonElement(text).jsonObject
     val version = root["schemaVersion"]?.jsonPrimitive?.intOrNull
-    require(version == 1 || version == 2 || version == 3) { "Unbekannte Layoutversion" }
+    require(version == 1 || version == 2 || version == 3 || version == 4) { "Unbekannte Layoutversion" }
     require(root["viewId"]?.jsonPrimitive?.content == expectedViewId) { "Layout gehört zu einer anderen Ansicht" }
     require(root["coordinateSpace"]?.jsonPrimitive?.content == "dp") { "Unbekannte Koordinateneinheit" }
     val positions = requireNotNull(root["positions"]) { "Knotenpositionen fehlen" }.jsonObject.mapValues { (id, value) ->
@@ -65,7 +66,7 @@ internal fun decodeGraphLayout(text: String, expectedViewId: String): GraphLayou
                 else -> throw IllegalArgumentException("Unbekannte Gruppenzuordnung")
             }
         }
-    val groupBounds=if(version!=3) emptyMap() else requireNotNull(root["groupBounds"]) { "Gruppengrenzen fehlen" }
+    val groupBounds=if(version==1 || version==2) emptyMap() else requireNotNull(root["groupBounds"]) { "Gruppengrenzen fehlen" }
         .jsonObject.mapValues { (id,value) ->
             require(id.isNotBlank()) { "Leere Gruppen-ID" }
             val rect=value.jsonObject
@@ -78,12 +79,18 @@ internal fun decodeGraphLayout(text: String, expectedViewId: String): GraphLayou
                 require(it.finiteGeometry()) { "Ungültige Gruppengrenze" }
             }
         }
-    return GraphLayout(expectedViewId, positions, memberships, groupBounds)
+    val groupTitles=if(version!=4) emptyMap() else requireNotNull(root["groupTitles"]) { "Gruppendefinitionen fehlen" }
+        .jsonObject.mapValues { (id,value) ->
+            val title=value.jsonPrimitive
+            require(id.isNotBlank() && id in groupBounds && title.isString && title.content.isNotBlank()) { "Ungültige Gruppendefinition" }
+            title.content
+        }
+    return GraphLayout(expectedViewId,positions,memberships,groupBounds,groupTitles)
 }
 
 internal fun encodeGraphLayout(layout: GraphLayout): String {
     val json = buildJsonObject {
-        put("schemaVersion", 3)
+        put("schemaVersion", 4)
         put("viewId", layout.viewId)
         put("coordinateSpace", "dp")
         putJsonObject("positions") {
@@ -93,6 +100,9 @@ internal fun encodeGraphLayout(layout: GraphLayout): String {
                     put("y", point.y)
                 }
             }
+        }
+        putJsonObject("groupTitles") {
+            for((id,title) in layout.groupTitles.toSortedMap()) put(id,title)
         }
         putJsonObject("groupBounds") {
             for((id,bounds) in layout.groupBounds.toSortedMap()) putJsonObject(id) {
@@ -144,12 +154,19 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
         positions: Map<String,LayoutPoint> = emptyMap(),groupBounds: Map<String,GraphBounds> = emptyMap()): LayoutWrite =
         updateNodes(positions+(id to point),mapOf(id to membership),groupBounds)
 
-    private fun updateNodes(positions: Map<String, LayoutPoint>, memberships: Map<String, LayoutMembership>,groupBounds: Map<String,GraphBounds>): LayoutWrite =
+    fun saveCreatedGroup(creation: PendingGroupCreation): LayoutWrite = updateNodes(
+        creation.positions,creation.nodeIds.associateWith { LayoutMembership.Group(creation.id) },
+        creation.groupBounds,mapOf(creation.id to creation.title),
+    )
+
+    private fun updateNodes(positions: Map<String, LayoutPoint>, memberships: Map<String, LayoutMembership>,
+        groupBounds: Map<String,GraphBounds>,groupTitles: Map<String,String> = emptyMap()): LayoutWrite =
         synchronized(writeMonitor) {
         try {
             require(positions.isNotEmpty() && positions.all { (id, point) -> id.isNotBlank() && point.x.isFinite() && point.y.isFinite() }) { "Ungültige Knotenposition" }
             require(memberships.all { (id, membership) -> id in positions && (membership !is LayoutMembership.Group || membership.id.isNotBlank()) }) { "Ungültige Gruppen-ID" }
             require(groupBounds.all { (id,bounds) -> id.isNotBlank() && bounds.finiteGeometry() }) { "Ungültige Gruppengrenze" }
+            require(groupTitles.all { (id,title) -> id.isNotBlank() && title.isNotBlank() && id in groupBounds }) { "Ungültige Gruppendefinition" }
             Files.createDirectories(path.parent)
             val lockPath = path.resolveSibling(path.fileName.toString() + ".lock")
             FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
@@ -160,10 +177,12 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
                         is LayoutRead.Loaded -> loaded.layout
                         is LayoutRead.Failed -> throw IOException(loaded.message)
                     }
+                    require(groupTitles.keys.none { it in current.groupTitles || it in current.groupBounds }) { "Gruppen-ID bereits vergeben" }
                     val updated = current.copy(
                         positions = current.positions + positions,
                         memberships = current.memberships + memberships,
                         groupBounds = current.groupBounds + groupBounds,
+                        groupTitles = current.groupTitles + groupTitles,
                     )
                     replaceAtomically(encodeGraphLayout(updated))
                 }

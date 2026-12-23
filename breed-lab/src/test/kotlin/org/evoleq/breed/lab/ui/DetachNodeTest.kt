@@ -56,7 +56,7 @@ class DetachNodeTest {
         assertEquals(LayoutMembership.Free,layout.memberships["owner"])
         assertEquals(point,layout.positions["owner"])
         assertTrue("other" in layout.positions)
-        assertTrue(Files.readString(path).contains("\"schemaVersion\": 3"))
+        assertTrue(Files.readString(path).contains("\"schemaVersion\": 4"))
         assertEquals(LayoutWrite.Saved,store.saveNode("owner",LayoutPoint(200f,100f)))
         assertEquals(LayoutMembership.Free,assertIs<LayoutRead.Loaded>(store.read()).layout.memberships["owner"])
     }

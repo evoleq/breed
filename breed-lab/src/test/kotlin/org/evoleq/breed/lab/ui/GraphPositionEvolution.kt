@@ -11,13 +11,20 @@ internal data class GraphPositionState(
     val pendingDetaches: Map<String, PendingDetach> = emptyMap(),
     val groupBounds: Map<String, GraphBounds> = emptyMap(),
     val dropProblem: NodeDropProblem? = null,
+    val groupTitles: Map<String,String> = emptyMap(),
+    val pendingGroupCreation: PendingGroupCreation? = null,
+    val groupCreationProblem: GroupCreationProblem? = null,
 )
 internal sealed interface GraphPositionAction {
     data class Install(
         val positions: Map<String, LayoutPoint>,
         val memberships: Map<String, LayoutMembership> = emptyMap(),
         val groupBounds: Map<String, GraphBounds> = emptyMap(),
+        val groupTitles: Map<String,String> = emptyMap(),
     ) : GraphPositionAction
+    data class CreateGroup(val id: String,val title: String,val nodeIds: Set<String>,val requestId: String) : GraphPositionAction
+    data class GroupCreationWritten(val requestId: String) : GraphPositionAction
+    data class GroupCreationFailed(val requestId: String) : GraphPositionAction
     data class Move(val id: String, val delta: LayoutPoint) : GraphPositionAction
     data class Cancel(val id: String, val origin: LayoutPoint) : GraphPositionAction
     data class Translate(val origins: Map<String, LayoutPoint>, val delta: LayoutPoint, val groupOrigins: Map<String,GraphBounds> = emptyMap()) : GraphPositionAction
@@ -29,6 +36,7 @@ internal sealed interface GraphPositionAction {
     data class DetachFailed(val id: String, val requestId: String) : GraphPositionAction
 }
 internal sealed interface GraphPositionCommand {
+    data class PersistGroupCreation(val creation: PendingGroupCreation) : GraphPositionCommand
     data class PersistNodes(val positions: Map<String, LayoutPoint>, val groupBounds: Map<String, GraphBounds> = emptyMap()) : GraphPositionCommand
     data class PersistNode(val id: String, val point: LayoutPoint) : GraphPositionCommand
     data class PersistDetach(val id: String, val point: LayoutPoint, val requestId: String,
@@ -42,7 +50,9 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
         require(action.positions.values.all { it.finite() })
         require(action.memberships.keys.all { it in action.positions })
         require(action.groupBounds.values.all { it.finiteGeometry() })
-        Evolve(GraphPositionState(action.positions.toMap(), action.memberships.toMap(),groupBounds=action.groupBounds.toMap()))
+        require(action.groupTitles.all { (id,title) -> id.isNotBlank() && title.isNotBlank() && id in action.groupBounds })
+        Evolve(GraphPositionState(action.positions.toMap(), action.memberships.toMap(),
+            groupBounds=action.groupBounds.toMap(),groupTitles=action.groupTitles.toMap()))
     }
     on<GraphPositionAction.Translate> { state, action ->
         val translated = action.origins.mapValues { (_, p) -> LayoutPoint(p.x+action.delta.x,p.y+action.delta.y) }
@@ -122,5 +132,6 @@ internal fun graphPositionFlow() = Flow<GraphPositionState, GraphPositionAction,
     include(positionPersistence())
     include(constrainedNodeDrops())
     include(membershipChanges())
+    include(groupCreationFlow())
     otherwise(IdTransition())
 }

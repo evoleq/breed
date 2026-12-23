@@ -64,7 +64,7 @@ class FixedGroupBoundaryTest {
         assertEquals(LayoutWrite.Saved,store.saveNodes(initial.positions,initial.groupBounds))
         val saved=(JsonGraphLayoutStore(path,"v").read() as LayoutRead.Loaded).layout
         assertEquals(initial.groupBounds,saved.groupBounds)
-        assertTrue(Files.readString(path).contains("\"schemaVersion\": 3"))
+        assertTrue(Files.readString(path).contains("\"schemaVersion\": 4"))
         val before=Files.readString(path)
         assertIs<LayoutWrite.Failed>(store.saveNodes(initial.positions,mapOf("roles" to bounds.copy(width=Float.NaN))))
         assertEquals(before,Files.readString(path))
