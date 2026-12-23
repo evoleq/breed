@@ -1,6 +1,8 @@
 # Breed Lab UI 001 · Follow a mission in the graph and its conversation
 
-**PREPARED / HOLD** · 2026-12-22 · Product baseline `12061054d68b2963e7f8cab6d39485cf9dbb6204` · [PR #32](https://github.com/evoleq/breed/pull/32) · [Roadmap](breed-lab-roadmap.md)
+**Original preparation record** · 2026-12-22 · Product baseline `12061054d68b2963e7f8cab6d39485cf9dbb6204` · [PR #32](https://github.com/evoleq/breed/pull/32) · [Roadmap](breed-lab-roadmap.md)
+
+Update 2026-12-23 · UI 001.1 closed the first slice as DONE. See the [roadmap](breed-lab-roadmap.md) for delivery and follow-ups. The brief below preserves the original scope.
 
 Mission `breed-lab-ui-001` on `feature/breed-lab-ui-001` precedes 006. Preparation covers documentation and configuration only. No role dispatch, implementation, installation or merge. Start requires an explicit owner decision. This brief defines outcomes and open decisions for independent planning.
 
