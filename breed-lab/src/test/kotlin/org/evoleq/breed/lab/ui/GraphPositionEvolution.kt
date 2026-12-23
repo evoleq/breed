@@ -9,15 +9,19 @@ internal data class GraphPositionState(
     val positions: Map<String, LayoutPoint>,
     val memberships: Map<String, LayoutMembership> = emptyMap(),
     val pendingDetaches: Map<String, PendingDetach> = emptyMap(),
+    val groupBounds: Map<String, GraphBounds> = emptyMap(),
+    val dropProblem: NodeDropProblem? = null,
 )
 internal sealed interface GraphPositionAction {
     data class Install(
         val positions: Map<String, LayoutPoint>,
         val memberships: Map<String, LayoutMembership> = emptyMap(),
+        val groupBounds: Map<String, GraphBounds> = emptyMap(),
     ) : GraphPositionAction
     data class Move(val id: String, val delta: LayoutPoint) : GraphPositionAction
     data class Cancel(val id: String, val origin: LayoutPoint) : GraphPositionAction
-    data class Translate(val origins: Map<String, LayoutPoint>, val delta: LayoutPoint) : GraphPositionAction
+    data class Translate(val origins: Map<String, LayoutPoint>, val delta: LayoutPoint, val groupOrigins: Map<String,GraphBounds> = emptyMap()) : GraphPositionAction
+    data class FinishNode(val drag: NodeDragSnapshot) : GraphPositionAction
     data class DropSet(val ids: Set<String>) : GraphPositionAction
     data class Drop(val id: String) : GraphPositionAction
     data class Detach(val id: String, val requestId: String) : GraphPositionAction
@@ -25,9 +29,10 @@ internal sealed interface GraphPositionAction {
     data class DetachFailed(val id: String, val requestId: String) : GraphPositionAction
 }
 internal sealed interface GraphPositionCommand {
-    data class PersistNodes(val positions: Map<String, LayoutPoint>) : GraphPositionCommand
+    data class PersistNodes(val positions: Map<String, LayoutPoint>, val groupBounds: Map<String, GraphBounds> = emptyMap()) : GraphPositionCommand
     data class PersistNode(val id: String, val point: LayoutPoint) : GraphPositionCommand
-    data class PersistDetach(val id: String, val point: LayoutPoint, val requestId: String) : GraphPositionCommand
+    data class PersistDetach(val id: String, val point: LayoutPoint, val requestId: String,
+        val positions: Map<String,LayoutPoint> = emptyMap(), val groupBounds: Map<String,GraphBounds> = emptyMap()) : GraphPositionCommand
 }
 
 private fun LayoutPoint.finite() = x.isFinite() && y.isFinite()
@@ -36,12 +41,16 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
     on<GraphPositionAction.Install> { _, action ->
         require(action.positions.values.all { it.finite() })
         require(action.memberships.keys.all { it in action.positions })
-        Evolve(GraphPositionState(action.positions.toMap(), action.memberships.toMap()))
+        require(action.groupBounds.values.all { it.finiteGeometry() })
+        Evolve(GraphPositionState(action.positions.toMap(), action.memberships.toMap(),groupBounds=action.groupBounds.toMap()))
     }
     on<GraphPositionAction.Translate> { state, action ->
         val translated = action.origins.mapValues { (_, p) -> LayoutPoint(p.x+action.delta.x,p.y+action.delta.y) }
+        val boundaries=action.groupOrigins.mapValues { (_,b) -> b.copy(x=b.x+action.delta.x,y=b.y+action.delta.y) }
         Evolve(if (translated.isNotEmpty() && translated.keys.all { it in state.positions } &&
-            translated.values.all { it.finite() }) state.copy(positions=state.positions+translated) else state)
+            translated.values.all { it.finite() } && boundaries.keys.all { it in state.groupBounds } &&
+            boundaries.values.all { it.finiteGeometry() }) state.copy(
+                positions=state.positions+translated,groupBounds=state.groupBounds+boundaries,dropProblem=null) else state)
     }
     on<GraphPositionAction.Move> { state, action ->
         val origin = state.positions[action.id]
@@ -57,7 +66,9 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
 private fun positionPersistence() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.DropSet> { state, action ->
         if (action.ids.isEmpty() || action.ids.any { it !in state.positions }) Evolve(state)
-        else Evolve(state, GraphPositionCommand.PersistNodes(state.positions.filterKeys { it in action.ids }))
+        else Evolve(state, GraphPositionCommand.PersistNodes(
+            if(state.groupBounds.isEmpty()) state.positions.filterKeys { it in action.ids } else state.positions,
+            state.groupBounds))
     }
     on<GraphPositionAction.Drop> { state, action ->
         val point = state.positions[action.id]
@@ -73,8 +84,9 @@ private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, 
         if (point == null || membership !is LayoutMembership.Group ||
             action.id in state.pendingDetaches || action.requestId.isBlank()) Evolve(state)
         else Evolve(
-            state.copy(pendingDetaches = state.pendingDetaches + (action.id to PendingDetach(action.requestId, membership))),
-            GraphPositionCommand.PersistDetach(action.id, point, action.requestId),
+            state.copy(pendingDetaches = state.pendingDetaches + (action.id to PendingDetach(action.requestId, membership)),dropProblem=null),
+            GraphPositionCommand.PersistDetach(action.id, point, action.requestId,
+                if(state.groupBounds.isEmpty()) emptyMap() else state.positions,state.groupBounds),
         )
     }
     on<GraphPositionAction.DetachWritten> { state, action ->
@@ -92,10 +104,23 @@ private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, 
     }
 }
 
+private fun constrainedNodeDrops() = Flow<GraphPositionState,GraphPositionAction,GraphPositionCommand> {
+    on<GraphPositionAction.FinishNode> { state,action ->
+        val point=state.positions[action.drag.id]
+        if(point==null) Evolve(state)
+        else {
+            val problem=nodeDropProblem(action.drag,point)
+            if(problem==null) Evolve(state.copy(dropProblem=null),GraphPositionCommand.PersistNodes(state.positions,state.groupBounds))
+            else Evolve(state.copy(positions=state.positions+(action.drag.id to LayoutPoint(action.drag.origin.x,action.drag.origin.y)),dropProblem=problem))
+        }
+    }
+}
+
 /** Domain transitions return immutable state and descriptions; the host interprets writes. */
 internal fun graphPositionFlow() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     include(positionChanges())
     include(positionPersistence())
+    include(constrainedNodeDrops())
     include(membershipChanges())
     otherwise(IdTransition())
 }

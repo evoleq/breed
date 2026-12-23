@@ -152,7 +152,11 @@ internal fun graphDesignPreview() = application {
     )) }
     val positions = graphPositions.positions.mapValues { (_, point) -> Offset(point.x, point.y) }
     val groups = activeLayoutGroups(declaredGroups, graphPositions.memberships)
-    val regions = graphGroupRegions(groups, graphPositions.positions)
+    val regions = graphGroupRegions(groups, graphPositions.positions).map { region ->
+        graphPositions.groupBounds[region.group.id]?.let { bounds ->
+            region.copy(x=bounds.x,y=bounds.y,width=bounds.width,height=bounds.height)
+        } ?: region
+    }
     val layoutStore = remember { JsonGraphLayoutStore(previewLayoutPath(), "ui004-synthetic-process-v1") }
     val pendingDrops = remember { Channel<GraphPositionCommand>(Channel.UNLIMITED) }
     var layoutReady by remember { mutableStateOf(false) }
@@ -179,7 +183,7 @@ internal fun graphDesignPreview() = application {
             restoreMembershipLayout(declaredGroups, draftEdges.map { LayoutLink(it.from, it.to) },
                 draftNodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) }, saved)
         }
-        dispatchPosition(GraphPositionAction.Install(restored.positions, restored.memberships))
+        dispatchPosition(GraphPositionAction.Install(restored.positions, restored.memberships,restored.groupBounds))
         layoutMessage = when (loaded) {
             LayoutRead.Missing -> "Gruppiertes Ausgangslayout · Verschieben speichert lokal"
             is LayoutRead.Loaded -> "Gespeicherte Positionen geladen · übrige Knoten nach Typ gruppiert"
@@ -190,8 +194,8 @@ internal fun graphDesignPreview() = application {
             val result = withContext(Dispatchers.IO) {
                 when (command) {
                     is GraphPositionCommand.PersistNode -> layoutStore.saveNode(command.id, command.point)
-                    is GraphPositionCommand.PersistNodes -> layoutStore.saveNodes(command.positions)
-                    is GraphPositionCommand.PersistDetach -> layoutStore.saveMembership(command.id, command.point, LayoutMembership.Free)
+                    is GraphPositionCommand.PersistNodes -> layoutStore.saveNodes(command.positions,command.groupBounds)
+                    is GraphPositionCommand.PersistDetach -> layoutStore.saveMembership(command.id, command.point, LayoutMembership.Free,command.positions,command.groupBounds)
                 }
             }
             if (command is GraphPositionCommand.PersistDetach) {
@@ -222,6 +226,10 @@ internal fun graphDesignPreview() = application {
     val focusRequester=remember { FocusRequester() }
     var dragTarget by remember { mutableStateOf<GraphTarget>(GraphTarget.Background) }
     var origins by remember { mutableStateOf<Map<String,LayoutPoint>>(emptyMap()) }
+    var groupOrigins by remember { mutableStateOf<Map<String,GraphBounds>>(emptyMap()) }
+    var nodeDrag by remember { mutableStateOf<NodeDragSnapshot?>(null) }
+    val boundaryProblem=nodeDrag?.let { drag -> graphPositions.positions[drag.id]?.let { nodeDropProblem(drag,it) } }
+    val errorInk=if(dark)Color(0xFFF2A6A0)else Color(0xFFB3261E)
     var panOrigin by remember { mutableStateOf(Offset.Zero) }
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset(12f,12f)) }
@@ -258,8 +266,9 @@ internal fun graphDesignPreview() = application {
                 .onFocusChanged { if(it.isFocused) select(target) }.focusable()
         val textMeasurer=rememberTextMeasurer()
         val routes=draftEdges.associate { it.id to route(it,positions) }
+        val paintedNodes=draftNodes.sortedBy { it.id==nodeDrag?.id }
         val scene=GraphHitScene(
-            draftNodes.associate { node -> positions.getValue(node.id).let { node.id to GraphBounds(it.x,it.y,180f,66f) } },
+            paintedNodes.associate { node -> positions.getValue(node.id).let { node.id to GraphBounds(it.x,it.y,180f,66f) } },
             regions.associate { it.group.id to GraphBounds(it.x,it.y,it.width,it.height) },
             routes.mapValues { (_,r) -> r.points.map { LayoutPoint(it.x,it.y) } },
             routes.mapValues { (id,r) ->
@@ -280,6 +289,8 @@ internal fun graphDesignPreview() = application {
             val target=hit(point)
             areaGesture=secondary && target==GraphTarget.Background
             if(secondary) {
+                nodeDrag=null
+                groupOrigins=emptyMap()
                 if(areaGesture) {
                     select(GraphTarget.Background)
                     dispatchArea(AreaAction.Begin(worldPoint(point)))
@@ -291,6 +302,10 @@ internal fun graphDesignPreview() = application {
                 if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph drag: $dragTarget")
                 select(dragTarget)
                 origins=dragOrigins(dragTarget,graphPositions)
+                nodeDrag=(target as? GraphTarget.Node)?.let { captureNodeDrag(it.id,graphPositions,scene.nodes.getValue(it.id)) }
+                groupOrigins=(target as? GraphTarget.Group)?.let { group ->
+                    graphPositions.groupBounds[group.id]?.let { mapOf(group.id to it) }
+                } ?: emptyMap()
                 panOrigin=pan
                 true
             }
@@ -303,7 +318,7 @@ internal fun graphDesignPreview() = application {
             } else when(dragTarget) {
                 GraphTarget.Background -> pan=panOrigin+delta
                 is GraphTarget.Node, is GraphTarget.Group ->
-                    dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(delta.x/(density*zoom),delta.y/(density*zoom))))
+                    dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(delta.x/(density*zoom),delta.y/(density*zoom)),groupOrigins))
                 is GraphTarget.Edge, GraphTarget.Area -> Unit
             }
         })
@@ -318,18 +333,27 @@ internal fun graphDesignPreview() = application {
                     if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph area ready: ${ready.nodeIds.sorted()} bounds=${ready.bounds}")
                 }
                 areaGesture=false
-            } else if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.DropSet(origins.keys))
+            } else if(origins.isNotEmpty()) {
+                val drag=nodeDrag
+                if(drag!=null) dispatchPosition(GraphPositionAction.FinishNode(drag))
+                else dispatchPosition(GraphPositionAction.DropSet(origins.keys))
+                if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph drop problem=${graphPositions.dropProblem}")
+            }
             origins=emptyMap()
+            groupOrigins=emptyMap()
+            nodeDrag=null
         })
         val cancelGesture by rememberUpdatedState<()->Unit>({
             if(areaGesture) {
                 dismissContext()
                 areaGesture=false
             } else {
-                if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(0f,0f)))
+                if(origins.isNotEmpty()) dispatchPosition(GraphPositionAction.Translate(origins,LayoutPoint(0f,0f),groupOrigins))
                 if(dragTarget==GraphTarget.Background) pan=panOrigin
             }
             origins=emptyMap()
+            groupOrigins=emptyMap()
+            nodeDrag=null
         })
         val clickGesture by rememberUpdatedState<(Offset,Boolean)->Unit>({ point,secondary ->
             dismissContext()
@@ -423,10 +447,15 @@ internal fun graphDesignPreview() = application {
                     }) {
                         regions.forEach { region ->
                             val shape = RoundedCornerShape(14.dp)
+                            val invalid=boundaryProblem!=null && (nodeDrag?.limit as? NodeDragLimit.Group)?.id==region.group.id
                             Column(Modifier.graphFocus(GraphTarget.Group(region.group.id),region.group.title)
                                 .offset((region.x-boardOrigin.x).dp, (region.y-boardOrigin.y).dp)
                                 .size(region.width.dp, region.height.dp)
-                                .background(palette.background, shape).border(if(groupSelection==region.group.id)2.dp else 1.dp, if(groupSelection==region.group.id)Color(0xFF3C78B8)else card.border, shape).padding(12.dp)) {
+                                .background(palette.background, shape).border(if(invalid || groupSelection==region.group.id)2.dp else 1.dp, when {
+                                    invalid -> errorInk
+                                    groupSelection==region.group.id -> Color(0xFF3C78B8)
+                                    else -> card.border
+                                }, shape).padding(12.dp)) {
                                 DraftText("${region.group.title} · ${region.group.nodeIds.size}", card.secondary, 14, true)
                             }
                         }
@@ -452,30 +481,37 @@ internal fun graphDesignPreview() = application {
                             DraftText(edge.label,card.secondary,11,modifier=Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}").offset(label.x.dp-28.dp,label.y.dp-9.dp)
                                 .background(card.surface,RoundedCornerShape(4.dp)).padding(3.dp))
                         }
-                        for(node in draftNodes) {
-                            val xy=positions.getValue(node.id)-boardOrigin
-                            val interaction=remember(node.id) { MutableInteractionSource() }
-                            val hovered by interaction.collectIsHoveredAsState()
-                            val active=node.id=="owner"
-                            val fill=when {
-                                active -> if(dark)Color(0xFF493018)else Color(0xFFFFE7C7)
-                                node.id=="review" -> if(dark)Color(0xFF23372D)else Color(0xFFE8EFEA)
-                                else -> palette.background
+                        for(node in paintedNodes) {
+                            key(node.id) {
+                                val xy=positions.getValue(node.id)-boardOrigin
+                                val interaction=remember(node.id) { MutableInteractionSource() }
+                                val hovered by interaction.collectIsHoveredAsState()
+                                val active=node.id=="owner"
+                                val fill=when {
+                                    active -> if(dark)Color(0xFF493018)else Color(0xFFFFE7C7)
+                                    node.id=="review" -> if(dark)Color(0xFF23372D)else Color(0xFFE8EFEA)
+                                    else -> palette.background
+                                }
+                                val invalid=boundaryProblem!=null && nodeDrag?.id==node.id
+                                Column(Modifier.graphFocus(GraphTarget.Node(node.id),"${node.title} · ${node.kind.label} · ${node.status}").offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp).background(fill,RoundedCornerShape(10.dp))
+                                    .border(if(invalid || selected==node.id || node.id in areaNodes)2.dp else 1.dp,when {
+                                        invalid -> errorInk
+                                        selected==node.id || node.id in areaNodes -> Color(0xFF3C78B8)
+                                        else -> card.border
+                                    },RoundedCornerShape(10.dp))
+                                    .hoverable(interaction)
+                                    .padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                    DraftText(node.title,card.text,14,true)
+                                    DraftText("${node.kind.label} · ${if(active)"Deine Freigabe" else node.status}",card.secondary,11)
+                                }
+                                if (graphPositions.memberships[node.id] == LayoutMembership.Free) {
+                                    DraftText("frei", card.text, 10, true,
+                                        Modifier.offset((xy.x+146f).dp,(xy.y-8f).dp)
+                                            .background(card.accentSurface,RoundedCornerShape(4.dp)).padding(3.dp))
+                                }
+                                if(hovered) DraftText(node.status,card.text,12,modifier=Modifier.offset(xy.x.dp,xy.y.dp-28.dp)
+                                    .background(card.accentSurface,RoundedCornerShape(6.dp)).padding(5.dp))
                             }
-                            Column(Modifier.graphFocus(GraphTarget.Node(node.id),"${node.title} · ${node.kind.label} · ${node.status}").offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp).background(fill,RoundedCornerShape(10.dp))
-                                .border(if(selected==node.id || node.id in areaNodes)2.dp else 1.dp,if(selected==node.id || node.id in areaNodes)Color(0xFF3C78B8)else card.border,RoundedCornerShape(10.dp))
-                                .hoverable(interaction)
-                                .padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                                DraftText(node.title,card.text,14,true)
-                                DraftText("${node.kind.label} · ${if(active)"Deine Freigabe" else node.status}",card.secondary,11)
-                            }
-                            if (graphPositions.memberships[node.id] == LayoutMembership.Free) {
-                                DraftText("frei", card.text, 10, true,
-                                    Modifier.offset((xy.x+146f).dp,(xy.y-8f).dp)
-                                        .background(card.accentSurface,RoundedCornerShape(4.dp)).padding(3.dp))
-                            }
-                            if(hovered) DraftText(node.status,card.text,12,modifier=Modifier.offset(xy.x.dp,xy.y.dp-28.dp)
-                                .background(card.accentSurface,RoundedCornerShape(6.dp)).padding(5.dp))
                         }
                     }
                     areaBounds(areaSelection)?.let { bounds ->
@@ -564,7 +600,14 @@ internal fun graphDesignPreview() = application {
                     }
                 }
                 DraftText("Durchgezogen · eingereicht     Gestrichelt · ausstehend     Rechtsklick · Aktionen     Rechts ziehen · Auswahl     Links ziehen · Verschieben",card.secondary,12)
-                DraftText(layoutMessage, card.secondary, 12)
+                val problem=boundaryProblem ?: graphPositions.dropProblem
+                DraftText(when(problem) {
+                    NodeDropProblem.OUTSIDE_GROUP -> if(boundaryProblem!=null)
+                        "Außerhalb der Gruppe · Loslassen setzt den Knoten zurück."
+                        else "Zum Herausbewegen zuerst aus der Gruppe lösen."
+                    NodeDropProblem.GROUP_UNAVAILABLE -> "Gruppe nicht verfügbar · Knoten zuerst aus der Gruppe lösen."
+                    null -> layoutMessage
+                }, if(problem==null)card.secondary else errorInk, 12)
                 DraftText(layoutStore.path.toString(), card.secondary, 11)
             }
         }

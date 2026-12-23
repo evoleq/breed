@@ -28,5 +28,7 @@ internal fun restoreMembershipLayout(
     val grouped = active.flatMap { it.nodeIds }.toSet()
     val unbound = defaults.filterKeys { it !in grouped }.mapValues { (id, point) -> saved.positions[id] ?: point }
     val positions = groupedGraphLayout(active, links, saved.positions, unbound)
-    return GraphPositionState(positions, memberships)
+    val derived=graphGroupRegions(active,positions).associate { it.group.id to GraphBounds(it.x,it.y,it.width,it.height) }
+    val boundaries=derived + saved.groupBounds.filterKeys { it in derived }
+    return GraphPositionState(positions,memberships,groupBounds=boundaries)
 }
