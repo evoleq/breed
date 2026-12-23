@@ -179,6 +179,17 @@ fun main(args: Array<String>) {
                         }
                         null -> key(selected, condition, resetCount) {
                             val panel = previewPanel(missions.single(), example, condition, refreshCount, statusOnly, dark = dark, viewer = viewer)
+                            // Keep the decision cue above the scrolling details in the narrow gallery.
+                            if (showPinnedPlanBadge(narrow, example, condition) && panel.card != null) {
+                                BasicText(
+                                    panel.card.badge,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .background(panel.card.badgeFill, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    style = TextStyle(color = panel.card.badgeInk, fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold),
+                                )
+                            }
                             MissionPanelContent(
                                 missions = panel.missions,
                                 statusCard = panel.card,
@@ -212,9 +223,15 @@ fun main(args: Array<String>) {
     }
 }
 
+internal fun showPinnedPlanBadge(narrow: Boolean, example: GalleryExample, condition: PanelCondition): Boolean =
+    narrow && example.phase == Phase.PLAN_GATE && example.variant == null && condition == PanelCondition.NORMAL
+
+// Outer stroke separates focus from the toolbar; inner stroke separates it from the button.
+internal val previewFocusOuter = Color(0xFF17263B)
+
 private enum class Chooser { EXAMPLES, CONDITIONS }
 
-private data class PreviewPalette(
+internal data class PreviewPalette(
     val background: Color,
     val toolbar: Color,
     val card: MissionCardColors,
@@ -224,13 +241,13 @@ private data class PreviewPalette(
     val focus: Color,
 )
 
-private val lightPalette = PreviewPalette(
+internal val lightPalette = PreviewPalette(
     Color(0xFFF4F7FB), Color(0xFFE7EFF8),
     MissionCardColors(Color.White, Color(0xFFD4DFEC), Color(0xFF17263B), Color(0xFF43556E), Color(0xFFEDF4FC)),
     Color(0xFF164C86), Color(0xFFDCE4EF), Color(0xFF39495E), Color(0xFFFFD166),
 )
 
-private val darkPalette = PreviewPalette(
+internal val darkPalette = PreviewPalette(
     Color(0xFF101722), Color(0xFF1A2534),
     MissionCardColors(Color(0xFF1A2534), Color(0xFF60728A), Color(0xFFF0F5FF), Color(0xFFBFCEE1), Color(0xFF293C54)),
     Color(0xFF345D95), Color(0xFF303C4D), Color(0xFFBFCBDA), Color(0xFFFFD166),
@@ -277,7 +294,10 @@ private fun PreviewButton(label: String, enabled: Boolean, selected: Boolean? = 
     val fill = if (enabled) palette.button else palette.disabled
     Box(
         Modifier.background(fill, shape)
-            .border(2.dp, if (focused) palette.focus else Color.Transparent, shape)
+            // Border modifiers draw after their content: the first border draws last.
+            // Paint the 2 dp edge over the 4 dp band, leaving its inner 2 dp visible.
+            .border(2.dp, if (focused) { if (palette == lightPalette) previewFocusOuter else palette.focus } else Color.Transparent, shape)
+            .border(4.dp, if (focused) palette.focus else Color.Transparent, shape)
             .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = action)
             .semantics { if (selected != null) this.selected = selected }
             .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp)
