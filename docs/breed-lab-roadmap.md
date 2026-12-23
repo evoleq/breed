@@ -1,16 +1,17 @@
 # Breed Lab roadmap
 
-Planning baseline, 2026-12-21 · Status updated 2026-12-22 · [Product goal #14](https://github.com/evoleq/breed/issues/14) · [Lab bootstrap #16](https://github.com/evoleq/breed/issues/16) · [Merged PR #15](https://github.com/evoleq/breed/pull/15)
+Planning baseline, 2026-12-21 · Status updated 2026-12-23 · [Product goal #14](https://github.com/evoleq/breed/issues/14) · [Lab bootstrap #16](https://github.com/evoleq/breed/issues/16) · [Merged PR #15](https://github.com/evoleq/breed/pull/15)
 
 Breed Lab should let a person see how a process is composed, follow a concrete run and act at a permitted point. Gradle supplies the initial configuration under version control. Lab will also let people edit that configuration visually. Both authoring paths should produce the same validated definition. Breed remains responsible for execution.
 
-## Current status · 2026-12-22
+## Current status · 2026-12-23
 
 - **004 is integrated.** The interactive synthetic component graph was accepted as `DONE` and merged through [PR #29](https://github.com/evoleq/breed/pull/29) after [PR #15](https://github.com/evoleq/breed/pull/15). The integration landed at [`d03242e`](https://github.com/evoleq/breed/commit/d03242e56233fbf86ba45470f65b441552355f8a). The historical TDD evidence gap accepted at Mission 004 closure remains recorded separately.
 - **005 was accepted through 005.1.** The implementation candidate is [`b6389f4`](https://github.com/evoleq/breed/commit/b6389f48e6a6f78bc494e1b7d7dfe9dc8aae2ce4). The original cooperation reached `HALTED` at its round limit after the correction and private GUI check. The separately authorized completion cooperation, recorded as [005.1 in #23](https://github.com/evoleq/breed/issues/23), independently verified the unchanged candidate, received an accepting review and closed as `DONE` at revision 14. Before integration, [Verify Breed](https://github.com/evoleq/breed/actions/runs/50943953101) and [Verify Breed Lab](https://github.com/evoleq/breed/actions/runs/50943953155) passed on its exact commit.
 - **Real missions 001–004 were checked in the graph.** In an isolated IDEA Ultimate 2026.3.0.1 profile, the operator installed the checksum-verified CI ZIP from `b6389f4` and inspected each authorized local mission, its terminal state and historical revisions in the Tool Window. Missions 001 and 002 are `HALTED`; 003 and 004 are `DONE`. The private journals and GUI screenshots remain with the operator. CI separately exercises the installed plugin with synthetic data. The integration candidate was later checked against the same four histories, including external 004.
 - **CSA Replay Integration 001 is DONE.** [PR #32](https://github.com/evoleq/breed/pull/32) brought 005 and CSA 001–002 into [`1206105`](https://github.com/evoleq/breed/commit/12061054d68b2963e7f8cab6d39485cf9dbb6204). [Verify Breed](https://github.com/evoleq/breed/actions/runs/51098307562) and [Verify Breed Lab](https://github.com/evoleq/breed/actions/runs/51098307498) passed on the merge. Read-only replay is available. The active pilot remains separate.
-- **[UI 001](breed-lab-ui-001.md) is prepared and on hold.** The next decision is whether to start independent reviewer planning.
+- **[UI 001](breed-lab-ui-001.md) delivered its first slice.** Completion UI 001.1 closed as DONE on `0d6395d`. [PR #33](https://github.com/evoleq/breed/pull/33) landed at [b26c172](https://github.com/evoleq/breed/commit/b26c172d36b25ac05d61022905a4df05a1884cc8). [Breed](https://github.com/evoleq/breed/actions/runs/51175321114) and [Lab](https://github.com/evoleq/breed/actions/runs/51175321033) passed. The accepted historical TDD evidence gap remains. The full design in the original brief exceeds that delivery.
+- **[UI 002](breed-lab-ui-002.md) is prepared on HOLD.** Start requires owner authorization. UI numbers are independent of the product missions below.
 
 ## Delivery sequence
 
@@ -20,11 +21,22 @@ Numbers identify development missions and their original intended outcomes. The 
 | --- | --- | --- | --- |
 | [004 · Interactive graph](https://github.com/evoleq/breed/issues/17) | A synthetic cooperation appears as a visible component graph inside the IDEA Tool Window. | One human approval changes the graph only after kernel acceptance. | `DONE`; merged through #29. |
 | [005 · Local missions](https://github.com/evoleq/breed/issues/23) | Project persisted local runs onto the same graph. | Read-only historical replay first, then a separately authorized active pilot with refresh and reconnect. | Original run `HALTED`; completion 005.1 `DONE` on `b6389f4`; integrated via #32. |
-| [UI 001 · Follow a mission](breed-lab-ui-001.md) | Keep the service graph visible, select a source and follow its conversation at a chosen revision. | Stable controls, accessible graph, synchronized history and authorized read-only replay on 001–004. | Prepared, awaiting start. |
+| [UI 001 · Follow a mission](breed-lab-ui-001.md) | Keep the service graph visible, select a source and follow its conversation at a chosen revision. | Stable controls, accessible graph, synchronized history and authorized read-only replay on 001–004. | First slice merged via #33. |
+| [UI 002 · Component previews](breed-lab-ui-002.md) | Iterate with the owner on a real Compose component using safe example data. | Compare two small edits in a running preview and check fidelity in IDEA. | Prepared, HOLD. |
+| UI 003 · Visual foundations | Establish a first vocabulary for spacing, type, contrast, roles, status and interaction. | Try narrow and wide layouts in both themes with text cues independent of color. | Provisional. Expect revisions in 004 and 005. |
+| UI 004 · Mission and conversation | Read distinct states like issue comments and follow a question to its answer. | Show who asked whom, who replied and when, with source and revision. Mark missing evidence. | Planned. Refine 003 on real conversations. |
+| UI 005 · Process graph | Follow services as nodes, roles and other participating components, handoffs and selected paths. | Keep selection legible at different widths and synchronized with history. | Planned. Refine 003 on graph interactions. |
+| UI 006 · IDE workflow | Pick a known mission or type a source. Keep working when focus changes. | Check dock settings, focus transfer and demo lifetime in IDEA. | Proposed. Diagnose collapse before changing lifecycle. |
 | [006 · Shared process model](https://github.com/evoleq/breed/issues/24) | Define stable identities, typed properties, connections, nesting, authority and versions. | Equivalent definitions round-trip and reproduce a run without changing its history. | Planned. |
 | [007 · Gradle Kotlin DSL](https://github.com/evoleq/breed/issues/25) | Configure several named missions and reusable defaults in one project. | Independent consumer, single-mission compatibility and deterministic export without dispatch. | Planned. |
 | [008 · Visual editing](https://github.com/evoleq/breed/issues/26) | Configure components in the inspector, add roles, bind agents and compose subgraphs. | A reviewed edit validates and reloads through the same model. | Planned. |
 | [009 · Orchestration decision](https://github.com/evoleq/breed/issues/27) | Evaluate sequential and parallel mission composition, joins and recovery. | Document a go/no-go decision before implementing orchestration. | Planned. |
+
+## How the UI evolves
+
+Bring one small rendered change to each design discussion. Record the owner's decision and compare the next version under the same conditions. UI 003 supplies starting values. UI 004 and 005 can change them substantially. Document what stayed local, which other views needed repair and whether a shared rule earned its cost. Keep a view-specific exception local until a second example warrants sharing.
+
+In UI 004 distinguish state, actor, addressee, time, content and available action. Connect replies only on evidence. Preserve long messages on demand and distinguish historical inspection from a live decision. In UI 005 check the same story from a selected node or edge. Keep Breed authoritative throughout.
 
 ## Historical starting point for 004
 
@@ -91,6 +103,10 @@ The operator checked these authorized local records with the `b6389f4` CI ZIP in
 ### Follow-up proposals
 
 - **Archive.** Start with a reversible catalog filter. Keep archived runs searchable by mission, outcome and date where recorded. Retrieving a run restores visibility and read-only replay at the same revision. It never resumes execution. Keep the entire journal, definition provenance and evidence references intact. Decide separately whether storage migration or automatic retention rules are needed.
+- **Mission and experiment archive in Breed Lab.** As a later extension to the catalog, browse a hierarchy such as `Experiment → Breed Lab → A3.1` or `Mission → Breed Lab → UI 001`. Derive the tree from qualified tag names per repository. Show the resolved commit, study or mission record and available runs. Select a historical revision to replay the corresponding mission in the execution graph. Keep this outside UI 002.
+  - Link each run explicitly to its repository, full commit, mission ID and authorized journal revision. Distinguish an experiment report commit from the product revisions it studied. Support several runs per revision.
+  - A tag preserves committed history. It cannot supply an external journal. When a link is missing, inaccessible or inconsistent, show the available metadata, explain why replay is unavailable and never substitute a current run. Browsing must neither switch the user's checkout nor dispatch work.
+  - Check that a tagged revision remains discoverable without its source branch, two runs can be distinguished and the selected run reproduces the recorded graph. Check an unavailable journal and a moved tag separately. Preserve private access boundaries.
 - **Retrospective.** Let authorized people append interviews, ratings and notes separately from the execution journal, keyed to the run and reviewed revision with author, date and questionnaire version. Use the [existing interview guide](experiments/first-self-hosted-trial.md#human-interview-after-the-experiment) with open questions before optional ratings. Preserve corrections and distinguish human feedback from inferred observations.
 - **Comparison.** Compare selected runs side by side using outcome, human interventions, verification, effort and available [usage data](usage-accounting.md). Show coverage, missing values and differences in task scope. A continuation and its predecessor are related observations, not independent trials. Keep ratings by dimension and avoid an aggregate quality score.
 
