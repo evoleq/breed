@@ -153,3 +153,9 @@ Owner clarification, 2026-12-24. Apply this to the extraction requirement and th
 - The prototype's GraphLayout schema 4 still bundles positions and frames with memberships and group titles. Plan a lossless compatibility path for existing layouts before changing the writer. No schema change is made here.
 
 Acceptance examples for the proposed architecture round: load one graph with two layouts, edit an edge label without rewriting either geometry document, then move its anchor in one view without changing content or the other view. Use identical local node IDs in parent and child. Creating a node on the child background must leave the parent untouched. Verify legacy group titles and membership survive migration. Cross-graph connections and inline child rendering remain open design choices.
+
+### Edge skeleton
+
+An edge has a geometric skeleton composed of Tail (source attachment), Body (routed path) and Tip (target attachment). The frontend can style each part independently. A visible arrowhead is one possible rendering of the Tip.
+
+Proposed label contract: the edge owns zero or more labels. The Body provides their geometric anchors. Store each label's placement by stable identity in the view layout, independently of its text. For example, a relative distance along the path and a perpendicular offset keep a label near the same fraction of the route after rerouting. Verify that changing the route preserves label identity and content, and editing text preserves the saved anchor. Define a fallback for a zero-length path before implementing placement.
