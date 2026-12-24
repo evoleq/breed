@@ -1,79 +1,117 @@
-# Breed Bridge — protocol slice 0a
+# Breed Bridge · local ping experiment
 
-**Experimental. Not a network service and not approved for deployment.**
+**Draft for review.** Only tests open a listener, on IPv4 loopback. There is no
+service entry point, public endpoint, deployment, mission adapter or remote tool
+for files, Git, processes or configuration. Breed keeps mission authority.
 
-Bridge is an optional transport boundary. The Breed kernel and existing runner
-remain independent of it. The adopting environment owns configuration and
-credentials; the transport does not own mission state or human approval.
+## Follow one ping
 
-## Contract
+The reader is an operator or reviewer asking who can report a fresh answer.
+[PingGateway.ping](src/main/kotlin/org/evoleq/breed/bridge/PingGateway.kt) takes ownership of a fresh caller
+socket and a function that transfers one already connected client socket or
+returns null. Each operator-owned gateway serves one explicit route.
 
-The first, dependency-free JVM slice contains only a deterministic ping:
+1. Reserve the only slot. Authenticate the caller and read one bounded
+   [frame](src/main/kotlin/org/evoleq/breed/bridge/Frames.kt). Check the target before touching the client.
+2. Take the waiting outbound connection, or reject as offline. Authenticate
+   its responder against the certificate bound to this route. Only the
+   gateway generates the challenge, using 32 random bytes from `SecureRandom`.
+3. [preparePing, answerPing and verifyPing](src/main/kotlin/org/evoleq/breed/bridge/Ping.kt) are pure.
+   The client independently checks the gateway, local identity and time.
+   The gateway checks the authenticated route, claimed client, challenge
+   and observation time. The transport uses five seconds within the protocol
+   limit of 30 seconds. Clocks must agree. The deadline is exclusive.
+4. Commit by changing `PENDING` to `COMMITTED` atomically before writing a
+   reply with the caller's original correlation value. A prior `revoke()`
+   prevents this commit and all later calls. Revocation after commit cannot
+   retract a reply. Close both sockets on every path. The slot is released
+   on failure or completion unless revoked.
 
-1. `preparePing`: the server's injected routing policy permits the target.
-2. `answerPing`: the client checks its own injected identity and the time window.
-3. `verifyPing`: the server checks its policy, the authenticated transport peer,
-   the claimed client, the nonce and the observation time against the request.
+The live challenge exists in one call frame. Exactly one reply is read and
+the connection closes. Repeating pure verification preserves the result.
+Reusing a caller nonce initiates a fresh ping. An old responder reply fails
+against its new challenge. No success cache or retry exists. Faults after
+commit can leave delivery uncertain. Restart discards pending calls. The
+operator must restore current pin and revocation policy before accepting new
+connections. Revocation prevents future commits and does not interrupt a
+blocking read. The host owns cancellation by closing sockets.
 
-The caller provides time explicitly. A request is valid in `[issuedAt, deadline)`
-with a maximum lifetime of 30 seconds; this experiment allows no clock skew.
-The nonce is bounded correlation data, not authentication. The peer argument
-must eventually come from verified credentials at the transport boundary.
-This slice has no credential verification, nonce generator, pending-request
-store, socket, HTTP endpoint, configuration loader or executable service.
-Pure verification intentionally does not consume a request: repeating it can
-succeed. A transport must bind a fresh challenge to a single live request and
-consume the pending request atomically before reporting success. An expired,
-missing or disconnected client must not yield a cached success.
+## Trust and wire boundary
 
-## Embedding and local authority
+[GatewayRoute and LocalEndpoint](src/main/kotlin/org/evoleq/breed/bridge/MutualTls.kt) are separately injected
+by the two operators before connection setup. Each requires distinct,
+currently valid leaf certificates for its roles. Supply fresh, connected,
+unhandshaken JSSE sockets from a trusted host context with managed keys
+and trust anchors. Never accept pins or identities from a message. The
+adapter requires TLS 1.3, client authentication on incoming sockets, outbound
+endpoint identification, and matching local and remote certificates. The
+host supplies the gateway hostname. Changing pins means revoking the old
+route and creating a new one. No private keys, live endpoints, workspace
+paths or operator policies belong in source, images, output or logs.
 
-Inject `ServerConfig` and `ClientConfig` separately from the trusted service and
-client environments. They describe only the identity/routing policy of this
-slice. The server requires a nonempty explicit set of distinct allowed clients
-and copies it. The client cannot be retargeted by a request. Future startup
-adapters must validate configuration, including credentials, before starting
-listeners or connections; fail closed on missing or invalid values.
+Each direction carries one ASCII line, at most 320 bytes before LF. Spaces
+separate fields. Any unexpected verb, field count or invalid value rejects
+the frame. The caller sends `PING/1 target correlation`. The client receives
+`CHALLENGE/1 target challenge issuedAt deadline`. Both replies use
+`PONG/1 target nonce observedAt` with the corresponding nonce. Timestamps
+use the JDK Instant format. Only an authenticated success yields a reply.
+Failures close the connection and return a typed local rejection. The new
+transport reasons extend `PingFailure`. Recheck exhaustive consumers when
+adopting this experimental version.
 
-No real hostnames, endpoints, credentials, deployment files, private policies
-or logs belong in this module or in a container image. Operator-owned secret
-files or a secret store must supply credentials. The client must be able to
-stop independently of the gateway. A later Breed adapter must use existing
-mission/claim/approval contracts, not a second authority.
+## Evidence and limits
 
-## Threat model and release gates
+- [Protocol scenarios](src/test/kotlin/org/evoleq/breed/bridge/PingTest.kt) cover immutable configuration,
+  invalid inputs, wrong peer, time boundaries and repeatable verification.
+- [Transport scenarios](src/test/kotlin/org/evoleq/breed/bridge/TransportTest.kt) follow an accepted call and
+  replay, wrong or absent credentials, unauthorized actions, malformed and
+  oversized frames, offline, timeout, concurrent use and revocation before
+  publication. The same valid answer must fail after revocation. Payload
+  validation alone cannot decide that case.
+- [Loopback fixture](src/test/kotlin/org/evoleq/breed/bridge/Loopback.kt) uses the JDK's keytool to generate
+  short-lived synthetic identities. Only the tests run keytool. The fixture
+  removes temporary key stores and uses no operator credentials.
 
-These are requirements for a future transport, not implemented guarantees.
+Run `gradle :bridge:check` with JDK 21, or `bash scripts/test-kotlin.sh`
+with the JDK and Kotlin compiler. Gradle stages the test classes, module JAR
+and runtime dependencies in `bridge/build/ping-smoke` and runs that payload.
+For an optional Linux Docker check use the [launcher](../scripts/bridge-smoke.sh)
+with an independently reviewed, already present JDK 21 image referenced by
+repository and SHA-256 digest. The operator owns image provenance, platform,
+local Docker context and staging directory. Review before running.
 
-| Threat | Required control before network use |
+```sh
+bash scripts/test-bridge-smoke.sh
+gradle :bridge:stagePingSmoke
+bash scripts/bridge-smoke.sh --plan "$JDK_IMAGE"
+bash scripts/bridge-smoke.sh --run "$JDK_IMAGE"
+```
+
+[The launcher test](../scripts/test-bridge-smoke.sh) compares planned and
+captured arguments using a fake CLI. A real container run is a separate
+check. The plan disables pulls and external networking, publishes no ports,
+drops capabilities, uses a non-root UID, sets resource bounds and mounts
+only the staged test directory read-only. Scratch space is a limited tmpfs.
+There is no mission directory, Docker socket or host credential mount.
+
+## Design and remaining gates
+
+One explicit route and an atomic slot keep storage constant per gateway.
+Decoding is linear in the bounded frame length. Runtime cost of fresh TLS
+connections remains unmeasured. ToolKit [Flow](https://github.com/evoleq/toolkit/blob/801b9046a9741eb2a1fd45482453d9de2b69bc6a/toolkit-evolution/src/commonMain/kotlin/evoleq/toolkit/evolution/Flow.kt)
+describes transitions and [Store](https://github.com/evoleq/toolkit/blob/801b9046a9741eb2a1fd45482453d9de2b69bc6a/toolkit-store/src/commonMain/kotlin/evoleq/toolkit/store/Store.kt)
+pairs storage with dispatch. Neither supplies the atomic commit needed here.
+The [typed graph study](https://github.com/evoleq/toolkit/tree/7d3fd76be95196037e232e0add8650037bf57152/toolkit-serialization/src/commonTest/kotlin/evoleq/toolkit/serialization/graph/typed)
+is test-only. Revisit projections when multiple routes need inspection.
+Graph reachability grants no authority.
+
+| Risk | Required before exposure |
 | --- | --- |
-| Unauthenticated or wrong peer | Established TLS and separate scoped caller/client identities; bind the verified identity to the exact route. |
-| Stolen or revoked credentials | External secret management, rotation and revocation; no secrets in responses or logs. |
-| Replay or delayed response | Fresh server-generated challenge, bounded deadline, atomically consumed pending request, disconnect/timeout failure, no cached success. |
-| Compromised gateway or plugin | Client-local deny-by-default policy, independent approval for future sensitive effects; transport TLS alone does not establish end-to-end authorization. |
-| Malformed or excessive traffic | Strict parsing, payload and concurrency bounds, rate limits and resource cleanup. |
-| Container or host compromise | Non-root least-privilege services, no Docker socket, no unnecessary mounts or network access; only outbound client connections. |
-| Prompt injection or untrusted project data | Never treat text or tool output as authorization; no generic remote shell. |
+| Stolen credentials or compromised caller | Operator trust provisioning, tested rotation and durable revocation, per-caller quotas and sanitized audit events. |
+| Compromised gateway or plugin | Independent local policy and stop control. A compromised gateway can fabricate caller-facing answers. No sensitive operations or authority from project text. |
+| Slow traffic and interruption | Five seconds per socket read and the challenge deadline do not bound total handshake, drip feeding, socket acquisition or writes. Add host-owned total deadlines, cancellation and overload controls. |
+| Host compromise | Independently review runtime isolation, outbound-only client connectivity, secret storage, routing and least privilege. |
 
-Before exposure, independently review the threat model and authentication
-choice; verify secret injection, identity isolation, revocation, replay,
-timeout, offline-client and input-limit scenarios at the real transport
-boundary. Do not expose file, Git, process or mission tools in the ping slice.
-No merge, deployment or expansion of capabilities follows from green tests.
-
-## Verification
-
-`gradle :bridge:check` uses the repository's existing executable-test pattern.
-The scenarios are also included in `scripts/test-kotlin.sh`.
-They exercise the normal workflow and explicit rejection paths with synthetic
-identities and clocks. No LLM, real credentials or network calls are needed.
-The identity supplied in a test is a fixture, not a security receipt.
-
-The reader needs only the injected policy, request/reply contracts and the
-three functions to understand the operation. Ordinary typed functions suffice
-for this stateless slice. ToolKit's Reader, Flow and Result were considered:
-there is no interpreter or evolving domain state here, and protocol rejections
-are a closed domain vocabulary, not a general exception or HTTP result.
-Do not introduce a dependency or a parallel workflow framework just for this
-slice; reassess existing ToolKit structures when an actual composition needs
-those semantics.
+No MCP integration, real enrollment, remote connectivity or deployment has
+been demonstrated by loopback tests. Independent review and human approval
+remain open.

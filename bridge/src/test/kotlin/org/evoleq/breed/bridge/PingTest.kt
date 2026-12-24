@@ -12,16 +12,16 @@ private val received = issued.plusSeconds(2)
 private val server = ServerConfig(listOf(client))
 private val local = ClientConfig(client)
 
-private fun <T> accepted(result: PingResult<T>): T = when (result) {
+internal fun <T> accepted(result: PingResult<T>): T = when (result) {
     is PingResult.Accepted -> result.value
     is PingResult.Rejected -> error("Expected acceptance, got ${result.reason}")
 }
 
-private fun rejected(result: PingResult<*>, expected: PingFailure) {
+internal fun rejected(result: PingResult<*>, expected: PingFailure) {
     check(result == PingResult.Rejected(expected)) { "Expected $expected, got $result" }
 }
 
-private fun invalid(block: () -> Unit) {
+internal fun invalid(block: () -> Unit) {
     val failure = runCatching(block).exceptionOrNull()
     check(failure is IllegalArgumentException) { "Expected invalid input" }
 }
@@ -108,7 +108,7 @@ private fun pureVerificationDoesNotConsumeRequest() {
 }
 
 fun main() {
-    val scenarios = listOf(
+    val protocol = listOf(
         ::pingCompletesWithMatchingClientAndNonce,
         ::configurationIsExplicitAndImmutable,
         ::invalidIdentifiersAndNoncesAreRejected,
@@ -121,9 +121,28 @@ fun main() {
         ::observationCannotPredateRequestOrFollowReceipt,
         ::pureVerificationDoesNotConsumeRequest
     )
+    runScenarios(protocol)
+    val transport = TransportTest()
+    val connections = listOf(
+        transport::distinctCurrentIdentitiesAreRequired,
+        transport::callerAndResponderSeeDifferentNonces,
+        transport::missingCredentialOrWrongRoleStopsBeforeClientAccess,
+        transport::callerCertificateCannotAnswerForTheClient,
+        transport::invalidActionTargetAndOversizedInputStopBeforeClientAccess,
+        transport::offlineAfterSuccessHasNoCachedAnswer,
+        transport::oldReplyFailsOnANewConnectionEvenWithTheSameCallerNonce,
+        transport::localPolicyCanRefuseAnAuthenticatedGateway,
+        transport::malformedReplyReleasesTheSlot,
+        transport::stalledResponderTimesOutAndReleasesTheSlot,
+        transport::concurrentCallIsBusyAndRevocationWinsBeforePublication
+    )
+    runScenarios(connections)
+    println("${protocol.size + connections.size} bridge scenarios passed")
+}
+
+private fun runScenarios(scenarios: List<kotlin.reflect.KFunction0<Unit>>) {
     scenarios.forEach { scenario ->
         scenario()
         println("PASS ${scenario.name}")
     }
-    println("${scenarios.size} bridge scenarios passed")
 }

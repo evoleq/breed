@@ -23,7 +23,8 @@ data class PingReply(val client: ClientId, val nonce: Nonce, val observedAt: Ins
 
 enum class PingFailure {
     CLIENT_NOT_ALLOWED, WRONG_CLIENT, WRONG_NONCE,
-    INVALID_TIME_WINDOW, NOT_YET_VALID, EXPIRED, INVALID_OBSERVATION_TIME
+    INVALID_TIME_WINDOW, NOT_YET_VALID, EXPIRED, INVALID_OBSERVATION_TIME,
+    UNAUTHENTICATED, INVALID_FRAME, OFFLINE, TIMEOUT, DISCONNECTED, BUSY, REVOKED
 }
 
 sealed interface PingResult<out T> {
@@ -49,7 +50,7 @@ fun answerPing(config: ClientConfig, request: PingRequest, now: Instant): PingRe
 }
 
 /**
- * A future transport must supply authenticatedPeer from verified credentials, never the payload.
+ * Supply authenticatedPeer from verified credentials, never the payload.
  * This pure check neither authenticates the peer nor consumes a pending request.
  */
 fun verifyPing(
