@@ -1,0 +1,4 @@
+**
+!build.gradle.kts
+!bridge/build.gradle.kts
+!bridge/src/main/kotlin/**/*.kt

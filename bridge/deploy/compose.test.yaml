@@ -1,0 +1,52 @@
+# One disposable, isolated network. No implicit routes on a Docker-aware ingress.
+x-sandbox: &sandbox
+  user: "65532:65532"
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 96
+  mem_limit: 384m
+  cpus: 1
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"]
+  labels:
+    traefik.enable: "false"
+
+services:
+  gateway:
+    <<: *sandbox
+    image: ${BRIDGE_TEST_IMAGE:?run the test script}
+    pull_policy: never
+    command: [gateway]
+    environment:
+      BRIDGE_TARGET: demo-client
+    volumes:
+      - "${BRIDGE_TEST_DIR:?}/gateway:/run/bridge:ro"
+    networks:
+      default:
+        aliases: [gateway.test]
+
+  client:
+    <<: *sandbox
+    image: ${BRIDGE_TEST_IMAGE:?run the test script}
+    pull_policy: never
+    command: [client]
+    environment:
+      BRIDGE_TARGET: demo-client
+      BRIDGE_HOST: gateway.test
+      BRIDGE_PORT: "9443"
+    volumes:
+      - "${BRIDGE_TEST_DIR:?}/client:/run/bridge:ro"
+
+  probe:
+    <<: *sandbox
+    image: python:3.13-alpine
+    profiles: [probe]
+    entrypoint: [python, -I, -B, /probe.py]
+    volumes:
+      - "./probe.py:/probe.py:ro"
+      - "${BRIDGE_TEST_DIR:?}/gateway/token:/run/token:ro"
+
+networks:
+  default:
+    internal: true

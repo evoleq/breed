@@ -1,0 +1,19 @@
+name: Bridge container trial
+on:
+  pull_request:
+    paths:
+      - 'bridge/**'
+      - 'scripts/test-bridge-containers.sh'
+      - '.github/workflows/bridge-trial.yml'
+      - 'build.gradle.kts'
+permissions:
+  contents: read
+jobs:
+  isolated-ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/test-bridge-containers.sh
