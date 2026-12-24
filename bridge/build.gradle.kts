@@ -9,9 +9,24 @@ val stagePingSmoke by tasks.registering(Sync::class) {
     from(sourceSets["test"].output) { into("test") }
 }
 
+val pingClasspath = files(smokeDir.map { it.dir("test") }, fileTree(smokeDir) { include("*.jar") })
 val bridgeTest by tasks.registering(JavaExec::class) {
     dependsOn(stagePingSmoke)
-    classpath = files(smokeDir.map { it.dir("test") }, fileTree(smokeDir) { include("*.jar") })
+    classpath = pingClasspath
     mainClass.set("org.evoleq.breed.bridge.PingTestKt")
 }
-tasks.check { dependsOn(bridgeTest) }
+
+val desktopPingTest by tasks.registering(JavaExec::class) {
+    dependsOn(stagePingSmoke)
+    classpath = pingClasspath
+    mainClass.set("org.evoleq.breed.bridge.DesktopInterop")
+    workingDir = projectDir
+}
+
+tasks.check {
+    dependsOn(bridgeTest)
+    // The JDK-only suite remains usable on hosts without the optional desktop runtime.
+    val paths = providers.environmentVariable("PATH").orNull.orEmpty().split(File.pathSeparator)
+    if (paths.any { File(it, "node").canExecute() || File(it, "node.exe").canExecute() })
+        dependsOn(desktopPingTest)
+}

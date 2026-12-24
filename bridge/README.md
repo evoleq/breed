@@ -1,8 +1,10 @@
 # Breed Bridge · local ping experiment
 
-**Draft for review.** Only tests open a listener, on IPv4 loopback. There is no
-service entry point, public endpoint, deployment, mission adapter or remote tool
-for files, Git, processes or configuration. Breed keeps mission authority.
+**Draft for review.** Only tests open a listener, on IPv4 loopback.
+The [desktop MCP adapter](desktop/README.md) runs over stdio. It answers a
+local ping or acts as a caller on an explicitly configured gateway route.
+There is no gateway daemon, public endpoint, deployment, mission adapter or
+remote tool for files, Git, processes or configuration. Breed keeps mission authority.
 
 ## Follow one ping
 
@@ -72,8 +74,10 @@ adopting this experimental version.
   short-lived synthetic identities. Only the tests run keytool. The fixture
   removes temporary key stores and uses no operator credentials.
 
-Run `gradle :bridge:check` with JDK 21, or `bash scripts/test-kotlin.sh`
-with the JDK and Kotlin compiler. Gradle stages the test classes, module JAR
+Run `gradle :bridge:check` with JDK 21. When Node is on PATH this includes
+the [desktop interop test](src/test/kotlin/org/evoleq/breed/bridge/DesktopInterop.kt).
+The standalone `bash scripts/test-kotlin.sh` exercises the JDK suite only.
+Gradle stages the test classes, module JAR
 and runtime dependencies in `bridge/build/ping-smoke` and runs that payload.
 For an optional Linux Docker check use the [launcher](../scripts/bridge-smoke.sh)
 with an independently reviewed, already present JDK 21 image referenced by
@@ -112,6 +116,6 @@ Graph reachability grants no authority.
 | Slow traffic and interruption | Five seconds per socket read and the challenge deadline do not bound total handshake, drip feeding, socket acquisition or writes. Add host-owned total deadlines, cancellation and overload controls. |
 | Host compromise | Independently review runtime isolation, outbound-only client connectivity, secret storage, routing and least privilege. |
 
-No MCP integration, real enrollment, remote connectivity or deployment has
-been demonstrated by loopback tests. Independent review and human approval
-remain open.
+Loopback tests leave actual desktop installation, enrollment, remote
+connectivity and deployment unverified. Independent review and human
+approval remain open.
