@@ -22,7 +22,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 "${compose[@]}" --profile probe config --quiet
 docker build --file bridge/deploy/Dockerfile --tag "$BRIDGE_TEST_IMAGE" .
-"${compose[@]}" --profile probe pull probe
+"${compose[@]}" --profile probe pull probe edge
+docker image inspect --format '{{index .RepoDigests 0}}' python:3.13-alpine traefik:v3.6.16
 
 make_test_identity() {
     local role=$1 peer=$2 purpose=$3
@@ -35,16 +36,20 @@ make_test_identity() {
     openssl pkcs12 -export -name identity -inkey "$BRIDGE_TEST_DIR/$role.key" \
         -in "$BRIDGE_TEST_DIR/$peer/peer.pem" -passout "file:$dir/password" -out "$dir/identity.p12"
 }
-mkdir "$BRIDGE_TEST_DIR"/{gateway,client}
+mkdir "$BRIDGE_TEST_DIR"/{gateway,client,edge}
 make_test_identity gateway client serverAuth
 make_test_identity client gateway clientAuth
+openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -nodes -days 1 -subj '/CN=site.test' -keyout "$BRIDGE_TEST_DIR/edge/site.key" \
+    -addext 'subjectAltName=DNS:site.test' -addext 'basicConstraints=critical,CA:FALSE' \
+    -addext 'extendedKeyUsage=serverAuth' -out "$BRIDGE_TEST_DIR/edge/site.pem"
 openssl rand -hex 32 > "$BRIDGE_TEST_DIR/gateway/token"
 # The private parent stays 0700. Only its role-specific children enter read-only test mounts.
-chmod 0755 "$BRIDGE_TEST_DIR"/{gateway,client}
-chmod 0444 "$BRIDGE_TEST_DIR"/{gateway,client}/*
+chmod 0755 "$BRIDGE_TEST_DIR"/{gateway,client,edge}
+chmod 0444 "$BRIDGE_TEST_DIR"/{gateway,client,edge}/*
 
 probe() { "${compose[@]}" run --rm --no-deps -T probe "$1"; }
-"${compose[@]}" up -d gateway
+"${compose[@]}" up -d gateway edge
 probe before
 "${compose[@]}" up -d client
 probe live

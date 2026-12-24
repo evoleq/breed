@@ -1,21 +1,26 @@
 """Only for the isolated container trial. Fixed service, no secret in arguments or output."""
 from datetime import datetime
-from http.client import HTTPConnection
+from http.client import HTTPSConnection
 import json
 from pathlib import Path
+import ssl
 import sys
 import time
 
 token = Path("/run/token").read_text().strip()
+trusted = ssl.create_default_context(cafile="/run/site.pem")
 
 
 def ping(nonce, credential):
-    connection = HTTPConnection("gateway", 8080, timeout=9)
+    connection = HTTPSConnection("site.test", 10443, timeout=9, context=trusted)
     try:
         connection.request("POST", "/v1/ping", nonce, {
             "Content-Type": "text/plain", "Authorization": "Bearer " + credential
         })
         response = connection.getresponse()
+        if response.status == 502 and nonce == "starting":
+            # The proxy can start before the JVM opens the listener.
+            return 502
         assert response.getheader("Cache-Control") == "no-store"
         body = response.read(1024)
         if response.status == 200:
@@ -41,14 +46,14 @@ def await_status(nonce, expected):
         else:
             if status == expected:
                 return
-            assert status == 503 and expected == 200, status
+            assert (status == 503 and expected == 200) or (status == 502 and nonce == "starting"), status
         time.sleep(0.5)
     raise RuntimeError(f"Expected status {expected}")
 
 
 mode = sys.argv[1]
 if mode == "before":
-    await_status("probe-1", 503)
+    await_status("starting", 503)
     assert ping("probe-1", "invalid") == 401
     print("PASS offline and unauthorized")
 elif mode == "live":

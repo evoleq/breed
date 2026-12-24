@@ -13,6 +13,21 @@ x-sandbox: &sandbox
     traefik.enable: "false"
 
 services:
+  edge:
+    <<: *sandbox
+    image: traefik:v3.6.16
+    command:
+      - --entrypoints.edge.address=:10443
+      - --providers.file.filename=/run/routes.yaml
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+    volumes:
+      - "./routes.test.yaml:/run/routes.yaml:ro"
+      - "${BRIDGE_TEST_DIR:?}/edge:/run/edge:ro"
+    networks:
+      default:
+        aliases: [site.test, gateway.test]
+
   gateway:
     <<: *sandbox
     image: ${BRIDGE_TEST_IMAGE:?run the test script}
@@ -22,9 +37,6 @@ services:
       BRIDGE_TARGET: demo-client
     volumes:
       - "${BRIDGE_TEST_DIR:?}/gateway:/run/bridge:ro"
-    networks:
-      default:
-        aliases: [gateway.test]
 
   client:
     <<: *sandbox
@@ -34,7 +46,7 @@ services:
     environment:
       BRIDGE_TARGET: demo-client
       BRIDGE_HOST: gateway.test
-      BRIDGE_PORT: "9443"
+      BRIDGE_PORT: "10443"
     volumes:
       - "${BRIDGE_TEST_DIR:?}/client:/run/bridge:ro"
 
@@ -46,6 +58,7 @@ services:
     volumes:
       - "./probe.py:/probe.py:ro"
       - "${BRIDGE_TEST_DIR:?}/gateway/token:/run/token:ro"
+      - "${BRIDGE_TEST_DIR:?}/edge/site.pem:/run/site.pem:ro"
 
 networks:
   default:
