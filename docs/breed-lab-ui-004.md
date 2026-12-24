@@ -130,3 +130,14 @@ Carry these constraints into the [follow-up rounds](breed-lab-roadmap.md#graph-r
 - For a question, show who asked whom and when, whose answer is pending and which event supports the display. Reuse the existing card for details and return to the same selection. A replay before the answer must reveal no later result. Missing evidence stays unknown.
 - Keep process actions separate from layout and configuration commands in the same context menu. Only Breed may authorize and execute a command. Recheck target, revision and permissions at submission. A stale approval must leave the graph unchanged until refresh. Show completion only on authoritative evidence. Replay offers no execution.
 - The editor must identify the applicable CSA Coding Manifest revision and expose relevant guidance at the affected element. Distinguish executable constraints from human review guidance. When a rule cannot be resolved, report the gap. Never turn prose into implicit runtime permissions. Keep validation and projection pure, with separate owners for persistence and execution.
+
+### Extraction requirement for graph rendering
+
+Design each graph refinement for later reuse as an Evoleq/ToolKit module. Keep these boundaries visible in the source before introducing separate build modules.
+
+- Pure graph operations own geometry, layout, hit testing, membership, selection and typed gesture transitions. They must work without Breed, Compose, IntelliJ, a filesystem or a running process.
+- Compose renders the projection and forwards input. Accept replaceable node content, labels and styling. Keep role semantics, manifest interpretation, permissions and event projection in Breed. Host adapters own dispatch, lifecycle, persistence and callbacks.
+- Preserve ToolKit Evolution and Flow for transitions. Evaluate Storage over the existing observable state, lawful lenses for independent slices and a Store with a typed dispatcher. Keep coupled invariants in one transition. Use Action for request/result interactions where it simplifies the boundary. Do not send pointer samples through the IDE. Check the actual pinned APIs and packaging before adoption.
+- Demonstrate reuse with a second, non-mission fixture using the same renderer and gestures without a Breed-specific branch. Verify that focused changes preserve unrelated state, cancelled edits emit no writes and late replies cannot update a disposed host. Compare the dependencies and code a reader must inspect for one new interaction against the current preview. Record extra plumbing as a cost.
+
+These are design and verification requirements. Publishing, ToolKit changes and new plugin dependencies remain separate decisions.
