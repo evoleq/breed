@@ -101,3 +101,32 @@ Renaming or deleting existing groups, empty-group creation, nesting, frame resiz
 ## Group action label refinement
 
 The selection-menu action is labeled “Gruppe hinzufügen”; its name-editor confirmation is “Hinzufügen”. This renames the existing contextual action and preserves its validation, membership transfer and persistence semantics.
+
+## Graph interaction contract
+
+Owner refinement, 2026-12-24. This updates earlier menu proposals. Keep the existing Compose prototype, saved layout, group movement, fixed boundaries, detachment, area selection, keyboard access and UI 003 inspection cards. The following rounds describe target behavior. Each needs its own visual decision under the existing refinement process. Record any additional budget before starting it.
+
+Left click acts on the target, usually by dragging. Right click opens its contextual editing menu. No persistent tool selection is required. Distinguish nodes, groups, edges, labels and background when resolving a gesture.
+
+### UI 004.a · Membership from either end
+
+- On a node, offer “Einer Gruppe zuordnen” with a new-group entry and existing groups. Keep explicit detachment.
+- On a group, offer “Knoten hinzufügen” with eligible existing nodes. Both menus request the same typed membership change.
+- Compare both paths for the same pair. Require the same result after reload. Cancellation or failed storage preserves the prior layout. Decide placement when a node cannot fit the fixed frame before implementing reassignment.
+
+### UI 004.b · Directed connections
+
+Right drag from a node or group previews a directed connection. Drop on a different node or group to connect in the draft. A group is itself an endpoint. Its members acquire no implied edges. Dropping on background discards the preview. Starting on a label does nothing. Starting on background retains the existing selection rectangle and group menu on release. Decide edge-origin drags and label drop targeting separately. Verify that a drag never also opens the click menu and that cancellation leaves no edge.
+
+### UI 004.c · Contextual editing
+
+Offer an edit dialog on every target, including background. Offer deletion options for each target except background. Background also offers “Knoten hinzufügen” to create a node. Distinguish this from adding an existing member to a group. Preview what deleting a group or a connected node would affect. Decide deletion and storage semantics before enabling changes. Limit comparisons to synthetic drafts. No gesture may remove a runtime component or alter mission history.
+
+### Integration with the process
+
+Carry these constraints into the [follow-up rounds](breed-lab-roadmap.md#graph-refinements-within-the-existing-sequence). They do not expand the current read-only production scope.
+
+- Preserve distinct identities for definition, run, revision, component, role, agent and event. Project typed steps, flows, responsibility, state transitions and effect boundaries from the available evidence. Distinguish possible paths from observed handoffs. A draft edge never proves execution.
+- For a question, show who asked whom and when, whose answer is pending and which event supports the display. Reuse the existing card for details and return to the same selection. A replay before the answer must reveal no later result. Missing evidence stays unknown.
+- Keep process actions separate from layout and configuration commands in the same context menu. Only Breed may authorize and execute a command. Recheck target, revision and permissions at submission. A stale approval must leave the graph unchanged until refresh. Show completion only on authoritative evidence. Replay offers no execution.
+- The editor must identify the applicable CSA Coding Manifest revision and expose relevant guidance at the affected element. Distinguish executable constraints from human review guidance. When a rule cannot be resolved, report the gap. Never turn prose into implicit runtime permissions. Keep validation and projection pure, with separate owners for persistence and execution.

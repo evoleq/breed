@@ -23,7 +23,7 @@ Numbers identify development missions and their original intended outcomes. The 
 | [005 · Local missions](https://github.com/evoleq/breed/issues/23) | Project persisted local runs onto the same graph. | Read-only historical replay first, then a separately authorized active pilot with refresh and reconnect. | Original run `HALTED`; completion 005.1 `DONE` on `b6389f4`; integrated via #32. |
 | [UI 001 · Follow a mission](breed-lab-ui-001.md) | Keep the service graph visible, select a source and follow its conversation at a chosen revision. | Stable controls, accessible graph, synchronized history and authorized read-only replay on 001–004. | First slice merged via #33. |
 | [UI 002 · Component previews](breed-lab-ui-002.md) | Iterate with the owner on a real Compose component using safe example data. | Compare two small edits in a running preview and check fidelity in IDEA. | Accepted through UI 002.1 with two documented historical exceptions. |
-| [UI 003 · Visual foundations](breed-lab-ui-003.md) | Establish a first vocabulary for spacing, type, contrast, roles, status and interaction. | Try narrow and wide layouts in both themes with text cues independent of color. | DONE on 6208c69. Owner visual acceptance, independent review and CI passed. Merge pending. Provisional until exercised in UI 004 and 005. |
+| [UI 003 · Visual foundations](breed-lab-ui-003.md) | Establish a first vocabulary for spacing, type, contrast, roles, status and interaction. | Try narrow and wide layouts in both themes with text cues independent of color. | DONE on 6208c69. Owner visual acceptance, independent review and CI passed. Merged through [PR #36](https://github.com/evoleq/breed/pull/36) at `87bc7e0`. Provisional until exercised in UI 004 and 005. |
 | [UI 004 · Process graph refinement](breed-lab-ui-004.md) | Design service nodes, directed edges, selection and inspection on the accepted UI 003 foundation. | Small matched Compose comparisons with human refinement gates, then isolated IDEA integration. | Scope corrected by owner. Conversation redesign superseded and archived. |
 | UI 005 · Follow-up scope | Extend the accepted foundation after graph refinement. | Owner selects the next bounded slice. | Previous graph assignment moved to UI 004 by owner correction. |
 | UI 006 · IDE workflow | Pick a known mission or type a source. Keep working when focus changes. | Check dock settings, focus transfer and demo lifetime in IDEA. | Proposed. Diagnose collapse before changing lifecycle. |
@@ -36,7 +36,22 @@ Numbers identify development missions and their original intended outcomes. The 
 
 Bring one small rendered change to each design discussion. Record the owner's decision and compare the next version under the same conditions. UI 003 supplies starting values. UI 004 and 005 can change them substantially. Document what stayed local, which other views needed repair and whether a shared rule earned its cost. Keep a view-specific exception local until a second example warrants sharing.
 
-In UI 004 distinguish state, actor, addressee, time, content and available action. Connect replies only on evidence. Preserve long messages on demand and distinguish historical inspection from a live decision. In UI 005 check the same story from a selected node or edge. Keep Breed authoritative throughout.
+Use the accepted UI 003 conversation cards for actor, addressee, time, content and available action. Connect replies only on evidence. UI 004 links graph selection to inspection. UI 005 can follow the same story across revisions.
+
+### Graph refinements within the existing sequence
+
+Lettered rounds are proposals for separate human decisions within their parent missions. They preserve previous gates, budgets and evidence. No round starts by being listed here.
+
+| Parent and proposed round | Smallest comparison or check |
+| --- | --- |
+| [UI 004.a–c · Graph interaction](breed-lab-ui-004.md#graph-interaction-contract) | Compare membership menus, then connection gestures, then draft editing in the Compose gallery. Preserve the existing layout and inspection paths. |
+| UI 005.a · Runtime projection | Follow one handoff from sender to recipient to the existing card and back. Compare live, historical and missing evidence for the same graph. |
+| UI 005.b · Human action | Compare an actionable gate with stale, unauthorized and replay views. Start with a synthetic preview. Connecting an actual approval, reply or intervention requires separate authorization. |
+| 006.a · Process semantics | Give the shared model stable references for the applicable Coding Manifest, typed steps, flows, effects and invariants. Test agreement between definition, event and projection. |
+| 008.a · Manifest-aware editing | Apply the same validated rules to a visual draft and its 007 Gradle counterpart. Explain one violation at the affected element and show the change before saving. |
+| 008.b · Bulk editing and exchange | Compare multi-edit, copy/paste and selection export/import on a draft. Preview identity conflicts, external links and the scope of undo before applying changes. |
+
+UI 006 retains mission selection and IDE focus work. Process missions 006–009 retain their own sequence. Groups are special nodes with explicit membership and their own incident edges. Membership implies neither routing nor execution. An encapsulated subgraph behind a node is a separate SystemTools idea. No group gesture creates one.
 
 ## Historical starting point for 004
 
