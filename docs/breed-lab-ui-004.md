@@ -159,3 +159,12 @@ Acceptance examples for the proposed architecture round: load one graph with two
 An edge has a geometric skeleton composed of Tail (source attachment), Body (routed path) and Tip (target attachment). The frontend can style each part independently. A visible arrowhead is one possible rendering of the Tip.
 
 Proposed label contract: the edge owns zero or more labels. The Body provides their geometric anchors. Store each label's placement by stable identity in the view layout, independently of its text. For example, a relative distance along the path and a perpendicular offset keep a label near the same fraction of the route after rerouting. Verify that changing the route preserves label identity and content, and editing text preserves the saved anchor. Define a fallback for a zero-length path before implementing placement.
+
+### Geometry extension checks for the skeleton
+
+Keep Tail, Body and Tip as the interaction vocabulary. Separate endpoint attachment, path shape and marker appearance. Treat the following as design checks for future tools, outside current implementation scope.
+
+- Preserve the user's layout intent separately from the resolved path. A node reference identifies the endpoint. A boundary anchor specifies where to attach in local coordinates. An arrival rule can select a free tangent or the inward normal. A normal constraint fixes direction while leaving handle length independent. Switching to a free angle must be explicit.
+- Derive the path from measured outlines and layout intent in one pure operation. Have the renderer, hit testing, marker orientation and label placement consume that same result. Distinguish edge parts in hit results while retaining the owning edge ID. Keep temporary handles and sampled paths out of persisted intent.
+- Check the design by moving and resizing an ellipse, sliding a tip around its outline, then approaching a rectangle corner. Preserve attachment and the selected rule. Specify the side at a corner or report ambiguity. A zero-length handle supplies no tangent. Keep curve parameter derivatives separate from animation speed and normalized path length.
+- Compare a straight segment with one cubic segment before generalizing. Preserve the current polyline as a valid path. Avoid a general constraint solver until a concrete interaction requires it.
