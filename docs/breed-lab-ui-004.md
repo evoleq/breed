@@ -141,3 +141,15 @@ Design each graph refinement for later reuse as an Evoleq/ToolKit module. Keep t
 - Demonstrate reuse with a second, non-mission fixture using the same renderer and gestures without a Breed-specific branch. Verify that focused changes preserve unrelated state, cancelled edits emit no writes and late replies cannot update a disposed host. Compare the dependencies and code a reader must inspect for one new interaction against the current preview. Record extra plumbing as a cost.
 
 These are design and verification requirements. Publishing, ToolKit changes and new plugin dependencies remain separate decisions.
+
+### Recursive graph and independent layout
+
+Owner clarification, 2026-12-24. Apply this to the extraction requirement and the interaction rounds above.
+
+- A graph can contain child graphs recursively alongside nodes, groups and edges. Each label belongs to exactly one edge and remains individually selectable and editable. A graph may expose its labels through its edges. A node caption is node content. Groups remain special nodes. Membership never creates a child graph or an implicit connection.
+- Background means the surface of the displayed graph. Resolve gestures in that graph's coordinate space. Opening a child changes the target of background editing, node creation and area selection. Returning to the parent must preserve its layout.
+- Allow the frontend to supply layout and content rendering independently for graphs, nodes, edges, labels and groups. Measure rendered bounds through an explicit input to geometry. Routing and hit testing need no access to domain payloads. A content change may trigger measurement without silently overwriting manual layout.
+- Persist geometry separately from topology and content. Join by stable graph and element identities scoped to the layout view. Positions, sizes, routes and label anchors can vary by view. Titles, memberships, endpoints, label ownership and domain payloads stay outside geometry. Keep visual-only grouping metadata separate from runtime semantics.
+- The prototype's GraphLayout schema 4 still bundles positions and frames with memberships and group titles. Plan a lossless compatibility path for existing layouts before changing the writer. No schema change is made here.
+
+Acceptance examples for the proposed architecture round: load one graph with two layouts, edit an edge label without rewriting either geometry document, then move its anchor in one view without changing content or the other view. Use identical local node IDs in parent and child. Creating a node on the child background must leave the parent untouched. Verify legacy group titles and membership survive migration. Cross-graph connections and inline child rendering remain open design choices.

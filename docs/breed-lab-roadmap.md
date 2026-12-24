@@ -51,7 +51,7 @@ Lettered rounds are proposals for separate human decisions within their parent m
 | 008.a · Manifest-aware editing | Apply the same validated rules to a visual draft and its 007 Gradle counterpart. Explain one violation at the affected element and show the change before saving. |
 | 008.b · Bulk editing and exchange | Compare multi-edit, copy/paste and selection export/import on a draft. Preview identity conflicts, external links and the scope of undo before applying changes. |
 
-UI 006 retains mission selection and IDE focus work. Process missions 006–009 retain their own sequence. Groups are special nodes with explicit membership and their own incident edges. Membership implies neither routing nor execution. An encapsulated subgraph behind a node is a separate SystemTools idea. No group gesture creates one.
+UI 006 retains mission selection and IDE focus work. Process missions 006–009 retain their own sequence. The [recursive graph contract](breed-lab-ui-004.md#recursive-graph-and-independent-layout) separates persisted geometry from content. Graphs can contain graphs directly. Each edge owns its labels. Groups are special nodes with explicit membership and their own incident edges. Membership implies neither routing nor execution. An encapsulated subgraph behind a node is a separate SystemTools idea. No group gesture creates one.
 
 ## Historical starting point for 004
 
