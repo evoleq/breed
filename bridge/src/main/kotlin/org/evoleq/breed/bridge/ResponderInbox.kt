@@ -2,7 +2,9 @@ package org.evoleq.breed.bridge
 
 import java.io.IOException
 import java.net.ServerSocket
+import java.net.SocketException
 import java.time.Clock
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -37,7 +39,11 @@ internal class AuthenticatedResponder(
 
     private fun expireAfter(seconds: Long) {
         deadline?.cancel(false)
-        deadline = timers?.schedule({ socket.close() }, seconds, TimeUnit.SECONDS)
+        try {
+            deadline = timers?.schedule({ socket.close() }, seconds, TimeUnit.SECONDS)
+        } catch (_: RejectedExecutionException) {
+            throw SocketException("Gateway stopping")
+        }
     }
 
     override fun close() {

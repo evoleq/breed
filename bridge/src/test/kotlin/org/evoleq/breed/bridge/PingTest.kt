@@ -141,7 +141,8 @@ fun main() {
     val endpoints = listOf(
         service::oneCallerCannotSupplyAnInvalidOrAmbiguousToken,
         service::authorizedPingUsesExactlyOneAuthenticatedConnection,
-        service::rejectedPeerCannotReplaceWaitingClient
+        service::rejectedPeerCannotReplaceWaitingClient,
+        service::stopBreaksTheIdleReadAndPreventsReconnect
     )
     runScenarios(endpoints)
     println("${protocol.size + connections.size + endpoints.size} bridge scenarios passed")

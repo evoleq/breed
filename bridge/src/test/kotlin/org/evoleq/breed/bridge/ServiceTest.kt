@@ -49,16 +49,31 @@ internal class ServiceTest {
         accepted(client.get(8, TimeUnit.SECONDS))
     }
 
+    fun stopBreaksTheIdleReadAndPreventsReconnect() = withGateway { gateway ->
+        val client = OutboundClient(identities.second, net.target, SNIHostName("localhost"), gateway.clientPort, net.clock)
+        val loop = FutureTask { client.run() }
+        client.use {
+            thread(isDaemon = true) { loop.run() }
+            awaitClient(gateway, loop)
+        }
+        loop.get(3, TimeUnit.SECONDS)
+        rejected(client.connectOnce(), PingFailure.REVOKED)
+    }
+
     private fun connect(gateway: GatewayHost): FutureTask<PingResult<PingReply>> {
         val task = FutureTask {
             OutboundClient(identities.second, net.target, SNIHostName("localhost"), gateway.clientPort, net.clock)
                 .use { it.connectOnce() }
         }
         thread(isDaemon = true) { task.run() }
+        awaitClient(gateway, task)
+        return task
+    }
+
+    private fun awaitClient(gateway: GatewayHost, task: FutureTask<*>) {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
         while (!gateway.ready() && !task.isDone && System.nanoTime() < end) Thread.sleep(10)
         check(gateway.ready()) { "No authenticated responder" }
-        return task
     }
 
     private fun withGateway(scenario: (GatewayHost) -> Unit) {

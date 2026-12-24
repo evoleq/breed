@@ -21,9 +21,18 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 "${compose[@]}" --profile probe config --quiet
+# Validate the two operator templates without joining a network or starting either stack.
+(
+    export BRIDGE_IMAGE="$BRIDGE_TEST_IMAGE" BRIDGE_TARGET=demo-client
+    export BRIDGE_CLIENT_NAME=gateway.test BRIDGE_HTTP_NAME=site.test
+    export BRIDGE_TRUSTED_NETWORK=example-ingress BRIDGE_ENTRYPOINT=edge BRIDGE_RESOLVER=example
+    for role in gateway client; do
+        BRIDGE_CREDENTIALS="$BRIDGE_TEST_DIR/$role" docker compose --env-file /dev/null \
+            -p "$project-$role" -f "bridge/deploy/compose.$role.yaml" --profile ingress config --quiet
+    done
+)
 docker build --file bridge/deploy/Dockerfile --tag "$BRIDGE_TEST_IMAGE" .
 "${compose[@]}" --profile probe pull probe edge
-docker image inspect --format '{{index .RepoDigests 0}}' python:3.13-alpine traefik:v3.6.16
 
 make_test_identity() {
     local role=$1 peer=$2 purpose=$3

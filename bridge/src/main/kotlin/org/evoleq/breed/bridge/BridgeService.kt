@@ -6,6 +6,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -33,7 +34,9 @@ internal object BridgeService {
                     val host = SNIHostName(requireNotNull(System.getenv("BRIDGE_HOST")))
                     val port = (System.getenv("BRIDGE_PORT") ?: "443").toInt()
                     require(port in 1..65535)
-                    OutboundClient(identity, target, host, port, clock).use { it.run() }
+                    val client = OutboundClient(identity, target, host, port, clock)
+                    Runtime.getRuntime().addShutdownHook(Thread { client.close() })
+                    client.use { it.run() }
                 }
                 else -> error("Expected gateway or client")
             }
@@ -46,7 +49,6 @@ internal object BridgeService {
 
 private fun deadlines() = ScheduledThreadPoolExecutor(1).apply {
     removeOnCancelPolicy = true
-    setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
 }
 
 /** The host owns the listener, bounded HTTP execution, waiting connection and cancellation. */
@@ -92,6 +94,7 @@ internal class GatewayHost(
         inbox.close()
         http.stop(0)
         workers.shutdownNow()
+        // Retain already armed deadlines on a handshake or a claimed socket.
         timers.shutdown()
     }
 }
@@ -106,10 +109,12 @@ internal class OutboundClient(
 ) : AutoCloseable {
     private val endpoint = LocalEndpoint(ClientConfig(target), identity.local, identity.peer, clock.instant())
     private val timers = deadlines()
+    private val stopped = CountDownLatch(1)
+    private var active: Socket? = null
 
     fun run() {
         var backoff = 1L
-        while (!Thread.currentThread().isInterrupted) {
+        while (stopped.count != 0L && !Thread.currentThread().isInterrupted) {
             val started = System.nanoTime()
             val result = connectOnce()
             if (result is PingResult.Accepted) {
@@ -117,14 +122,19 @@ internal class OutboundClient(
                 continue
             }
             if (System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(30)) backoff = 1
-            Thread.sleep(backoff * 1_000)
+            if (stopped.await(backoff, TimeUnit.SECONDS)) return
             backoff = (backoff * 2).coerceAtMost(15)
         }
     }
 
     fun connectOnce(): PingResult<PingReply> = transport {
         Socket().use { raw ->
-            val alarm = timers.schedule({ raw.close() }, 65, TimeUnit.SECONDS)
+            val alarm = synchronized(this) {
+                if (stopped.count == 0L) return@transport PingResult.Rejected(PingFailure.REVOKED)
+                if (active != null) return@transport PingResult.Rejected(PingFailure.BUSY)
+                active = raw
+                timers.schedule({ raw.close() }, 65, TimeUnit.SECONDS)
+            }
             try {
                 raw.connect(InetSocketAddress(host.asciiName, port), 5_000)
                 val tls = identity.tls.socketFactory.createSocket(raw, host.asciiName, port, true) as SSLSocket
@@ -132,9 +142,17 @@ internal class OutboundClient(
                 answerOnce(endpoint, tls, clock, waitMillis = 55_000)
             } finally {
                 alarm.cancel(false)
+                synchronized(this) { active = null }
             }
         }
     }
 
-    override fun close() { timers.shutdownNow() }
+    override fun close() {
+        val socket = synchronized(this) {
+            stopped.countDown()
+            active
+        }
+        timers.shutdownNow()
+        socket?.close()
+    }
 }

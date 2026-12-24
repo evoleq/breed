@@ -7,6 +7,9 @@ The [desktop MCP adapter](desktop/README.md) keeps its separate stdio and
 raw TLS caller transport. The HTTP listener cannot accept a desktop TLS frame.
 There is no mission adapter or remote tool for files, Git, processes or configuration.
 
+Start with the [isolated Docker and Traefik trial](deploy/README.md).
+The test and the two operator templates have separate entry points.
+
 ## Follow one ping
 
 The reader is an operator or reviewer asking who can report a fresh answer.
@@ -113,7 +116,7 @@ Decoding is linear in the bounded frame length. Runtime cost of fresh TLS
 connections remains unmeasured. ToolKit [Flow](https://github.com/evoleq/toolkit/blob/801b9046a9741eb2a1fd45482453d9de2b69bc6a/toolkit-evolution/src/commonMain/kotlin/evoleq/toolkit/evolution/Flow.kt)
 describes transitions and [Store](https://github.com/evoleq/toolkit/blob/801b9046a9741eb2a1fd45482453d9de2b69bc6a/toolkit-store/src/commonMain/kotlin/evoleq/toolkit/store/Store.kt)
 pairs storage with dispatch. Neither supplies the atomic commit needed here.
-The [typed graph study](https://github.com/evoleq/toolkit/tree/7d3fd76be95196037e232e0add8650037bf57152/toolkit-serialization/src/commonTest/kotlin/evoleq/toolkit/serialization/graph/typed)
+The [typed graph study](https://github.com/evoleq/toolkit/tree/af08af04de0faf3d42a4336f300b17d2bdcb6ace/toolkit-serialization/src/commonTest/kotlin/evoleq/toolkit/serialization/graph/typed)
 is test-only. Revisit projections when multiple routes need inspection.
 Graph reachability grants no authority.
 
@@ -121,9 +124,9 @@ Graph reachability grants no authority.
 | --- | --- |
 | Stolen credentials or compromised caller | Operator trust provisioning, tested rotation and durable revocation, per-caller quotas and sanitized audit events. |
 | Compromised gateway or plugin | Independent local policy and stop control. A compromised gateway can fabricate caller-facing answers. No sensitive operations or authority from project text. |
-| Slow traffic and interruption | Five seconds per socket read and the challenge deadline do not bound total handshake, drip feeding, socket acquisition or writes. Add host-owned total deadlines, cancellation and overload controls. |
+| Slow traffic and interruption | The service image sets HTTP limits and socket timers. Verify scheduling, serial handshake contention, cancellation and overload behavior under realistic load. |
 | Host compromise | Independently review runtime isolation, outbound-only client connectivity, secret storage, routing and least privilege. |
 
-Loopback tests leave actual desktop installation, enrollment, remote
-connectivity and deployment unverified. Independent review and human
+Loopback and isolated container tests leave desktop installation, enrollment,
+remote connectivity and deployment unverified. Independent review and human
 approval remain open.
