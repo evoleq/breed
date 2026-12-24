@@ -1,6 +1,12 @@
 plugins { kotlin("jvm"); `java-library` }
 kotlin { jvmToolchain(21) }
 
+val stageBridgeRuntime by tasks.registering(Sync::class) {
+    into(layout.buildDirectory.dir("runtime"))
+    from(tasks.jar)
+    from(configurations.runtimeClasspath)
+}
+
 val smokeDir = layout.buildDirectory.dir("ping-smoke")
 val stagePingSmoke by tasks.registering(Sync::class) {
     into(smokeDir)

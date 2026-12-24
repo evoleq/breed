@@ -13,6 +13,16 @@ import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 
 /** Operator-provided leaf certificates. Private keys stay in the host's JSSE context. */
+internal class ResponderRoute(
+    val target: ClientId,
+    val gateway: X509Certificate,
+    val responder: X509Certificate,
+    at: Instant
+) {
+    val policy = ServerConfig(listOf(target))
+    init { validatePins(at, gateway, responder) }
+}
+
 internal class GatewayRoute(
     val target: ClientId,
     val gateway: X509Certificate,
@@ -20,7 +30,7 @@ internal class GatewayRoute(
     val responder: X509Certificate,
     at: Instant
 ) {
-    val policy = ServerConfig(listOf(target))
+    val channel = ResponderRoute(target, gateway, responder, at)
     init { validatePins(at, gateway, caller, responder) }
 }
 
@@ -48,6 +58,11 @@ internal fun SSLSocket.authenticate(
     if (outbound) sslParameters = sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
     else needClientAuth = true
     startHandshake()
+    checkIdentity(local, peer, clock)
+}
+
+/** Recheck validity when consuming a connection that was authenticated while idle. */
+internal fun SSLSocket.checkIdentity(local: X509Certificate, peer: X509Certificate, clock: Clock) {
     val established = session
     if (established.localCertificates?.firstOrNull() != local || established.peerCertificates.firstOrNull() != peer)
         throw SSLPeerUnverifiedException("Wrong connection identity")

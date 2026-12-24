@@ -137,7 +137,14 @@ fun main() {
         transport::concurrentCallIsBusyAndRevocationWinsBeforePublication
     )
     runScenarios(connections)
-    println("${protocol.size + connections.size} bridge scenarios passed")
+    val service = ServiceTest()
+    val endpoints = listOf(
+        service::oneCallerCannotSupplyAnInvalidOrAmbiguousToken,
+        service::authorizedPingUsesExactlyOneAuthenticatedConnection,
+        service::rejectedPeerCannotReplaceWaitingClient
+    )
+    runScenarios(endpoints)
+    println("${protocol.size + connections.size + endpoints.size} bridge scenarios passed")
 }
 
 private fun runScenarios(scenarios: List<kotlin.reflect.KFunction0<Unit>>) {

@@ -1,10 +1,11 @@
 # Breed Bridge · local ping experiment
 
-**Draft for review.** Only tests open a listener, on IPv4 loopback.
-The [desktop MCP adapter](desktop/README.md) runs over stdio. It answers a
-local ping or acts as a caller on an explicitly configured gateway route.
-There is no gateway daemon, public endpoint, deployment, mission adapter or
-remote tool for files, Git, processes or configuration. Breed keeps mission authority.
+**Draft for isolated testing.** [BridgeService](src/main/kotlin/org/evoleq/breed/bridge/BridgeService.kt)
+has two explicit modes. The gateway accepts an internal HTTP ping and a separate
+mutually authenticated responder connection. The client only dials out.
+The [desktop MCP adapter](desktop/README.md) keeps its separate stdio and
+raw TLS caller transport. The HTTP listener cannot accept a desktop TLS frame.
+There is no mission adapter or remote tool for files, Git, processes or configuration.
 
 ## Follow one ping
 
@@ -13,10 +14,14 @@ The reader is an operator or reviewer asking who can report a fresh answer.
 socket and a function that transfers one already connected client socket or
 returns null. Each operator-owned gateway serves one explicit route.
 
-1. Reserve the only slot. Authenticate the caller and read one bounded
-   [frame](src/main/kotlin/org/evoleq/breed/bridge/Frames.kt). Check the target before touching the client.
-2. Take the waiting outbound connection, or reject as offline. Authenticate
-   its responder against the certificate bound to this route. Only the
+1. The desktop path reserves the slot before authenticating the caller and reading one bounded
+   [frame](src/main/kotlin/org/evoleq/breed/bridge/Frames.kt). The service checks a single
+   [bearer credential and nonce](src/main/kotlin/org/evoleq/breed/bridge/PingHttp.kt)
+   before reserving the slot, with the target fixed at startup.
+2. Both adapters use PingRelay. Check the target, take one authenticated
+   connection or reject as offline, and recheck the pins and their validity.
+   The [service inbox](src/main/kotlin/org/evoleq/breed/bridge/ResponderInbox.kt)
+   authenticates before replacing a waiting connection. Only the
    gateway generates the challenge, using 32 random bytes from `SecureRandom`.
 3. [preparePing, answerPing and verifyPing](src/main/kotlin/org/evoleq/breed/bridge/Ping.kt) are pure.
    The client independently checks the gateway, local identity and time.
@@ -26,7 +31,7 @@ returns null. Each operator-owned gateway serves one explicit route.
 4. Commit by changing `PENDING` to `COMMITTED` atomically before writing a
    reply with the caller's original correlation value. A prior `revoke()`
    prevents this commit and all later calls. Revocation after commit cannot
-   retract a reply. Close both sockets on every path. The slot is released
+   retract a reply. Close the consumed connection on every path. The slot is released
    on failure or completion unless revoked.
 
 The live challenge exists in one call frame. Exactly one reply is read and
@@ -73,6 +78,9 @@ adopting this experimental version.
 - [Loopback fixture](src/test/kotlin/org/evoleq/breed/bridge/Loopback.kt) uses the JDK's keytool to generate
   short-lived synthetic identities. Only the tests run keytool. The fixture
   removes temporary key stores and uses no operator credentials.
+- [Service scenarios](src/test/kotlin/org/evoleq/breed/bridge/ServiceTest.kt) load throwaway
+  identities from disk. They exercise the HTTP boundary and outbound TLS client,
+  failed authentication, a wrong peer, one live answer and subsequent offline rejection.
 
 Run `gradle :bridge:check` with JDK 21. When Node is on PATH this includes
 the [desktop interop test](src/test/kotlin/org/evoleq/breed/bridge/DesktopInterop.kt).

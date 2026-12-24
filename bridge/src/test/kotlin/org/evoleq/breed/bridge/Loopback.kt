@@ -31,7 +31,7 @@ private class Identity(name: String) {
                 tool.toString(), "-genkeypair", "-alias", "test", "-storetype", "PKCS12",
                 "-keystore", store.toString(), "-storepass:env", "TEST_PASS",
                 "-keyalg", "EC", "-groupname", "secp256r1", "-dname", "CN=$name",
-                "-ext", "SAN=ip:127.0.0.1", "-validity", "1"
+                "-ext", "SAN=ip:127.0.0.1,dns:localhost", "-validity", "1"
             ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
             builder.environment().apply { clear(); put("TEST_PASS", password) }
             val process = builder.start()
@@ -50,6 +50,17 @@ private class Identity(name: String) {
             Files.deleteIfExists(store)
             Files.deleteIfExists(dir)
         }
+    }
+
+    fun mount(directory: Path, peer: X509Certificate) {
+        val password = UUID.randomUUID().toString()
+        val manager = keys.keyManagers.filterIsInstance<X509KeyManager>().single()
+        val store = KeyStore.getInstance("PKCS12")
+        store.load(null, null)
+        store.setKeyEntry("test", manager.getPrivateKey("test"), password.toCharArray(), arrayOf(certificate))
+        Files.newOutputStream(directory.resolve("identity.p12")).use { store.store(it, password.toCharArray()) }
+        Files.writeString(directory.resolve("password"), password)
+        Files.write(directory.resolve("peer.pem"), peer.encoded)
     }
 }
 
@@ -80,6 +91,19 @@ internal class Loopback {
     val target = ClientId("test-client")
     val route = GatewayRoute(target, server.certificate, caller.certificate, responder.certificate, clock.instant())
     val local = LocalEndpoint(ClientConfig(target), responder.certificate, server.certificate, clock.instant())
+
+    fun serviceIdentities(): Pair<BridgeIdentity, BridgeIdentity> {
+        val directory = Files.createTempDirectory("ping-service-")
+        return try {
+            server.mount(directory, responder.certificate)
+            val gateway = BridgeIdentity.load(directory)
+            responder.mount(directory, server.certificate)
+            gateway to BridgeIdentity.load(directory)
+        } finally {
+            listOf("identity.p12", "password", "peer.pem").forEach { Files.deleteIfExists(directory.resolve(it)) }
+            Files.deleteIfExists(directory)
+        }
+    }
 
     fun call(
         gateway: PingGateway,
