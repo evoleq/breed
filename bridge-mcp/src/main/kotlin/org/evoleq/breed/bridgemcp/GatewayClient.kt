@@ -5,9 +5,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 
@@ -19,9 +17,9 @@ class GatewayClient(
     suspend fun call(nonce: BridgeNonce): CallToolResult {
         return try {
             val response = client.post(url) {
-                contentType(ContentType.Text.Plain)
+                header("Content-Type", "text/plain")
                 header("Authorization", "Bearer $token")
-                setBody(nonce.value)
+                setBody(nonce.value.toByteArray(Charsets.US_ASCII))
             }
 
             val body = response.bodyAsText()
@@ -32,6 +30,10 @@ class GatewayClient(
                 HttpStatusCode.Unauthorized -> CallToolResult(
                     isError = true,
                     content = listOf(TextContent("bridge authorization rejected")),
+                )
+                HttpStatusCode.UnsupportedMediaType -> CallToolResult(
+                    isError = true,
+                    content = listOf(TextContent("bridge rejected the request content type")),
                 )
                 HttpStatusCode.ServiceUnavailable -> CallToolResult(
                     isError = true,
