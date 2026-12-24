@@ -2,6 +2,7 @@
 x-sandbox: &sandbox
   user: "65532:65532"
   read_only: true
+  init: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   pids_limit: 96

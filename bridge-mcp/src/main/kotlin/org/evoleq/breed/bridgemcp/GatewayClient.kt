@@ -1,0 +1,60 @@
+package org.evoleq.breed.bridgemcp
+
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+
+class GatewayClient(
+    private val client: HttpClient,
+    private val url: String,
+    private val token: String,
+) {
+    suspend fun call(nonce: BridgeNonce): CallToolResult {
+        return try {
+            val response = client.post(url) {
+                contentType(ContentType.Text.Plain)
+                header("Authorization", "Bearer $token")
+                setBody(nonce.value)
+            }
+
+            val body = response.bodyAsText()
+            when (response.status) {
+                HttpStatusCode.OK -> CallToolResult(
+                    content = listOf(TextContent(body)),
+                )
+                HttpStatusCode.Unauthorized -> CallToolResult(
+                    isError = true,
+                    content = listOf(TextContent("bridge authorization rejected")),
+                )
+                HttpStatusCode.ServiceUnavailable -> CallToolResult(
+                    isError = true,
+                    content = listOf(TextContent("bridge client is offline")),
+                )
+                HttpStatusCode.Conflict -> CallToolResult(
+                    isError = true,
+                    content = listOf(TextContent("bridge is busy")),
+                )
+                HttpStatusCode.GatewayTimeout -> CallToolResult(
+                    isError = true,
+                    content = listOf(TextContent("bridge timed out")),
+                )
+                else -> CallToolResult(
+                    isError = true,
+                    content = listOf(TextContent("bridge request failed with HTTP ${response.status.value}")),
+                )
+            }
+        } catch (_: Exception) {
+            CallToolResult(
+                isError = true,
+                content = listOf(TextContent("bridge request could not be completed")),
+            )
+        }
+    }
+}
