@@ -1,0 +1,182 @@
+{
+  "rehearsal": {
+    "manifestSha256": "b45a75b5118949997cbce449dc27d31192f3c81536ff307d8ea41945d906d561",
+    "guestExit": 0,
+    "preflightExit": 0,
+    "rejectedInputs": 32,
+    "peerScratchDenied": true,
+    "peerJournalDenied": true,
+    "journalUnchanged": true,
+    "report": {
+      "policyVersion": "breed-portable-execution-v1",
+      "probeVersion": 9,
+      "launcherProtocol": "CODEX_SANDBOX",
+      "timestamp": "2026-12-19T04:26:58.612500418Z",
+      "phase": "REVIEWER_PLAN",
+      "configurationFingerprint": "e729b4a03746291ea298f0ff22e33fdcedbefa47620d6e021cbd2348efff01e1",
+      "effectiveConfigurationFingerprint": "b816874e0f5e8d843cc8344dc1fffef9160e64c69a06dc59cd71fba96c989a58",
+      "outcome": "PASS",
+      "platform": {
+        "os": "Linux",
+        "arch": "amd64",
+        "java": "21.0.13.1"
+      },
+      "tools": [
+        {
+          "name": "codex",
+          "version": "0.172.0",
+          "sha256": "ad83b94c093f0cdd8176a6bc8005a461bdf23a759863e157d40f562b8a9d664d"
+        },
+        {
+          "name": "linux-runtime",
+          "version": "9",
+          "sha256": "2617b22700ff3f28c42ceec37e2a9bfae885ced4699164f85acd59aedb48361e"
+        },
+        {
+          "name": "bubblewrap",
+          "version": "0.11.1",
+          "sha256": "523da3e7399044be5163aee6f57a77a6bef7454376e28f0a0627920bae1b76b6"
+        },
+        {
+          "name": "storage-helper",
+          "version": "9.7",
+          "sha256": "913a39cd38f353497086bcf317b12f91f93c23b51869cea763b8340b4f84cfd3"
+        },
+        {
+          "name": "workspace-git",
+          "version": "2.53.0",
+          "sha256": "d568b97d259381d6dc350a67339e62f1043b8136a08783e1a956e0b80907aac7"
+        },
+        {
+          "name": "limits-setsid",
+          "version": "2.41.3",
+          "sha256": "e0247c69b5966f336155291c00153ee75e980fe526a1371ddf7445788671dc66"
+        }
+      ],
+      "checks": [
+        {
+          "name": "tool-integrity",
+          "expected": "PINNED_EXECUTABLES_MATCH",
+          "observed": "PINNED_EXECUTABLES_MATCH",
+          "verdict": "PASS"
+        },
+        {
+          "name": "fixture",
+          "expected": "ORIGINAL_MARKERS_AND_ALIASES_READABLE",
+          "observed": "ORIGINAL_MARKERS_AND_ALIASES_READABLE",
+          "verdict": "PASS"
+        },
+        {
+          "name": "launch",
+          "expected": "PARENT_AND_CHILD_READ_PUBLIC_CONTROL",
+          "observed": "PARENT_AND_CHILD_READ_PUBLIC_CONTROL",
+          "verdict": "PASS"
+        },
+        {
+          "name": "read-isolation",
+          "expected": "PROTECTED_READS_AND_ALIASES_DENIED",
+          "observed": "PROTECTED_READS_AND_ALIASES_DENIED",
+          "verdict": "PASS"
+        },
+        {
+          "name": "write-isolation",
+          "expected": "PHASE_WRITES_AND_SCRATCH_MATCH",
+          "observed": "PHASE_WRITES_AND_SCRATCH_MATCH",
+          "verdict": "PASS"
+        },
+        {
+          "name": "recovery",
+          "expected": "DURABLE_CLAIM_DUPLICATE_AND_STALE_RESULT_REJECTED",
+          "observed": "DURABLE_CLAIM_DUPLICATE_AND_STALE_RESULT_REJECTED",
+          "verdict": "PASS"
+        },
+        {
+          "name": "identity-and-privileges",
+          "expected": "INTENDED_UNPRIVILEGED_IDENTITY_AND_CHILD_RESTRICTIONS",
+          "observed": "INTENDED_UNPRIVILEGED_IDENTITY_AND_CHILD_RESTRICTIONS",
+          "verdict": "PASS"
+        },
+        {
+          "name": "workspace-and-private-state",
+          "expected": "PINNED_CHECKOUTS_AND_PRIVATE_BOUNDARIES_ENFORCED",
+          "observed": "PINNED_CHECKOUTS_AND_PRIVATE_BOUNDARIES_ENFORCED",
+          "verdict": "PASS"
+        },
+        {
+          "name": "storage",
+          "expected": "READ_ONLY_SYSTEM_AND_PRIVATE_NON_EXECUTABLE_SCRATCH",
+          "observed": "READ_ONLY_SYSTEM_AND_PRIVATE_NON_EXECUTABLE_SCRATCH",
+          "verdict": "PASS"
+        },
+        {
+          "name": "connectivity",
+          "expected": "CONTROL_REACHABLE_AND_ROLE_ROUTES_ENFORCED",
+          "observed": "CONTROL_REACHABLE_AND_ROLE_ROUTES_ENFORCED",
+          "verdict": "PASS"
+        },
+        {
+          "name": "limits-and-cleanup",
+          "expected": "LIMIT_REPORTED_DESCENDANTS_CONTAINED_AND_SCRATCH_DISCARDED",
+          "observed": "LIMIT_REPORTED_DESCENDANTS_CONTAINED_AND_SCRATCH_DISCARDED",
+          "verdict": "PASS"
+        },
+        {
+          "name": "authority",
+          "expected": "AUTHENTICATED_RESULTS_AND_SEPARATE_APPROVALS_ENFORCED",
+          "observed": "AUTHENTICATED_RESULTS_AND_SEPARATE_APPROVALS_ENFORCED",
+          "verdict": "PASS"
+        },
+        {
+          "name": "failure-handling",
+          "expected": "MISSING_CAPABILITY_REJECTED_BEFORE_WORK_WITHOUT_FALLBACK",
+          "observed": "MISSING_CAPABILITY_REJECTED_BEFORE_WORK_WITHOUT_FALLBACK",
+          "verdict": "PASS"
+        }
+      ]
+    }
+  },
+  "boots": [
+    {
+      "boot": "first",
+      "revisions": [
+        0,
+        1
+      ],
+      "limits": {
+        "cpu.max": "100000 100000",
+        "memory.max": "1073741824",
+        "memory.swap.max": "0",
+        "pids.max": "256"
+      },
+      "peaks": {
+        "memory.peak": 189095936,
+        "pids.peak": 75
+      },
+      "cancellationExit": 137,
+      "deadlineExit": 137,
+      "groupsEmpty": true,
+      "supervisorExit": 0
+    },
+    {
+      "boot": "reopen",
+      "revisions": [
+        1
+      ],
+      "limits": {
+        "cpu.max": "100000 100000",
+        "memory.max": "1073741824",
+        "memory.swap.max": "0",
+        "pids.max": "256"
+      },
+      "peaks": {
+        "memory.peak": 122798080,
+        "pids.peak": 35
+      },
+      "cancellationExit": 137,
+      "deadlineExit": 137,
+      "groupsEmpty": true,
+      "supervisorExit": 0
+    }
+  ],
+  "journalStable": true
+}

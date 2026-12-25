@@ -146,7 +146,8 @@ private fun subprocess() = withStore { dir ->
         "org.evoleq.breed.runner.RunnerTestKt", "worker"), dir, emptyMap(), codec,
         timeoutSeconds = 10, maxBytes = 8)
     val failure = runCatching { bounded.report(checkNotNull(initial().task())) }.exceptionOrNull()
-    check(failure is ProcessFailed && failure.message == "Process stdout exceeded 8 bytes")
+    check(failure is ProcessOutputLimitExceeded && failure.message == "Process stdout exceeded 8 bytes")
+    check(failure.channel == "stdout" && failure.maxBytes == 8)
     println("PASS subprocess")
 }
 

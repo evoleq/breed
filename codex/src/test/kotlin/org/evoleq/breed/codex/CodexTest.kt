@@ -4,6 +4,7 @@ import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
 import org.evoleq.breed.workflow.task
 import java.nio.file.Files
+import java.nio.file.Path
 
 private val owner = Participant("owner", Role.HUMAN)
 private val reviewer = Participant("reviewer", Role.REVIEWER)
@@ -28,9 +29,14 @@ private fun subprocessDispatch() {
             test "$1" = "--ask-for-approval"
             test "$2" = "never"
             test "$3" = "exec"
+            test -d "${'$'}TMPDIR"
+            printf '%s\n' "${'$'}TMPDIR" "${'$'}@" > invocation
+            /bin/mkdir "${'$'}TMPDIR/nested"
+            /bin/ln -s "${'$'}PWD" "${'$'}TMPDIR/nested/link"
+            if [ -f fail ]; then exit 13; fi
             while [ "$#" -gt 0 ]; do
                 case "$1" in
-                    --sandbox) test "$2" = "read-only" ;;
+                    --sandbox) exit 14 ;;
                     --model) test "$2" = "fixture-model" ;;
                     --output-schema) test -s "$2" ;;
                 esac
@@ -42,11 +48,27 @@ private fun subprocessDispatch() {
             JSONL
         """.trimIndent())
         check(executable.toFile().setExecutable(true))
-        val adapter = CodexEnvironment(executable, directory, emptyMap(), "fixture-model",
-            "Project reviewer instructions")
+        val invocations = mutableSetOf<Path>()
+        fun checkInvocation(write: Boolean, protected: Boolean = false) {
+            val lines = Files.readAllLines(directory.resolve("invocation"))
+            val scratch = Path.of(lines.first())
+            check(scratch.isAbsolute && invocations.add(scratch))
+            check(!Files.exists(scratch.parent) && Files.exists(executable))
+            val parent = if (write) ":workspace" else ":read-only"
+            check("permissions.breed.extends=\"$parent\"" in lines)
+            val rules = lines.single { it.startsWith("permissions.breed.filesystem=") }
+            check("\"$scratch\"=\"write\"" in rules)
+            check(("\":slash_tmp\"=\"read\"" in rules) == write)
+            if (protected) check("\"${directory.resolve("journal")}\"=\"deny\"" in rules)
+            val schema = Path.of(lines[lines.indexOf("--output-schema") + 1])
+            check(schema.parent == scratch.parent && !schema.startsWith(scratch))
+        }
+        val adapter = CodexEnvironment(executable, directory, mapOf("TMPDIR" to directory.toString()),
+            "fixture-model", "Project reviewer instructions", protectedPaths = listOf(directory.resolve("journal")))
         val runner = Runner(FileMissionStore(directory.resolve("journal"), initial),
             Herd(RunnerSpec("codex", reviewer, adapter)))
         check((runner.untilGate() as Tick.Gate).state.phase == Phase.INITIAL_GATE)
+        checkInvocation(write = false, protected = true)
         check(runner.output().notices.any { it.text == "Found the existing test" })
         val usage = runner.status().usage.last().report.requests.single()
         check(usage.inputTokens == 800L && usage.outputTokens == 50L && usage.totalTokens == null)
@@ -56,6 +78,28 @@ private fun subprocessDispatch() {
         val implementationTask = checkNotNull(initial.task()).copy(
             participant = implementor, phase = Phase.IMPLEMENT)
         check(handoverAdapter.report(implementationTask).command is Command.Propose)
+        checkInvocation(write = false)
+        check(adapter.report(implementationTask).command is Command.Propose)
+        checkInvocation(write = true, protected = true)
+        Files.createFile(directory.resolve("fail"))
+        check(runCatching { adapter.report(implementationTask) }.exceptionOrNull() is ProcessFailed)
+        checkInvocation(write = true, protected = true)
+    } finally {
+        directory.toFile().deleteRecursively()
+    }
+}
+
+private fun rejectUnsafeScratch() {
+    val directory = Files.createTempDirectory("breed-boundary-").toRealPath()
+    try {
+        val scratch = Files.createDirectory(directory.resolve("scratch"))
+        val alias = Files.createSymbolicLink(directory.resolve("alias"), scratch)
+        for (protected in listOf(scratch, directory, scratch.resolve("auth.json"), alias)) {
+            check(runCatching {
+                codexSandboxOptions(false, listOf(protected), scratch)
+            }.exceptionOrNull() is IllegalArgumentException)
+        }
+        check(runCatching { codexSandboxOptions(false, emptyList(), alias) }.isFailure)
     } finally {
         directory.toFile().deleteRecursively()
     }
@@ -103,6 +147,7 @@ private fun checksQuotaWithoutLaunchingAnAgent() {
 }
 
 fun main() {
+    rejectUnsafeScratch()
     checksQuotaWithoutLaunchingAnAgent()
     accountQuotaSnapshot()
     subprocessDispatch()

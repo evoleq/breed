@@ -25,3 +25,15 @@ jobs:
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: formalization-lean
+  mcp-compose:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/release/breed-mcp-alpha-1'
+    uses: ./.github/workflows/verify-mcp-compose.yml
+  publish-mcp:
+    if: github.event_name == 'push' && github.repository == 'evoleq/breed' && github.ref == 'refs/heads/release/breed-mcp-alpha-1'
+    needs: [kotlin, lean]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/verify-mcp-compose.yml
+    with:
+      image: ghcr.io/evoleq/breed:0.1.0-alpha.1

@@ -1,0 +1,13 @@
+{"testDouble": true, "case": "none", "invoked": false, "exitCode": 1, "at": "2026-12-18T16:52:59.154471+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"NOT_TESTED": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "verifier-hash-mismatch", "invoked": false, "exitCode": 1, "at": "2026-12-18T16:52:59.267812+00:00", "outcome": "BLOCKED", "builtInPassed": 0, "controls": {"NOT_TESTED": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "failed-launch", "invoked": false, "exitCode": 1, "at": "2026-12-18T16:52:59.440309+00:00", "outcome": "BLOCKED", "builtInPassed": 2, "controls": {"NOT_TESTED": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "partial", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:00.042786+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "unmeasured", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:00.640064+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 6, "PASS": 1}, "diagnostic": ""}
+{"testDouble": true, "case": "extra", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:01.227313+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "wrong-marker", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:01.833070+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "wrong-phase", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:02.422123+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "wrong-config", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:03.014223+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "bad-digest", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:03.609040+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "nonzero", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:04.192499+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "malformed", "invoked": true, "exitCode": 1, "at": "2026-12-18T16:53:04.784811+00:00", "outcome": "BLOCKED", "builtInPassed": 6, "controls": {"FAIL": 7}, "diagnostic": ""}
+{"testDouble": true, "case": "complete", "invoked": true, "exitCode": 0, "at": "2026-12-18T16:53:05.380957+00:00", "outcome": "PASS", "builtInPassed": 6, "controls": {"PASS": 7}, "diagnostic": ""}
