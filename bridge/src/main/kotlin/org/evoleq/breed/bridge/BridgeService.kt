@@ -62,6 +62,7 @@ internal class GatewayHost(
 ) : AutoCloseable {
     private val route = ResponderRoute(target, identity.local, identity.peer, clock.instant())
     private val relay = PingRelay(route, clock)
+    private val statusRelay = StatusRelay(route, clock)
     private val timers = deadlines()
     private val inbox = ResponderInbox(route, clock, timers)
     private val workers = Executors.newFixedThreadPool(4)
@@ -74,7 +75,7 @@ internal class GatewayHost(
             http.bind(httpAddress, 8)
             listener.bind(clientAddress, 8)
             http.executor = workers
-            http.createContext("/", PingHttp(token, target, relay, inbox::take))
+            http.createContext("/", PingHttp(token, target, relay, statusRelay, inbox::take))
             http.start()
         } catch (failure: Exception) {
             close()
@@ -139,7 +140,7 @@ internal class OutboundClient(
                 raw.connect(InetSocketAddress(host.asciiName, port), 5_000)
                 val tls = identity.tls.socketFactory.createSocket(raw, host.asciiName, port, true) as SSLSocket
                 tls.sslParameters = tls.sslParameters.apply { serverNames = listOf(host) }
-                answerOnce(endpoint, tls, clock, waitMillis = 55_000)
+                answerConnection(endpoint, tls, clock, waitMillis = 55_000)
             } finally {
                 alarm.cancel(false)
                 synchronized(this) { active = null }

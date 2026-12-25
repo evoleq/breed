@@ -83,16 +83,46 @@ internal class PingRelay(private val route: ResponderRoute, private val clock: C
 }
 
 /** The host dials out. A remote frame has no way to change the local policy. */
-internal fun answerOnce(
+internal fun answerConnection(
     endpoint: LocalEndpoint, socket: SSLSocket, clock: Clock, waitMillis: Int = 5_000
-): PingResult<PingReply> =
-    transport {
-        socket.use {
-            socket.authenticate(endpoint.identity, endpoint.gateway, outbound = true, clock)
-            socket.soTimeout = waitMillis
-            val request = socket.inputStream.readChallenge()
-            val result = answerPing(endpoint.config, request, clock.instant())
-            if (result is Accepted) socket.outputStream.writeReply(result.value)
-            result
+): PingResult<PingReply> = transport {
+    socket.use {
+        socket.authenticate(endpoint.identity, endpoint.gateway, outbound = true, clock)
+        socket.soTimeout = waitMillis
+        val fields = socket.inputStream.readFrameFields()
+        when (fields.firstOrNull()) {
+            "CHALLENGE/1" -> {
+                if (fields.size != 5) return@transport Rejected(INVALID_FRAME)
+                val request = try {
+                    PingRequest(ClientId(fields[1]), Nonce(fields[2]), java.time.Instant.parse(fields[3]), java.time.Instant.parse(fields[4]))
+                } catch (_: Exception) {
+                    return@transport Rejected(INVALID_FRAME)
+                }
+                val result = answerPing(endpoint.config, request, clock.instant())
+                if (result is Accepted) socket.outputStream.writeReply(result.value)
+                result
+            }
+            "STATUS/1" -> {
+                if (fields.size != 2) return@transport Rejected(INVALID_FRAME)
+                val target = try { ClientId(fields[1]) } catch (_: Exception) { return@transport Rejected(INVALID_FRAME) }
+                if (target != endpoint.config.client) return@transport Rejected(WRONG_CLIENT)
+                socket.outputStream.writeStatusReply(localWorkstationStatus(endpoint.config.client, clock.instant()))
+                Accepted(PingReply(endpoint.config.client, Nonce("status"), clock.instant()))
+            }
+            else -> Rejected(INVALID_FRAME)
         }
     }
+}
+
+internal fun answerOnce(
+    endpoint: LocalEndpoint, socket: SSLSocket, clock: Clock, waitMillis: Int = 5_000
+): PingResult<PingReply> = transport {
+    socket.use {
+        socket.authenticate(endpoint.identity, endpoint.gateway, outbound = true, clock)
+        socket.soTimeout = waitMillis
+        val request = socket.inputStream.readChallenge()
+        val result = answerPing(endpoint.config, request, clock.instant())
+        if (result is Accepted) socket.outputStream.writeReply(result.value)
+        result
+    }
+}

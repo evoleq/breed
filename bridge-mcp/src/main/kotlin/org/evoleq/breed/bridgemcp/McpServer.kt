@@ -24,45 +24,34 @@ private val pingSchema = ToolSchema(
     required = listOf("nonce"),
 )
 
+private val emptySchema = ToolSchema(properties = buildJsonObject {}, required = emptyList())
+
 fun Application.configureMcpServer(gateway: GatewayClient) {
-    mcpStreamableHttp(path = "/mcp") {
-        createServer(gateway)
-    }
+    mcpStreamableHttp(path = "/mcp") { createServer(gateway) }
 }
 
-private fun createServer(gateway: GatewayClient): Server =
-    Server(
-        Implementation(
-            name = "evoleq-bridge",
-            version = "0.1.0",
-        ),
-        ServerOptions(
-            capabilities = ServerCapabilities(
-                tools = ServerCapabilities.Tools(listChanged = false),
-            ),
-        ),
-    ).also { server ->
-        server.addTool(
-            name = "bridge_ping",
-            description = "Ask the configured Evoleq Bridge client for a fresh UTC liveness observation.",
-            inputSchema = pingSchema,
-            toolAnnotations = ToolAnnotations(
-                readOnlyHint = true,
-                openWorldHint = false,
-            ),
-        ) { request ->
-            val rawNonce = request.arguments?.get("nonce")?.jsonPrimitive?.content
-                ?: return@addTool CallToolResult(
-                    isError = true,
-                    content = listOf(TextContent("nonce is required")),
-                )
-
-            when (val input = BridgePingInput.parse(rawNonce)) {
-                is BridgePingInput.Invalid -> CallToolResult(
-                    isError = true,
-                    content = listOf(TextContent(input.reason)),
-                )
-                is BridgePingInput.Valid -> gateway.call(input.nonce)
-            }
+private fun createServer(gateway: GatewayClient): Server = Server(
+    Implementation(name = "evoleq-bridge", version = "0.1.0"),
+    ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools(listChanged = false))),
+).also { server ->
+    server.addTool(
+        name = "bridge_ping",
+        description = "Ask the configured Evoleq Bridge client for a fresh UTC liveness observation.",
+        inputSchema = pingSchema,
+        toolAnnotations = ToolAnnotations(readOnlyHint = true, openWorldHint = false),
+    ) { request ->
+        val rawNonce = request.arguments?.get("nonce")?.jsonPrimitive?.content
+            ?: return@addTool CallToolResult(isError = true, content = listOf(TextContent("nonce is required")))
+        when (val input = BridgePingInput.parse(rawNonce)) {
+            is BridgePingInput.Invalid -> CallToolResult(isError = true, content = listOf(TextContent(input.reason)))
+            is BridgePingInput.Valid -> gateway.call(input.nonce)
         }
     }
+
+    server.addTool(
+        name = "workstation_status",
+        description = "Read the authenticated workstation's local runtime identity and JVM status.",
+        inputSchema = emptySchema,
+        toolAnnotations = ToolAnnotations(readOnlyHint = true, openWorldHint = false),
+    ) { gateway.status() }
+}

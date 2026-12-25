@@ -21,6 +21,7 @@ internal class PingHttp(
     private val token: PingToken,
     private val target: ClientId,
     private val relay: PingRelay,
+    private val statusRelay: StatusRelay,
     private val takeClient: () -> AuthenticatedResponder?
 ) : HttpHandler {
     override fun handle(exchange: HttpExchange) {
@@ -34,14 +35,15 @@ internal class PingHttp(
     private fun HttpExchange.handlePing() {
         responseHeaders.set("Cache-Control", "no-store")
         responseHeaders.set("Connection", "close")
-        if (requestURI.toString() != "/v1/ping") return reject(404)
-        if (requestMethod != "POST") {
-            responseHeaders.set("Allow", "POST")
-            return reject(405)
-        }
+        if (requestURI.toString() != "/v1/ping" && requestURI.toString() != "/v1/status") return reject(404)
         if (!token.accepts(requestHeaders["Authorization"])) {
             responseHeaders.set("WWW-Authenticate", "Bearer")
             return reject(401)
+        }
+        if (requestURI.toString() == "/v1/status") return handleStatus()
+        if (requestMethod != "POST") {
+            responseHeaders.set("Allow", "POST")
+            return reject(405)
         }
         if (requestHeaders["Content-Type"]?.singleOrNull() != "text/plain") return reject(415)
         val nonce = readNonce() ?: return reject(400)
@@ -55,6 +57,45 @@ internal class PingHttp(
             })
         }
     }
+
+    private fun HttpExchange.handleStatus() {
+        if (requestMethod != "GET") {
+            responseHeaders.set("Allow", "GET")
+            return reject(405)
+        }
+        val result = statusRelay.status(takeClient)
+        when (result) {
+            is PingResult.Accepted -> publishStatus(result.value)
+            is PingResult.Rejected -> if (responseCode == -1) reject(when (result.reason) {
+                PingFailure.BUSY -> 409
+                PingFailure.OFFLINE, PingFailure.REVOKED -> 503
+                PingFailure.TIMEOUT -> 504
+                else -> 502
+            })
+        }
+    }
+
+    private fun HttpExchange.publishStatus(status: WorkstationStatus) {
+        val json = """{"status":"ok","via":"bridge","client":"${status.client.value}","hostname":"${escapeJson(status.hostname)}","os":"${escapeJson(status.os)}","java":"${escapeJson(status.java)}","observedAt":"${status.observedAt}"}"""
+        val bytes = json.toByteArray()
+        responseHeaders.set("Content-Type", "application/json")
+        sendResponseHeaders(200, bytes.size.toLong())
+        responseBody.use { it.write(bytes) }
+    }
+
+    private fun escapeJson(value: String): String =
+        buildString(value.length) {
+            value.forEach {
+                when (it) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(it)
+                }
+            }
+        }
 
     private fun HttpExchange.readNonce(): Nonce? {
         if ("Transfer-Encoding" in requestHeaders || "Content-Encoding" in requestHeaders) return null
