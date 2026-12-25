@@ -19,6 +19,18 @@ This policy binds humans and agents planning, implementing and reviewing changes
 
 ## Inherited decisions and reuse
 
+### Presumption of Reuse
+
+An accepted implementation is the default wherever its verified contract applies. This rule binds planning, implementation and independent review, including changes of operator or model. The proposer of a replacement bears the burden of proof. A change of agent, module or source set alone does not justify a rewrite.
+
+- **Plan.** Pin the code and tests. Compare replacement with the smallest safe extraction or local adaptation. Show a concrete incompatibility or a material advantage and name the observation that could disprove it. Agree on the comparison at the existing gate.
+- **Implement.** Preserve functional composition and executable evidence. Check the same success and failure paths, including failure precedence and observable effects. Document changed guarantees, resource costs and migration work. Obtain the decision owner's approval before replacing an accepted implementation outside the agreed plan.
+- **Review.** Independently compare the diff to that baseline. Reject regressions in required invariants. With inconclusive evidence, prefer the smallest adequate adaptation. If safety or compatibility is unresolved, stop at the current gate and identify the missing evidence.
+
+Use the inventory below for this decision. A test prototype can establish behavior without establishing public API or platform compatibility.
+
+### Decision inventory
+
 Before planning a successor mission, the operator supplies both roles with a
 short, source-pinned inventory. Use the same factual baseline while preserving
 independent judgement. Check the previous owner decisions, implementation,

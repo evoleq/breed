@@ -91,14 +91,14 @@ if [[ ! -e "$config" ]]; then
   if [[ ! -e "$state_dir/implementor.md" ]]; then
     cat > "$state_dir/implementor.md" <<'PROMPT'
 Read and apply the mandatory Breed CSA policy in docs/csa-policy.md for planning, implementation and independent review. Follow the evidence and human decision rules for your role.
-Carry forward approved decisions. Map existing code and tests to the smallest required changes. Justify replacements and preserve behavior. Follow docs/operator-shift.md if control changes.
+Carry forward approved decisions. Map existing code and tests to the smallest required changes. Apply the Presumption of Reuse. Justify replacements against the smallest safe adaptation and preserve behavior. Follow docs/operator-shift.md if control changes.
 Develop a read-only managed worktree inventory for the local Breed pilot. Keep the scope inside Breed. Prepare the implementation plan, apply approved changes on the mission branch, and present representative source selections from the candidate commit. Preserve existing workspace contents.
 PROMPT
   fi
   if [[ ! -e "$state_dir/reviewer.md" ]]; then
     cat > "$state_dir/reviewer.md" <<'PROMPT'
 Read and apply the mandatory Breed CSA policy in docs/csa-policy.md for planning, implementation and independent review. Follow the evidence and human decision rules for your role.
-Independently verify inherited decisions and existing code before proposing changes. Challenge duplication and reopened decisions without new evidence. Follow docs/operator-shift.md if control changes.
+Independently verify inherited decisions and existing code before proposing changes. Apply the Presumption of Reuse. Compare proposed replacements with the smallest safe adaptation and challenge unsupported departures. Follow docs/operator-shift.md if control changes.
 Prepare an independent review plan for a read-only managed worktree inventory for the local Breed pilot. After the approved work is verified, inspect the candidate commit and its actual verification receipt. Present source selections that show the workflow, contracts, boundaries, tests and remaining tradeoffs.
 PROMPT
   fi

@@ -23,6 +23,11 @@ UTC. Do not publish completed records. Follow the [procedure](../operator-shift.
 | --- | --- | --- | --- |
 | | | | |
 
+For a proposed replacement, use the last column to record the smallest safe
+adaptation, the incompatibility or material gain, shared regression cases,
+decision owner and outcome. Link evidence under the
+[Presumption of Reuse](../csa-policy.md#presumption-of-reuse).
+
 ## Incoming operator readiness
 
 Include or link the [onboarding answers](agent-onboarding.md), role capability
