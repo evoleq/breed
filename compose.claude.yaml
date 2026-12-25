@@ -11,8 +11,6 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-      # Docker's default profile plus the calls bubblewrap needs to create its sandbox.
-      - seccomp=docker/claude-seccomp.json
     tmpfs:
       - /tmp:mode=1777,nosuid,nodev,noexec
       - /home/breed:mode=0700,uid=10001,gid=10001,nosuid,nodev,noexec

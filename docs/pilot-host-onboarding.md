@@ -1,7 +1,8 @@
-# Set up a host for the Claude pilot
+# Set up a host for the pilot
 
-Repeat these steps on every machine that runs pilot roles with Claude Code.
-Everything runs in containers. The host needs Git, Bash and Docker with
+Repeat these steps on every machine that runs pilot roles. The examples use
+Claude Code. [Codex](#use-codex) differs in a few settings. Everything runs in
+containers. The host needs Git, Bash and Docker with
 Compose. This guide sets up a machine. To bring an agent or operator into a
 mission, use [agent onboarding](agent-onboarding.md).
 
@@ -22,21 +23,35 @@ mission, use [agent onboarding](agent-onboarding.md).
 git clone https://github.com/evoleq/breed.git
 cd breed
 git checkout BREED_COMMIT
-bash scripts/check-claude-pilot.sh
 ```
 
-The check builds the image, runs synthetic handoffs and starts the sandbox. It
-needs no sign-in, calls no model and removes its own volumes. The first build
-downloads its dependencies.
+Linux hosts with AppArmor, such as Ubuntu and Debian, need one extra profile
+before roles can start their sandbox. Load it once per machine. Windows and
+macOS do not need it:
+
+```sh
+sudo install -m 644 docker/sandbox-apparmor /etc/apparmor.d/breed-sandbox
+sudo apparmor_parser -r /etc/apparmor.d/breed-sandbox
+```
+
+Then run the check:
+
+```sh
+bash scripts/check-pilot-host.sh
+```
+
+The check runs a synthetic mission with the real Claude Code and a simulated
+model, up to a commit from inside the sandbox. It needs no sign-in and removes
+its own volumes. The first run builds the image and downloads dependencies.
 
 | Result | Meaning |
 | --- | --- |
-| `PASS Claude container handoffs` | Planning and review can run here. |
-| `PASS implementation sandbox starts` | The host allows the sandbox that implementation turns need. |
-| `BLOCKED implementation sandbox` | Use `run-read-only` only. AppArmor or a user namespace restriction is the likely cause. Do not work around it with `privileged` or added capabilities. |
+| `PASS planning and review roles` | `run-read-only` works here. |
+| `PASS Claude implementation sandbox` | Implementation turns can edit and commit in their worktree. Git configuration, the journal, the sign-in and the network stayed blocked. |
+| `BLOCKED …` | Use `run-read-only` only. Check the AppArmor profile and user namespace restrictions first. Do not work around it with `privileged` or added capabilities. |
 
-The image contains the x64 build of Claude Code. The setup was tested on
-Windows with WSL2. ARM hosts are untested.
+Tested on Windows with WSL2 and, in CI, on Ubuntu 22.04 and 24.04 (x64) and
+Ubuntu 24.04 (ARM). Debian, macOS and hosts that enforce SELinux are untested.
 
 ## 2. Describe the mission
 
@@ -79,9 +94,12 @@ keep it for every later command:
 ```sh
 export BREED_PILOT_CONFIG="$HOME/breed-missions/example/pilot.properties"
 export BREED_PILOT_EXECUTION_DIR="$HOME/breed-missions/example"
-compose=(docker compose -p breed-example-01 -f compose.yaml -f compose.claude.yaml)
+compose=(docker compose -p breed-example-01 -f compose.yaml -f compose.claude.yaml -f compose.sandbox.yaml)
 "${compose[@]}" build pilot
 ```
+
+`compose.sandbox.yaml` lets the roles start their sandbox. Leave it out if the
+host check reported `BLOCKED`.
 
 In Git Bash on Windows, also run `export MSYS_NO_PATHCONV=1` and write both
 paths as `C:/Users/...`.
@@ -131,6 +149,15 @@ Verify the resulting commit outside the pilot.
 
 If a turn fails or hits the usage limit, its claim can stay open. Do not start
 it again blindly. Follow [runner recovery](runner.md).
+
+## Use Codex
+
+Use `compose.pilot.yaml` instead of `compose.claude.yaml` and set
+`BREED_PILOT_CODEX_EXECUTABLE` to a trusted Linux Codex executable. The host
+check then also tests the Codex sandbox. In `execution.properties`, set
+`codexExecutable` and a Codex model, and remove `provider` and
+`claudeExecutable`. Sign in with `--entrypoint /usr/local/bin/codex pilot login
+--device-auth`. See the [MCP guide](bees-n-drones-mcp.md#run-the-two-local-roles).
 
 ## Remove a host
 
