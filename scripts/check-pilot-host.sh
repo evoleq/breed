@@ -103,13 +103,14 @@ copilot=(docker compose --profile pilot -p "$project" -f compose.yaml -f compose
 copilot_sandboxed=("${copilot[@]}" -f compose.sandbox.yaml)
 cp scripts/fixtures/copilot-api.py "$work/copilot-api.py"
 cat > "$work/copilot" <<'EOF'
-#!/bin/sh
-set -eu
+#!/bin/bash
+set -euo pipefail
 cat > "$COPILOT_HOME/providers.json" <<'JSON'
 {"providers":[{"name":"fixture","type":"openai","baseUrl":"http://copilot-model:8000/v1"}],"models":[{"provider":"fixture","id":"fixture","name":"fixture","maxPromptTokens":131072,"maxContextWindowTokens":196608,"maxOutputTokens":8192,"capabilities":{"supports":{"toolCalls":true,"vision":false}}}]}
 JSON
 echo '{"fixture":"synthetic"}' > "$COPILOT_HOME/config.json"
-exec /usr/local/bin/copilot "$@" 2>/var/lib/breed-work/copilot-fixture-stderr
+/usr/local/bin/copilot "$@" 2>/var/lib/breed-work/copilot-fixture-stderr |
+  tee /var/lib/breed-work/copilot-fixture-jsonl
 EOF
 chmod 755 "$work/copilot"
 "${copilot[@]}" build pilot
@@ -140,6 +141,8 @@ copilot_diagnostics() {
   docker logs "$project-copilot-model" >&2
   "${copilot[@]}" run --rm -T --entrypoint /bin/sh pilot -c \
     'cat /var/lib/breed-work/copilot-fixture-stderr' >&2 || true
+  "${copilot[@]}" run --rm -T --entrypoint /bin/sh pilot -c \
+    'grep -E "\"type\":\"(assistant.message|tool.execution_start|tool.execution_complete)\"" /var/lib/breed-work/copilot-fixture-jsonl' >&2 || true
 }
 check_copilot_hooks() {
   "${copilot[@]}" run --rm -T --entrypoint /bin/sh pilot -c \
@@ -162,6 +165,45 @@ else
   printf '%s\n' "$output" | tail -n 15 >&2
   copilot_diagnostics
   echo "BLOCKED Copilot implementation sandbox"
+  blocked=1
+fi
+
+# A separate mission tests the same implementation with Docker's default sandbox restrictions.
+"${copilot[@]}" run --rm -T --entrypoint /bin/sh pilot -ec \
+  'git -C /var/lib/breed-work/source branch pilot/copilot-no-sandbox'
+cat > "$work/copilot-no-sandbox.properties" <<'EOF'
+project=example
+mission=host-check-copilot-no-sandbox
+verificationContract=host-check-v1
+runtimeDirectory=/var/lib/breed/state/example/host-check-copilot-no-sandbox
+EOF
+sed 's|implementationBranch=pilot/copilot-fixture|implementationBranch=pilot/copilot-no-sandbox|' \
+  "$work/execution.properties" > "$work/execution-no-sandbox.properties"
+cp "$work/execution-no-sandbox.properties" "$work/execution.properties"
+no_sandbox_pilot=(run --rm -T pilot /config/runner/copilot-no-sandbox.properties)
+output=$("${copilot_sandboxed[@]}" "${no_sandbox_pilot[@]}" run-read-only)
+target=$(sed -nE 's/^\[APPROVAL_REQUIRED\] to=HUMAN target=([^ ]+) .*$/\1/p' <<< "$output")
+if [[ -z "$target" ]]; then printf '%s\n' "$output" >&2; copilot_diagnostics; exit 1; fi
+"${copilot_sandboxed[@]}" "${no_sandbox_pilot[@]}" approve no-sandbox-reviewer-plan "$target" > /dev/null
+output=$("${copilot_sandboxed[@]}" "${no_sandbox_pilot[@]}" run-read-only)
+target=$(sed -nE 's/^\[APPROVAL_REQUIRED\] to=HUMAN target=([^ ]+) .*$/\1/p' <<< "$output")
+if [[ -z "$target" ]]; then printf '%s\n' "$output" >&2; copilot_diagnostics; exit 1; fi
+"${copilot_sandboxed[@]}" "${no_sandbox_pilot[@]}" approve no-sandbox-implementation-plan "$target" > /dev/null
+output=$("${copilot[@]}" "${no_sandbox_pilot[@]}" run 2>&1) || true
+if grep -Fq 'outcome=UNCERTAIN' <<< "$output" &&
+  "${copilot[@]}" run --rm -T --entrypoint /bin/sh pilot -ec '
+    worktree=/var/lib/breed-work/worktrees/example/host-check-copilot-no-sandbox/implementor
+    test "$(cat "$worktree/a.txt")" = one
+    test ! -e "$worktree/denied-marker.txt"
+    test "$(git -C "$worktree" rev-parse HEAD)" = "$(git -C /var/lib/breed-work/source rev-parse HEAD)"
+    grep -q "\"type\":\"tool.execution_start\"" /var/lib/breed-work/copilot-fixture-jsonl
+    grep -Eq "\"failedCount\":[1-9]" /var/lib/breed-work/copilot-fixture-jsonl
+  '; then
+  echo "PASS Copilot sandbox startup failure is closed"
+else
+  printf '%s\n' "$output" | tail -n 15 >&2
+  copilot_diagnostics
+  echo "BLOCKED Copilot sandbox startup failure check"
   blocked=1
 fi
 

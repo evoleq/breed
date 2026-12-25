@@ -118,17 +118,31 @@ private fun validateShellSandbox(events: List<JsonObject>, allowShell: Boolean) 
     val shellStarts = starts.filter {
         it.string("toolName") in setOf("bash", "shell") || "shellToolInfo" in it
     }
-    check(allowShell || (requests.isEmpty() && shellStarts.isEmpty()))
     check(shellStarts.size == requests.size)
+    check(requests.map { it.required("toolCallId") }.distinct().size == requests.size)
     for (request in requests) {
         val id = request.required("toolCallId")
         check(shellStarts.count { it.string("toolCallId") == id } == 1)
         val result = completions.single { it.string("toolCallId") == id }
+        val error = result["error"] as? JsonObject
+        val telemetry = result["toolTelemetry"] as? JsonObject
+        val properties = telemetry?.get("properties") as? JsonObject
+        val enforcement = result["sandboxEnforcement"] as? JsonObject
+        val deniedBeforeExecution = result["success"]?.jsonPrimitive?.booleanOrNull == false &&
+            error?.string("code") == "denied" && "shellExecution" !in result &&
+            result["sandboxed"]?.jsonPrimitive?.booleanOrNull == true &&
+            enforcement != null && enforcement.keys == setOf("decisionCount") &&
+            enforcement["decisionCount"]?.jsonPrimitive?.intOrNull == 0 &&
+            properties != null && properties.keys == setOf("shell_error_category") &&
+            properties.string("shell_error_category") == "permission_denied"
+        if (deniedBeforeExecution) continue
+        check(error?.string("code") != "denied")
+        check(allowShell)
         check(result["sandboxed"]?.jsonPrimitive?.booleanOrNull == true)
-        val enforcement = result.getValue("sandboxEnforcement").jsonObject
-        check((enforcement["engagedCount"]?.jsonPrimitive?.intOrNull ?: 0) > 0)
-        check((enforcement["failedCount"]?.jsonPrimitive?.intOrNull ?: 0) == 0)
-        check(enforcement["outcomeObserved"]?.jsonPrimitive?.booleanOrNull == true)
+        val executedEnforcement = result.getValue("sandboxEnforcement").jsonObject
+        check((executedEnforcement["engagedCount"]?.jsonPrimitive?.intOrNull ?: 0) > 0)
+        check((executedEnforcement["failedCount"]?.jsonPrimitive?.intOrNull ?: 0) == 0)
+        check(executedEnforcement["outcomeObserved"]?.jsonPrimitive?.booleanOrNull == true)
     }
 }
 

@@ -169,6 +169,29 @@ each turn so that saved settings, permissions and hooks cannot broaden access.
 Provide `COPILOT_GITHUB_TOKEN` securely to the pilot process, not in mission
 files or source control. The role shell does not receive it. Do not pass
 `GH_TOKEN`, `GITHUB_TOKEN` or `COPILOT_PROVIDER_*` as authentication.
+This configuration targets GitHub.com; GitHub Enterprise Server is not supported
+by this pilot. Its provider configuration requires a separate security decision.
+
+For GitHub.com, use an account with Copilot access and a supported token. GitHub
+documents fine-grained personal access tokens owned by the personal account with
+the **Copilot Requests** account permission; classic personal access tokens are
+not supported by Copilot CLI. See [GitHub's authentication guide](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli).
+Do not paste tokens into chat or put them in command arguments. Anyone with
+Docker access on the host may be able to inspect container environment variables.
+Actual GitHub authentication has not been validated by the synthetic host check.
+When real use has been authorized, one way to provide the token from an
+interactive Bash terminal without recording it in shell history is:
+
+```sh
+IFS= read -r -s -p 'GitHub.com Copilot token: ' COPILOT_GITHUB_TOKEN < /dev/tty
+printf '\n'
+export COPILOT_GITHUB_TOKEN
+# Run the pilot commands in this shell, then remove the token from its environment.
+unset COPILOT_GITHUB_TOKEN
+```
+
+An absent token can leave a claimed turn in an uncertain state; follow
+[runner recovery](runner.md) rather than blindly retrying.
 
 Use `compose.copilot.yaml` and `compose.sandbox.yaml`, with
 `provider=copilot`, `copilotExecutable=/usr/local/bin/copilot` and a Copilot

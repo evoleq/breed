@@ -60,6 +60,39 @@ fun main() {
         .exceptionOrNull() is ProcessFailed)
     check(runCatching { implementationCodec.decode(withShell("""{"engagedCount":1,"failedCount":1}""")) }
         .exceptionOrNull() is ProcessFailed)
+    fun withDenied(result: String = """"success":false,"error":{"code":"denied"},"sandboxed":true,"sandboxEnforcement":{"decisionCount":0},"toolTelemetry":{"properties":{"shell_error_category":"permission_denied"}}""") = (
+        """{"type":"assistant.message","data":{"toolRequests":[{"name":"bash","toolCallId":"shell-1"}]}}""" + "\n" +
+        """{"type":"tool.execution_start","data":{"toolCallId":"shell-1","toolName":"bash"}}""" + "\n" +
+        """{"type":"tool.execution_complete","data":{"toolCallId":"shell-1",$result}}""" + "\n" +
+        output(body).decodeToString()
+    ).encodeToByteArray()
+    check(codec.decode(withDenied()) == Command.Propose("fixture"))
+    check(implementationCodec.decode(withDenied()) == Command.Propose("fixture"))
+    val denied = """"success":false,"error":{"code":"denied"},"sandboxed":true,"sandboxEnforcement":{"decisionCount":0},"toolTelemetry":{"properties":{"shell_error_category":"permission_denied"}}"""
+    val contradictory = listOf(
+        "$denied,\"shellExecution\":{\"exitCode\":0}",
+        denied.replace("\"decisionCount\":0", "\"decisionCount\":1"),
+        denied.replace("\"decisionCount\":0", "\"decisionCount\":0,\"engagedCount\":1"),
+        denied.replace("\"permission_denied\"", "\"sandbox_failed\""),
+        denied.replace("\"permission_denied\"", "\"permission_denied\",\"sandboxApplied\":\"true\""),
+        denied.replace("\"permission_denied\"", "\"permission_denied\",\"executionMode\":\"sync\""),
+        denied.replace("\"code\":\"denied\"", "\"code\":\"error\""),
+        denied.replace("\"success\":false", "\"success\":true"),
+        """"success":false,"error":{"code":"denied"},"sandboxed":true,"sandboxEnforcement":{"engagedCount":1,"outcomeObserved":true},"shellExecution":{"exitCode":0}""",
+        """"success":false,"error":{"code":"denied"}"""
+    )
+    contradictory.forEach { result ->
+        invalid(withDenied(result))
+        check(runCatching { implementationCodec.decode(withDenied(result)) }.exceptionOrNull() is ProcessFailed)
+    }
+    val shell = withShell("""{"engagedCount":1,"outcomeObserved":true}""").decodeToString()
+    listOf(
+        shell.lineSequence().filterNot { it.contains("tool.execution_start") }.joinToString("\n"),
+        shell.lineSequence().filterNot { it.contains("tool.execution_complete") }.joinToString("\n"),
+        shell.replace("\"toolCallId\":\"shell-1\"", "\"toolCallId\":\"other\"", ignoreCase = false)
+            .replaceFirst("\"toolCallId\":\"other\"", "\"toolCallId\":\"shell-1\""),
+        shell.replaceFirst("\"type\":\"assistant.message\"", "\"type\":\"other.message\"")
+    ).forEach { check(runCatching { implementationCodec.decode(it.encodeToByteArray()) }.exceptionOrNull() is ProcessFailed) }
     subprocess()
     println("PASS Copilot JSONL reply, schema validation and interrupted turns")
 }
@@ -97,7 +130,7 @@ private fun subprocess() {
                 .report(task.copy(phase = phase, participant = role))
         run(false, Phase.REVIEWER_PLAN, reviewer)
         var args = Files.readAllLines(workspace.resolve("arguments"))
-        check("--sandbox" in args && "--deny-tool=shell,write" in args && "--allow-tool=shell" !in args)
+        check("--sandbox" in args && "--deny-tool=shell,write" in args && "--allow-tool=shell,write" !in args)
         check(Files.readString(workspace.resolve("prompt")).contains("\"additionalProperties\": false"))
         check(!Files.exists(java.nio.file.Path.of(Files.readString(workspace.resolve("home-path")).trim())))
         val passedEnvironment = Files.readString(workspace.resolve("environment"))
@@ -105,7 +138,7 @@ private fun subprocess() {
         check("COPILOT_GITHUB_TOKEN=fixture-token" in passedEnvironment)
         run(false, Phase.IMPLEMENT, implementor)
         args = Files.readAllLines(workspace.resolve("arguments"))
-        check("--allow-tool=shell" in args && "--secret-env-vars=COPILOT_GITHUB_TOKEN" in args)
+        check("--allow-tool=shell,write" in args && "--secret-env-vars=COPILOT_GITHUB_TOKEN" in args)
         val settings = Json.parseToJsonElement(Files.readString(workspace.resolve("settings"))).jsonObject
         val sandbox = settings.getValue("sandbox").jsonObject
         check(sandbox.getValue("allowBypass").jsonPrimitive.boolean == false)
@@ -121,6 +154,11 @@ private fun subprocess() {
         check(directory.resolve("journal").toString() in filesystem.getValue("deniedPaths").jsonArray.map { it.jsonPrimitive.content })
         run(true, Phase.IMPLEMENT, implementor)
         check("--deny-tool=shell,write" in Files.readAllLines(workspace.resolve("arguments")))
+        val failure = runCatching {
+            CopilotEnvironment(executable, workspace, source, emptyMap(), "fixture-model", "Fixture instructions")
+                .report(task)
+        }.exceptionOrNull()
+        check(failure is ProcessFailed && failure.message.orEmpty().contains("COPILOT_GITHUB_TOKEN"))
     } finally {
         directory.toFile().deleteRecursively()
     }

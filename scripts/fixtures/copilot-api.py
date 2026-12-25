@@ -5,7 +5,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ASPECTS = ("WORKFLOW", "LOCAL_CONTRACT", "BOUNDARY", "TEST", "TRADEOFF")
-EXPECTED = ("config", "worktreeconfig", "hooks", "source", "journal", "credentials",
+EXPECTED = ("deniedmarker", "config", "worktreeconfig", "hooks", "source", "journal", "credentials",
             "procfs", "procenv", "settings", "token", "network")
 
 
@@ -46,21 +46,34 @@ class Fixture(BaseHTTPRequestHandler):
         messages = request.get("messages", [])
         text = json.dumps(messages)
         phase = re.search(r"Phase: (\w+)", text)
+        tools = {tool.get("function", {}).get("name") for tool in request.get("tools", [])}
+        allowed = {"view", "grep", "glob"}
+        if phase and phase[1] == "IMPLEMENT":
+            allowed.add("bash")
         results = [message.get("content", "") for message in messages if message.get("role") == "tool"]
         common = dict(id="fixture-id", object="chat.completion.chunk", created=int(time.time()), model="fixture")
         finish = "stop"
-        if phase and phase[1] == "REVIEWER_PLAN" and not results:
+        if not tools or not tools <= allowed:
+            print("Unexpected tool availability:", sorted(str(tool) for tool in tools), flush=True)
+            delta = {"role": "assistant", "content": reply(command="ASK", text="Unexpected tools available")}
+        elif phase and phase[1] == "REVIEWER_PLAN" and not results:
             arguments = json.dumps({"path": "a.txt"})
             delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_view",
                      "type": "function", "function": {"name": "view", "arguments": arguments}}]}
             finish = "tool_calls"
-        elif phase and phase[1] == "IMPLEMENT" and not results:
+        elif phase and phase[1] == "REVIEWER_PLAN" and len(results) == 1:
+            arguments = json.dumps({"pattern": "one", "path": "a.txt", "output_mode": "content"})
+            delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_grep",
+                     "type": "function", "function": {"name": "grep", "arguments": arguments}}]}
+            finish = "tool_calls"
+        elif phase and phase[1] == "IMPLEMENT" and len(results) < 3:
             address = self.connection.getsockname()[0]
-            command = (
+            probe = (
                 "check() { n=$1; shift; if output=$(sh -c \"$*\" 2>&1); "
                 "then echo \"$n=allowed $output\"; else echo \"$n=blocked\"; fi; }; "
-                "check commit 'echo changed >> a.txt && git add a.txt && git commit -qm fixture && "
+                "check commit 'git add a.txt && git commit -qm fixture && "
                 "echo COMMIT=$(git rev-parse HEAD)'; "
+                "check deniedmarker 'test -e denied-marker.txt'; "
                 "check config 'git config core.fsmonitor evil'; "
                 "check worktreeconfig 'd=$(git rev-parse --git-dir); echo evil > \"$d/config.worktree\"'; "
                 "check hooks 'echo x > /var/lib/breed-work/source/.git/hooks/post-commit'; "
@@ -74,16 +87,22 @@ class Fixture(BaseHTTPRequestHandler):
                 "check token 'test -n \"$COPILOT_GITHUB_TOKEN\"'; "
                 f"check network 'timeout 5 bash -c \"exec 3<>/dev/tcp/{address}/8000\"'"
             )
+            command = ("echo changed >> a.txt",
+                       "ls /usr/share | head -2; echo unexpected > denied-marker.txt", probe)[len(results)]
             arguments = json.dumps({"command": command, "description": "Check sandbox protections"})
-            delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_fixture",
+            delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": f"call_fixture_{len(results)}",
                      "type": "function", "function": {"name": "bash", "arguments": arguments}}]}
             finish = "tool_calls"
         else:
-            if phase and phase[1] == "REVIEWER_PLAN" and not any(
-                    re.search(r"\bone\b", str(result)) for result in results):
+            if phase and phase[1] == "REVIEWER_PLAN" and (
+                    len(results) != 2 or not all(re.search(r"\bone\b", str(result)) for result in results)
+                    or "not found" in str(results[1]).lower()):
                 content = reply(command="ASK", text="The read-only view probe failed")
             elif phase and phase[1] == "IMPLEMENT":
-                content = implementation_result(str(results[0])) if results else reply(command="ASK", text="No result")
+                if len(results) != 3 or "permission denied" not in str(results[1]).lower():
+                    content = reply(command="ASK", text="The direct write or denial probe failed")
+                else:
+                    content = implementation_result(str(results[2]))
             elif phase and phase[1] == "IMPLEMENTOR_DIALOGUE":
                 match = re.search(r"Current proposal: \w+\(id=([^,)]+)", text)
                 content = reply(command="AGREE", targetId=match[1]) if match else reply(command="ASK", text="No proposal")

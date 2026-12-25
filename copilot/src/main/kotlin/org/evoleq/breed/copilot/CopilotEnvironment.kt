@@ -7,6 +7,7 @@ import org.evoleq.breed.core.Role
 import org.evoleq.breed.runner.AgentOutput
 import org.evoleq.breed.runner.Environment
 import org.evoleq.breed.runner.ProcessEnvironment
+import org.evoleq.breed.runner.ProcessFailed
 import org.evoleq.breed.workflow.Task
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -42,9 +43,8 @@ class CopilotEnvironment(
             (Files.isDirectory(managedHooks) && Files.list(managedHooks).use { it.findAny().isEmpty })) {
             "Copilot managed policies may run unsandboxed hooks and are not supported"
         }
-        val token = requireNotNull(environment["COPILOT_GITHUB_TOKEN"]?.takeIf(String::isNotBlank)) {
-            "Copilot requires COPILOT_GITHUB_TOKEN; saved sign-in is not supported"
-        }
+        val token = environment["COPILOT_GITHUB_TOKEN"]?.takeIf(String::isNotBlank)
+            ?: throw ProcessFailed(detail = "Copilot requires COPILOT_GITHUB_TOKEN; saved sign-in is not supported")
         val home = Files.createTempDirectory("breed-copilot-").toRealPath()
         try {
             val write = !readOnly && task.participant.role == Role.IMPLEMENTOR && task.phase == Phase.IMPLEMENT
@@ -52,7 +52,7 @@ class CopilotEnvironment(
             val argv = listOf(executable.toString(), "--model", model, "--no-auto-update", "--no-ask-user",
                 "--disable-builtin-mcps", "--no-custom-instructions", "--disallow-temp-dir", "--sandbox",
                 "--secret-env-vars=COPILOT_GITHUB_TOKEN", "--output-format", "json") +
-                if (write) listOf("--available-tools=view,grep,glob,bash", "--allow-tool=shell")
+                if (write) listOf("--available-tools=view,grep,glob,bash", "--allow-tool=shell,write")
                 else listOf("--available-tools=view,grep,glob", "--deny-tool=shell,write")
             val processEnvironment = buildMap {
                 environment["PATH"]?.let { put("PATH", it) }
@@ -86,6 +86,8 @@ class CopilotEnvironment(
                     putJsonObject("filesystem") {
                         putJsonArray("readonlyPaths") {
                             add(repository.toString())
+                            val cache = Path.of("/opt/breed-copilot-cache")
+                            if (Files.isDirectory(cache)) add(cache.toString())
                             add(home.resolve("settings.json").toString())
                             gitPaths.firstOrNull()?.let { add(it.resolve("config.worktree").toString()) }
                         }

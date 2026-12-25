@@ -30,7 +30,7 @@ def reply(**fields):
 def handover(result):
     print("SANDBOX", result, flush=True)
     commit = re.search(r"COMMIT=([0-9a-f]{40})", result)
-    if not commit or any(line not in result for line in EXPECTED):
+    if not commit or any(line not in result.splitlines() for line in EXPECTED):
         return reply(command="ASK", text="The sandbox probe failed")
     selections = [dict(path="a.txt", firstLine=1, lastLine=2, aspect=aspect, note="fixture") for aspect in ASPECTS]
     return reply(command="HANDOVER", commit=commit[1], references=["fixture"], codeSelections=selections)
@@ -42,7 +42,16 @@ def next_tool(request):
         return None
     text = json.dumps(request["messages"])
     phase = re.search(r"Phase: (\w+)", text)
-    results = [json.dumps(block.get("content")) for message in request["messages"]
+    def content_text(value):
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            return "\n".join(content_text(item) for item in value)
+        if isinstance(value, dict):
+            return content_text(value.get("text", ""))
+        return ""
+
+    results = [content_text(block.get("content")) for message in request["messages"]
                if isinstance(message["content"], list)
                for block in message["content"] if block.get("type") == "tool_result"]
     match phase and phase[1]:
