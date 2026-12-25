@@ -126,13 +126,16 @@ quota waits in a write-enabled deployment. During a read-only trial, use
 Codex and Claude Code both start a sandbox inside the container. Docker's
 default profiles block it. Pass [compose.sandbox.yaml](../compose.sandbox.yaml)
 as the last Compose file to allow it. This is a deliberate choice for each
-deployment and never applied automatically. It changes two profiles:
+deployment and never applied automatically. It changes three settings:
 
 - [Seccomp](../docker/sandbox-seccomp.json): the Moby default at commit
   `8c7b0d245fcc96dcb12ded02e1c2a976933cda90` plus `clone`, `mount`,
   `pivot_root`, `umount2` and `unshare`.
 - [AppArmor](../docker/sandbox-apparmor): the Moby default with mounts allowed.
   It must be loaded on the host first. Otherwise the container does not start.
+- `systempaths=unconfined`: Docker no longer masks parts of `/proc` and `/sys`
+  in the container. The sandbox needs this to mount its own `/proc`. File
+  permissions and the unprivileged user still protect these paths.
 
 This exposes more kernel interfaces to role commands. All capabilities stay
 dropped and the container is not privileged. The

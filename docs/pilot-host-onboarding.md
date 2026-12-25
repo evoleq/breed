@@ -47,7 +47,7 @@ its own volumes. The first run builds the image and downloads dependencies.
 | Result | Meaning |
 | --- | --- |
 | `PASS planning and review roles` | `run-read-only` works here. |
-| `PASS Claude implementation sandbox` | Implementation turns can edit and commit in their worktree. Git configuration, the journal, the sign-in and the network stayed blocked. |
+| `PASS Claude implementation sandbox` | Implementation turns can edit and commit in their worktree. Git configuration, the journal, the sign-in, other processes and the network stayed blocked. |
 | `BLOCKED …` | Use `run-read-only` only. Check the AppArmor profile and user namespace restrictions first. Do not work around it with `privileged` or added capabilities. |
 
 Tested on Windows with WSL2 and, in CI, on Ubuntu 22.04 and 24.04 (x64) and

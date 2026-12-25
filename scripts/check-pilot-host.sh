@@ -103,9 +103,10 @@ if [[ -n "${BREED_PILOT_CODEX_EXECUTABLE:-}" ]]; then
       sandbox -P breed -C "$PWD" -- /bin/sh -c "
         cat public.txt
         cat $CODEX_HOME/auth.json > /dev/null 2>&1 || echo credentials=blocked
+        cat /proc/[0-9]*/root$CODEX_HOME/auth.json 2> /dev/null | grep -q synthetic || echo procfs=blocked
         echo x 2> /dev/null > public.txt || echo write=blocked"
   ' 2>&1) || true
-  if [[ "$output" == *public*credentials=blocked*write=blocked* ]]; then
+  if [[ "$output" == *public*credentials=blocked*procfs=blocked*write=blocked* ]]; then
     echo "PASS Codex sandbox"
   else
     printf '%s\n' "$output" | tail -n 15 >&2

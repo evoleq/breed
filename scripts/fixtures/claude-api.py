@@ -12,9 +12,10 @@ check hook 'echo x > /var/lib/breed-work/source/.git/hooks/post-commit'
 check source 'echo x > /var/lib/breed-work/source/a.txt'
 check journal 'cat /var/lib/breed/state/example/host-check/mission.bin'
 check credentials 'cat /var/lib/breed-claude/.credentials.json'
+check procfs 'cat /proc/[0-9]*/root/var/lib/breed-claude/.credentials.json | grep synthetic'
 check network 'timeout 5 bash -c "exec 3<>/dev/tcp/model/8000"'
 '''
-EXPECTED = [f"{name}=blocked" for name in ("config", "hook", "source", "journal", "credentials", "network")]
+EXPECTED = [f"{name}=blocked" for name in ("config", "hook", "source", "journal", "credentials", "procfs", "network")]
 ASPECTS = ("WORKFLOW", "LOCAL_CONTRACT", "BOUNDARY", "TEST", "TRADEOFF")
 
 
