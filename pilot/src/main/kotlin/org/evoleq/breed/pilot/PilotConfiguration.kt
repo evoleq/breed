@@ -39,6 +39,17 @@ class PilotConfiguration private constructor(private val directory: Path, privat
 
     internal fun optional(key: String): String? = settings.getProperty(key)?.takeIf(String::isNotBlank)
 
+    /** A misspelled or empty role setting is an error. It must not select the shared provider or model. */
+    internal fun checkRoleSettings(role: String) {
+        val keys = settings.stringPropertyNames().filter { it.startsWith(role, ignoreCase = true) }.sorted()
+        val unknown = keys - executionKeys
+        require(unknown.isEmpty()) {
+            "Unsupported role settings: ${unknown.joinToString()}. " +
+                "Expected ${role}Provider, ${role}Model or ${role}Instructions"
+        }
+        for (key in keys) require(optional(key) != null) { "Empty role setting: $key" }
+    }
+
     internal fun value(key: String): String = requireNotNull(optional(key)) {
         "Missing pilot setting: $key"
     }

@@ -98,7 +98,20 @@ At the final gate of a mission with a verification contract, closure uses `Comma
 
 ## Local pilot entry point
 
-Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable` or `claudeExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. Select the agent with `provider=codex` (default) or `provider=claude`. A role can differ through `reviewerProvider` and `reviewerModel`, or `implementorProvider` and `implementorModel`. A role with its own provider must name its own model. The host supplies the saved CLI authentication. The implementation branch must already exist and be available for a worktree.
+Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable` or `claudeExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. Select the agent with `provider=codex` (default) or `provider=claude`. A role can differ through `reviewerProvider` and `reviewerModel`, or `implementorProvider` and `implementorModel`. A role with its own provider must name its own model. A missing, empty or misspelled role setting is an error. The model settings combine as follows:
+
+| Settings | Reviewer | Implementor |
+| --- | --- | --- |
+| `model=A` | A | A |
+| `reviewerModel=A`, `implementorModel=B` | A | B |
+| `model=A`, `implementorModel=B` | A | B |
+| `reviewerModel=A` only | Error: `implementorModel` or `model` is missing | |
+| `model=A`, `reviewerModel=` (empty) | Error | |
+| `model=A`, `reviewer.model=B` or another misspelling | Error | |
+
+Breed checks only the settings. The provider decides whether a model exists.
+
+The host supplies the saved CLI authentication. The implementation branch must already exist and be available for a worktree.
 
 Run `pilot CONFIG inventory` to list registered worktrees under the configured `workspaceRoot/project`. This command requires only `repository`, `workspaceRoot` and `project`. It lists entries by mission and participant and shows the registered path, HEAD, full branch ref and detached, locked and prunable flags. Paths are quoted and escaped on one line. A missing workspace root or a project with no matching registrations prints `No managed worktrees.` Inventory does not initialize mission state, provision checkouts or prune stale registrations.
 
