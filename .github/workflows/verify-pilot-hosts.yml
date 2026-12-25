@@ -14,7 +14,7 @@ jobs:
           - { os: ubuntu-24.04, target: x86_64, codex: 8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74 }
           - { os: ubuntu-24.04-arm, target: aarch64, codex: 822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,5 +34,5 @@ jobs:
           echo "$CHECKSUM  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP/codex"
           echo "BREED_PILOT_CODEX_EXECUTABLE=$RUNNER_TEMP/codex/codex-$TARGET-unknown-linux-musl" >> "$GITHUB_ENV"
-      - name: Check the roles and both sandboxes
+      - name: Check the roles and provider sandboxes
         run: bash scripts/check-pilot-host.sh --require-sandbox

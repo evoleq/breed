@@ -1,4 +1,4 @@
-# Lets pilot roles start their own sandbox inside the container, for Codex and Claude Code.
+# Lets pilot roles start their own sandbox inside the container, for Codex, Claude Code and Copilot.
 # Pass it last. Without it, Docker's default profiles block implementation turns.
 services:
   pilot:

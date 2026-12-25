@@ -7,6 +7,7 @@ COPY runner runner
 COPY reply reply
 COPY codex codex
 COPY claude claude
+COPY copilot copilot
 COPY pilot pilot
 COPY mcp mcp
 COPY preflight/build.gradle.kts preflight/build.gradle.kts
@@ -50,6 +51,26 @@ RUN case "$(dpkg --print-architecture)" in \
     && install -d -m 0700 -o breed -g breed /var/lib/breed-claude
 USER 10001:10001
 ENV CLAUDE_CONFIG_DIR=/var/lib/breed-claude
+
+FROM pilot-claude AS pilot-copilot
+ARG COPILOT_VERSION=1.0.129
+ARG COPILOT_SHA256_AMD64=b505a3226876543e5f24a20fe00916b80ece8d349a78e7ab6d37dcb368bddf87
+ARG COPILOT_SHA256_ARM64=cf54443fc1a324fa72eb1a5a94f22f622252b54bf43af7c9d8e892f155ea6701
+USER root
+RUN case "$(dpkg --print-architecture)" in \
+        amd64) platform=linux-x64; checksum=$COPILOT_SHA256_AMD64 ;; \
+        arm64) platform=linux-arm64; checksum=$COPILOT_SHA256_ARM64 ;; \
+        *) echo "Unsupported architecture" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/copilot.tar.gz \
+        "https://github.com/github/copilot-cli/releases/download/v$COPILOT_VERSION/copilot-$platform.tar.gz" \
+    && echo "$checksum  /tmp/copilot.tar.gz" | sha256sum --check \
+    && tar -xzf /tmp/copilot.tar.gz -C /usr/local/bin \
+    && rm /tmp/copilot.tar.gz \
+    && install -d -m 755 /opt/breed-copilot-cache \
+    && HOME=/tmp COPILOT_HOME=/tmp XDG_CACHE_HOME=/opt/breed-copilot-cache copilot --help >/dev/null \
+    && chmod -R a-w /opt/breed-copilot-cache
+USER 10001:10001
 
 FROM runtime AS mcp
 COPY --from=build /source/mcp/build/install/mcp /opt/breed

@@ -1,0 +1,38 @@
+# Runs Copilot with an explicit token; saved login is not yet supported.
+services:
+  pilot:
+    profiles: [pilot]
+    build:
+      context: .
+      target: pilot-copilot
+    image: ${BREED_PILOT_COPILOT_IMAGE:-breed-pilot-copilot:dev}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,nosuid,nodev,noexec
+      - /home/breed:mode=0700,uid=10001,gid=10001,nosuid,nodev,noexec
+    environment:
+      BREED_PILOT_EXECUTION_CONFIG: /config/runner/execution.properties
+      COPILOT_GITHUB_TOKEN:
+    volumes:
+      - type: bind
+        source: ${BREED_PILOT_CONFIG:?Path to the project's generated pilot.properties}
+        target: /config/pilot.properties
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BREED_PILOT_EXECUTION_DIR:?Directory with execution.properties and role instructions}
+        target: /config/runner
+        read_only: true
+        bind:
+          create_host_path: false
+      - breed-data:/var/lib/breed
+      - breed-pilot-work:/var/lib/breed-work
+
+volumes:
+  breed-data:
+  breed-pilot-work:

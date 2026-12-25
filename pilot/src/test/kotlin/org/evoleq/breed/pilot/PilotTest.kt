@@ -262,6 +262,75 @@ fun main() {
         """.trimIndent(), "run")
         check("Plan from Claude" in review && "provider=Anthropic model=claude-model" in review) { review }
         println("PASS Claude reviewer beside a Codex implementor, with separate authentication")
+
+        val copilot = directory.resolve("copilot-fixture")
+        Files.writeString(copilot, """
+            #!/bin/sh
+            set -eu
+            test "${'$'}{COPILOT_GITHUB_TOKEN:-}" = "copilot-token"
+            test "${'$'}{COPILOT_HOME:-}" != "/copilot-config"
+            test -z "${'$'}{CODEX_HOME:-}${'$'}{CLAUDE_CONFIG_DIR:-}${'$'}{ANTHROPIC_API_KEY:-}"
+            /bin/grep -q '/claude-config/.credentials.json' "${'$'}COPILOT_HOME/settings.json"
+            /bin/grep -q '/codex-home/auth.json' "${'$'}COPILOT_HOME/settings.json"
+            /bin/grep -q -- '-state' "${'$'}COPILOT_HOME/settings.json"
+            printf '%s\n' "${'$'}@" | /bin/grep -q -- '--sandbox'
+            printf '%s\n' "${'$'}@" | /bin/grep -q -- '--available-tools=view,grep,glob'
+            while [ "${'$'}1" != "--model" ]; do shift; done
+            model="${'$'}2"
+            task=$(/bin/cat)
+            role=$(printf '%s\n' "${'$'}task" | /bin/sed -n 's/^Role: //p')
+            printf '%s %s\n' "${'$'}role" "${'$'}model" >> "${'$'}{0%/*}/copilot-models"
+            /bin/cat <<'JSON'
+            {"type":"assistant.message","data":{"content":"{\"command\":\"PROPOSE\",\"text\":\"Plan from Copilot\",\"targetId\":null,\"commit\":null,\"references\":[],\"accepted\":null,\"feedbackStatus\":null,\"evidence\":null,\"messages\":[],\"codeSelections\":[]}","toolRequests":[]}}
+            {"type":"assistant.turn_end","data":{}}
+            {"type":"result","exitCode":0}
+            JSON
+        """.trimIndent())
+        check(copilot.toFile().setExecutable(true))
+        Files.writeString(mixedExecution, Files.readString(executionFile) + "\n" + """
+            reviewerProvider=copilot
+            reviewerModel=copilot-model
+            copilotExecutable=../copilot-fixture
+        """.trimIndent())
+        val copilotMixedConfig = directory.resolve("copilot-mixed.properties")
+        Files.writeString(copilotMixedConfig, Files.readString(mixedConfig)
+            .replace("pilot-fixture-mixed", "pilot-fixture-copilot-mixed")
+            .replace("runtimeDirectory=mixed-state", "runtimeDirectory=copilot-mixed-state"))
+        val copilotReview = buildString {
+            pilot(listOf(copilotMixedConfig.toString(), "run"), mapOf(
+                "BREED_PILOT_EXECUTION_CONFIG" to "runner/mixed.properties",
+                "PATH" to "/usr/bin:/bin", "COPILOT_HOME" to "/copilot-config",
+                "COPILOT_GITHUB_TOKEN" to "copilot-token", "CLAUDE_CONFIG_DIR" to "/claude-config",
+                "CODEX_HOME" to "/codex-home", "ANTHROPIC_API_KEY" to "api-key"), { appendLine(it) })
+        }
+        check("Plan from Copilot" in copilotReview) { copilotReview }
+        val copilotImplementorConfig = directory.resolve("copilot-implementor.properties")
+        Files.writeString(copilotImplementorConfig, Files.readString(copilotMixedConfig)
+            .replace("pilot-fixture-copilot-mixed", "pilot-fixture-copilot-implementor")
+            .replace("copilot-mixed-state", "copilot-implementor-state"))
+        git("branch", "feature/copilot-implementor")
+        Files.writeString(mixedExecution, Files.readString(executionFile)
+            .replace("feature/pilot", "feature/copilot-implementor") + "\n" + """
+            implementorProvider=copilot
+            implementorModel=copilot-implement-model
+            copilotExecutable=../copilot-fixture
+        """.trimIndent())
+        val copilotEnvironment = mapOf(
+            "BREED_PILOT_EXECUTION_CONFIG" to "runner/mixed.properties",
+            "PATH" to "/usr/bin:/bin", "COPILOT_HOME" to "/copilot-config",
+            "COPILOT_GITHUB_TOKEN" to "copilot-token", "CLAUDE_CONFIG_DIR" to "/claude-config",
+            "CODEX_HOME" to "/codex-home", "ANTHROPIC_API_KEY" to "api-key")
+        fun copilotImplementor(vararg command: String) = buildString {
+            pilot(listOf(copilotImplementorConfig.toString(), *command), copilotEnvironment, { appendLine(it) })
+        }
+        val codexPlan = copilotImplementor("run")
+        val codexTarget = checkNotNull(
+            Regex("APPROVAL_REQUIRED] to=HUMAN target=([^ ]+)").find(codexPlan)).groupValues[1]
+        copilotImplementor("approve", "copilot-implementor-plan", codexTarget)
+        copilotImplementor("run-read-only")
+        check(Files.readAllLines(directory.resolve("copilot-models")).toSet() ==
+            setOf("REVIEWER copilot-model", "IMPLEMENTOR copilot-implement-model"))
+        println("PASS Copilot reviewer beside a Codex implementor, with isolated authentication")
         println("PASS pilot status, one-shot dispatch, scheduled quota resume and exact human approval")
         println("PASS shared mission config, separate execution settings and automatic role handover")
     } finally {
