@@ -182,6 +182,45 @@ fun main() {
         check(state.journal.takeLast(2).map { it.participant.role } == listOf(Role.IMPLEMENTOR, Role.REVIEWER))
         check(state.phase == Phase.QUESTION)
         check(Files.isRegularFile(directory.resolve("workspaces/sample/pilot-fixture/implementor/example.txt")))
+        val claude = directory.resolve("claude-fixture")
+        Files.writeString(claude, """
+            #!/bin/sh
+            set -eu
+            test "${'$'}{CLAUDE_CONFIG_DIR:-}" = "/claude-config"
+            test -z "${'$'}{CODEX_HOME:-}${'$'}{ANTHROPIC_API_KEY:-}"
+            printf '%s\n' "${'$'}@" | /bin/grep -q '/claude-config/.credentials.json'
+            printf '%s\n' "${'$'}@" | /bin/grep -q 'mixed-state'
+            /bin/grep -q 'Role: REVIEWER'
+            /bin/cat <<'JSON'
+            {"type":"result","subtype":"success","is_error":false,"session_id":"pilot-claude","structured_output":{"command":"PROPOSE","text":"Plan from Claude","messages":[],"codeSelections":[]},"modelUsage":{"claude-model":{"inputTokens":1,"outputTokens":5,"cacheReadInputTokens":0,"cacheCreationInputTokens":9}}}
+            JSON
+        """.trimIndent())
+        check(claude.toFile().setExecutable(true))
+        val mixedConfig = directory.resolve("mixed.properties")
+        Files.writeString(mixedConfig, Files.readString(config)
+            .replace("mission=pilot-fixture", "mission=pilot-fixture-mixed")
+            .replace("runtimeDirectory=state", "runtimeDirectory=mixed-state"))
+        val mixedExecution = executionDirectory.resolve("mixed.properties")
+        fun mixed(settings: String, command: String): String {
+            Files.writeString(mixedExecution, Files.readString(executionFile) + "\n" + settings)
+            return buildString {
+                pilot(listOf(mixedConfig.toString(), command), mapOf(
+                    "BREED_PILOT_EXECUTION_CONFIG" to "runner/mixed.properties",
+                    "CLAUDE_CONFIG_DIR" to "/claude-config", "CODEX_HOME" to "/codex-home",
+                    "ANTHROPIC_API_KEY" to "api-key"), { appendLine(it) })
+            }
+        }
+        fun rejected(settings: String) =
+            checkNotNull(runCatching { mixed(settings, "status") }.exceptionOrNull()?.message)
+        check("Unknown pilot provider" in rejected("provider=other"))
+        check("reviewerModel" in rejected("reviewerProvider=claude"))
+        val review = mixed("""
+            reviewerProvider=claude
+            reviewerModel=claude-model
+            claudeExecutable=../claude-fixture
+        """.trimIndent(), "run")
+        check("Plan from Claude" in review && "provider=Anthropic model=claude-model" in review) { review }
+        println("PASS Claude reviewer beside a Codex implementor, with separate authentication")
         println("PASS pilot status, one-shot dispatch, scheduled quota resume and exact human approval")
         println("PASS shared mission config, separate execution settings and automatic role handover")
     } finally {

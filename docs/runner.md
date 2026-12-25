@@ -43,6 +43,21 @@ The adapter decodes JSONL, accepts a typed final reply after a completed turn, a
 
 The Codex exec error event exposes a message string. A text error alone cannot establish that a failed turn produced no effects. The adapter therefore keeps these cases in reconciliation. Runner-level quota waiting is tested using typed effect-free deferrals. The local pilot checks ChatGPT account rate limits before launching an agent. If the Codex bucket is exhausted, it defers before dispatching and uses the latest reset time across exhausted windows. At a scheduled retry the pilot checks again. An unavailable account snapshot leaves ordinary agent execution available. Ambiguous failures reported after agent launch still require reconciliation. Host scheduling remains pending. The subprocess fixture exercises the normal JVM process boundary without an authenticated or billable Codex call.
 
+## Claude Code CLI adapter
+
+The optional `org.evoleq.breed:claude` module supplies `ClaudeEnvironment` with the same turn prompt, reply schema and decoding as the Codex adapter. Both take them from the `reply` module. Each turn is a fresh `claude -p` process without session persistence, user or repository settings, skills or configured MCP servers. Repository settings could otherwise grant permissions or start hooks. This also skips automatic loading of `AGENTS.md` and `CLAUDE.md`, so the prompt tells the agent to read them.
+
+- Planning, review and `run-read-only` use `dontAsk` without allow rules. Claude Code then admits workspace reads and its read-only shell commands and denies the rest. This is a permission check by the CLI, not an OS sandbox.
+- The implementor's implementation phase may edit the workspace and run shell commands inside Claude Code's OS sandbox. The turn fails if the sandbox is unavailable. Outside the worktree, the sandbox may write only the Git data a commit needs. Shared Git configuration and hooks stay excluded. No network domains are allowed, so provide build dependencies in advance.
+
+With separate execution settings, the pilot also denies role commands access to the mission journal and the saved sign-in.
+
+To keep the pilot off the host system, use the [Claude container](bees-n-drones-mcp.md#use-claude-code-for-the-roles). The sandbox requires Linux, WSL2 or macOS. On Linux and WSL2 install `bubblewrap` and `socat`. Native Windows is not supported by the sandbox or by the pilot.
+
+Sign in once with `claude auth login` under the account that runs the pilot, or supply `CLAUDE_CODE_OAUTH_TOKEN`. The pilot does not forward `ANTHROPIC_API_KEY`, which would otherwise replace the subscription. Usage is recorded as partial, with one receipt per model and turn. Input counts include cached tokens. The CLI's list-price estimate is not recorded as credits.
+
+Claude Code has no documented quota query without a model turn. The pilot therefore cannot defer a Claude turn in advance. A turn that hits a usage limit stays `UNCERTAIN`. Inspect the worktree, then use `release-for-retry` after the limit resets.
+
 ## Claim and execution contract
 
 1. Atomically claim the current mission revision in the store.
@@ -83,14 +98,14 @@ At the final gate of a mission with a verification contract, closure uses `Comma
 
 ## Local pilot entry point
 
-Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. The host supplies the saved Codex CLI authentication. The implementation branch must already exist and be available for a worktree.
+Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable` or `claudeExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. Select the agent with `provider=codex` (default) or `provider=claude`. A role can differ through `reviewerProvider` and `reviewerModel`, or `implementorProvider` and `implementorModel`. A role with its own provider must name its own model. The host supplies the saved CLI authentication. The implementation branch must already exist and be available for a worktree.
 
 Run `pilot CONFIG inventory` to list registered worktrees under the configured `workspaceRoot/project`. This command requires only `repository`, `workspaceRoot` and `project`. It lists entries by mission and participant and shows the registered path, HEAD, full branch ref and detached, locked and prunable flags. Paths are quoted and escaped on one line. A missing workspace root or a project with no matching registrations prints `No managed worktrees.` Inventory does not initialize mission state, provision checkouts or prune stale registrations.
 
 - `run` advances the mission to a gate, an external dependency, a quota wait or a blocked claim and exits.
-- `run-read-only` uses the normal mission transitions but asks Codex to use read-only mode for the invocation. Use it when retrying source evidence for an existing commit after reconciling and releasing the uncertain dispatch.
+- `run-read-only` uses the normal mission transitions but asks the agent CLI to use read-only mode for the invocation. Use it when retrying source evidence for an existing commit after reconciling and releasing the uncertain dispatch.
 - `status` reads the persisted handoff and reports the exact next action without invoking an agent.
-- `wake-at` prints only the UTC time of a pending quota retry, if any. A host scheduler can call `resume-due` periodically. It exits without invoking Codex unless a saved quota wait is due. Competing invocations can consume that wait only once. The pilot command does not install a host scheduler.
+- `wake-at` prints only the UTC time of a pending quota retry, if any. A host scheduler can call `resume-due` periodically. It exits without invoking an agent unless a saved quota wait is due. Competing invocations can consume that wait only once. The pilot command does not install a host scheduler.
 - `approve EVENT_ID TARGET_ID` and `answer EVENT_ID TEXT` enter human decisions. Use `feedback EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]` to record a human input and `disposition EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]` to record its resolution or explicit deferral. `stop EVENT_ID REASON` stops the mission.
 - `close EVENT_ID RUN_ID JOB_ID passed|failed ENVIRONMENT ARTIFACT RATIONALE [FOLLOW_UPS]` records a bound CI receipt and closes at `DONE` or `DONE_WITH_ACCEPTED_RISK` (comma-separated follow-up IDs for a failed receipt).
 - `verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT` is a local operator import after authenticating the external verifier and checking the artifact. Use a private mission directory and restrict the command to the designated operator.
@@ -174,7 +189,7 @@ planning step. Preserve the active gate and original journal.
 
 ### Host layout for a pilot mission
 
-Copy [pilot.properties](examples/pilot.properties) into a private directory on the pilot host. Keep `source`, `workspaces` and `runtime` on persistent storage. The worktree root must be separate from the source checkout. The host account that runs the pilot uses its own Codex CLI authentication. The config file references project-owned role instruction files and contains no credentials.
+Copy [pilot.properties](examples/pilot.properties) into a private directory on the pilot host. Keep `source`, `workspaces` and `runtime` on persistent storage. The worktree root must be separate from the source checkout. The host account that runs the pilot uses its own agent CLI authentication. The config file references project-owned role instruction files and contains no credentials.
 
 Use `status` for the first check. It should report the initial reviewer turn without creating any agent worktree or contacting the provider. Run the existing verification independently on the exact candidate commit. The operator imports the result with `verification` after checking the artifact and its provenance.
 

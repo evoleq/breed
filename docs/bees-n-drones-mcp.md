@@ -121,6 +121,50 @@ the next run. A separate scheduler can use `wake-at` and `resume-due` for
 quota waits in a write-enabled deployment. During a read-only trial, use
 `run-read-only` again once the displayed quota reset is due.
 
+### Allow the role sandbox
+
+Codex and Claude Code both start a sandbox inside the container. Docker's
+default profiles block it. Pass [compose.sandbox.yaml](../compose.sandbox.yaml)
+as the last Compose file to allow it. This is a deliberate choice for each
+deployment and never applied automatically. It changes three settings:
+
+- [Seccomp](../docker/sandbox-seccomp.json): the Moby default at commit
+  `8c7b0d245fcc96dcb12ded02e1c2a976933cda90` plus `clone`, `mount`,
+  `pivot_root`, `umount2` and `unshare`.
+- [AppArmor](../docker/sandbox-apparmor): the Moby default with mounts allowed.
+  It must be loaded on the host first. Otherwise the container does not start.
+- `systempaths=unconfined`: Docker no longer masks parts of `/proc` and `/sys`
+  in the container. The sandbox needs this to mount its own `/proc`. File
+  permissions and the unprivileged user still protect these paths.
+
+This exposes more kernel interfaces to role commands. All capabilities stay
+dropped and the container is not privileged. The
+[host onboarding](pilot-host-onboarding.md) covers loading and checking both.
+A passing host check does not replace the offline preflight for a deployment.
+
+### Use Claude Code for the roles
+
+[compose.claude.yaml](../compose.claude.yaml) runs the same pilot with a pinned
+Claude Code release from the image. Use it in place of `compose.pilot.yaml`.
+The saved sign-in stays in its own `breed-pilot-claude` volume. In
+`execution.properties`, replace the Codex executable and the model:
+
+```properties
+provider=claude
+claudeExecutable=/usr/local/bin/claude
+model=claude-opus-5-6
+```
+
+Follow the [host onboarding](pilot-host-onboarding.md) on every machine. It
+covers the host check, the work volume, the sign-in and the first run.
+
+To mix providers, pass `compose.pilot.yaml` first and `compose.claude.yaml`
+second. Then set the provider and model per role as described in the
+[runner guide](runner.md#local-pilot-entry-point).
+
+The image contains Git and a Java runtime, but no project build tools. Role
+commands have no network. Verify the candidate outside the pilot.
+
 ## Build verification
 
 The Compose job in **Verify Breed** resolves the versioned plugin from a

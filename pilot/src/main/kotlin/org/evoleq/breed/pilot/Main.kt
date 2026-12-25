@@ -1,5 +1,6 @@
 package org.evoleq.breed.pilot
 
+import org.evoleq.breed.claude.ClaudeEnvironment
 import org.evoleq.breed.codex.CodexEnvironment
 import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
@@ -52,27 +53,32 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val workspaces by lazy {
         GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
     }
-    val model = config.value("model")
-    val authEnvironment = hostEnvironment.filterKeys { it in setOf("HOME", "PATH", "CODEX_HOME") }
-    val protectedPaths = if (executionFile == null) emptyList() else {
-        val codexHome = authEnvironment["CODEX_HOME"]?.let(Path::of)
-            ?: authEnvironment["HOME"]?.let { Path.of(it).resolve(".codex") }
-        listOfNotNull(config.runtimeDirectory, codexHome?.normalize()?.resolve("auth.json"))
+    val reviewerAgent = config.agent("reviewer")
+    val implementorAgent = config.agent("implementor")
+    fun environment(agent: AgentChoice, workspace: Path, instructions: String,
+                    checkAccountQuota: Boolean = true, readOnly: Boolean = false): Environment {
+        val authentication = hostEnvironment.filterKeys { it in agent.provider.environmentKeys }
+        val protectedPaths = if (executionFile == null) emptyList()
+            else listOfNotNull(config.runtimeDirectory, agent.provider.credentials(authentication))
+        val executable = config.path(agent.provider.executableKey)
+        val text = Files.readString(config.path(instructions))
+        return when (agent.provider) {
+            Provider.CODEX -> CodexEnvironment(executable, workspace, authentication, agent.model, text,
+                checkAccountQuota = checkAccountQuota, readOnly = readOnly, protectedPaths = protectedPaths)
+            // Claude Code offers no quota query without a model turn.
+            Provider.CLAUDE -> ClaudeEnvironment(executable, workspace, authentication, agent.model, text,
+                readOnly = readOnly, protectedPaths = protectedPaths)
+        }
     }
-    val herd = Herd(RunnerSpec("codex-review", reviewer, reporting { task ->
+    val herd = Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->
         managedWorktree(config.project, workspaces,
             { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
-        ) { workspace ->
-            CodexEnvironment(config.path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(config.path("reviewerInstructions")), checkAccountQuota = true,
-                protectedPaths = protectedPaths)
-        }.report(task)
-    }), RunnerSpec("codex-implement", implementor, reporting { task ->
+        ) { workspace -> environment(reviewerAgent, workspace, "reviewerInstructions") }.report(task)
+    }), RunnerSpec("${implementorAgent.provider.id}-implement", implementor, reporting { task ->
         managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
         ) { workspace ->
-            CodexEnvironment(config.path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(config.path("implementorInstructions")), checkAccountQuota = args[1] != "use-credits-once",
-                readOnly = args[1] == "run-read-only", protectedPaths = protectedPaths)
+            environment(implementorAgent, workspace, "implementorInstructions",
+                checkAccountQuota = args[1] != "use-credits-once", readOnly = args[1] == "run-read-only")
         }.report(task)
     }))
     val runner = Runner(store, herd, clock)

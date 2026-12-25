@@ -1,0 +1,39 @@
+# Runs pilot roles with Claude Code. Use it alone, or after compose.pilot.yaml to mix providers.
+services:
+  pilot:
+    profiles: [pilot]
+    build:
+      context: .
+      target: pilot-claude
+    image: ${BREED_PILOT_CLAUDE_IMAGE:-breed-pilot-claude:dev}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,nosuid,nodev,noexec
+      - /home/breed:mode=0700,uid=10001,gid=10001,nosuid,nodev,noexec
+    environment:
+      BREED_PILOT_EXECUTION_CONFIG: /config/runner/execution.properties
+    volumes:
+      - type: bind
+        source: ${BREED_PILOT_CONFIG:?Path to the project's generated pilot.properties}
+        target: /config/pilot.properties
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BREED_PILOT_EXECUTION_DIR:?Directory with execution.properties and role instructions}
+        target: /config/runner
+        read_only: true
+        bind:
+          create_host_path: false
+      - breed-data:/var/lib/breed
+      - breed-pilot-work:/var/lib/breed-work
+      - breed-pilot-claude:/var/lib/breed-claude
+
+volumes:
+  breed-data:
+  breed-pilot-work:
+  breed-pilot-claude:

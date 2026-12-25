@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 || "$1" != /* || ! -x "$1" ]]; then
-  echo "Usage: setup-local-pilot.sh /absolute/path/to/codex" >&2
+provider="${2:-codex}"
+case "$provider" in
+  codex) model=gpt-6.2-sol ;;
+  claude) model=claude-opus-5-6 ;;
+  *) model= ;;
+esac
+if [[ $# -lt 1 || $# -gt 2 || "$1" != /* || ! -x "$1" || -z "$model" ]]; then
+  echo "Usage: setup-local-pilot.sh /absolute/path/to/cli [codex|claude]" >&2
   exit 2
 fi
-codex_binary="$1"
+agent_binary="$1"
+if [[ "$provider" == claude ]] && ! { command -v bwrap && command -v socat; } >/dev/null; then
+  echo "Claude implementation turns require bubblewrap and socat for the sandbox." >&2
+  exit 2
+fi
 source_root="$(git rev-parse --show-toplevel)"
 base_commit="$(git -C "$source_root" rev-parse HEAD)"
 if [[ ! -f "$source_root/pilot/build.gradle.kts" ]]; then
   echo "This Breed checkout does not contain the pilot module. Use feature/cooperation-kernel." >&2
   exit 2
 fi
-for key in "$source_root" "$codex_binary" "${XDG_DATA_HOME:-$HOME/.local/share}"; do
+for key in "$source_root" "$agent_binary" "${XDG_DATA_HOME:-$HOME/.local/share}"; do
   if [[ "$key" == *$'\n'* || "$key" == *\\* ]]; then
     echo "The pilot paths must not contain newlines or backslashes." >&2
     exit 2
@@ -34,9 +44,10 @@ branch=pilot/breed-local-01
 if [[ -f "$config" ]]; then
   old_commit=$(awk '/^baseCommit=/ {sub(/^baseCommit=/,""); print; exit}' "$config")
   old_source=$(awk '/^repository=/ {sub(/^repository=/,""); print; exit}' "$config")
-  old_codex=$(awk '/^codexExecutable=/ {sub(/^codexExecutable=/,""); print; exit}' "$config")
-  if [[ "$old_commit" != "$base_commit" || "$old_source" != "$source_root" || "$old_codex" != "$codex_binary" ]]; then
-    echo "An existing pilot configuration refers to a different baseline, checkout or Codex binary." >&2
+  old_provider=$(awk '/^provider=/ {sub(/^provider=/,""); print; exit}' "$config")
+  old_binary=$(awk -v key="${provider}Executable=" 'index($0, key) == 1 {print substr($0, length(key) + 1); exit}' "$config")
+  if [[ "$old_commit" != "$base_commit" || "$old_source" != "$source_root" || "${old_provider:-codex}" != "$provider" || "$old_binary" != "$agent_binary" ]]; then
+    echo "An existing pilot configuration refers to a different baseline, checkout, provider or agent binary." >&2
     echo "Configuration: $config" >&2
     exit 2
   fi
@@ -96,8 +107,8 @@ PROMPT
     printf '%s\n' 'project=breed' 'mission=breed-local-01'
     printf 'repository=%s\nworkspaceRoot=workspaces\nruntimeDirectory=runtime/breed-local-01\n' "$source_root"
     printf 'implementationBranch=%s\nbaseCommit=%s\n' "$branch" "$base_commit"
-    printf 'codexExecutable=%s\n' "$codex_binary"
-    printf '%s\n' 'model=gpt-6.2-sol' 'verificationContract=breed-local-v1'
+    printf 'provider=%s\n%sExecutable=%s\nmodel=%s\n' "$provider" "$provider" "$agent_binary" "$model"
+    printf '%s\n' 'verificationContract=breed-local-v1'
     printf '%s\n' 'implementorInstructions=implementor.md' 'reviewerInstructions=reviewer.md'
   } > "$config_tmp"
   mv -- "$config_tmp" "$config"
