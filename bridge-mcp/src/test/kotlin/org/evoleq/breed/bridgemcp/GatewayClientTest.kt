@@ -11,7 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import io.ktor.client.request.getBody
+import io.ktor.http.content.OutgoingContent
 
 class GatewayClientTest {
     @Test
@@ -37,7 +37,9 @@ class GatewayClientTest {
             assertFalse(result.isError == true)
             assertEquals("text/plain", requestData.headers[HttpHeaders.ContentType])
             assertEquals("Bearer " + "a".repeat(64), requestData.headers[HttpHeaders.Authorization])
-            assertEquals("mcp-test-1", requestData.getBody()?.toByteArray()?.toString(Charsets.US_ASCII))
+            val body = requestData.body
+            require(body is OutgoingContent.ByteArrayContent)
+            assertEquals("mcp-test-1", body.bytes().toString(Charsets.US_ASCII))
         }
     }
 }
