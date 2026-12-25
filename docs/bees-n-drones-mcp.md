@@ -134,18 +134,8 @@ claudeExecutable=/usr/local/bin/claude
 model=claude-opus-5-6
 ```
 
-Prepare the work volume and sign in once, then start a read-only run:
-
-```sh
-compose=(docker compose -p breed-example -f compose.yaml -f compose.claude.yaml)
-"${compose[@]}" build pilot
-"${compose[@]}" run --rm --entrypoint git pilot clone https://github.com/OWNER/REPOSITORY source
-"${compose[@]}" run --rm --entrypoint git pilot -C source config user.name "Pilot operator"
-"${compose[@]}" run --rm --entrypoint git pilot -C source config user.email pilot@example.invalid
-"${compose[@]}" run --rm --entrypoint git pilot -C source branch pilot/example-mission BASE_COMMIT
-"${compose[@]}" run --rm --entrypoint claude pilot auth login
-"${compose[@]}" run --rm -T pilot /config/pilot.properties run-read-only
-```
+Follow the [host onboarding](claude-host-onboarding.md) on every machine. It
+covers the host check, the work volume, the sign-in and the first run.
 
 To mix providers, pass `compose.pilot.yaml` first and `compose.claude.yaml`
 second. Then set the provider and model per role as described in the

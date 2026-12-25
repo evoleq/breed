@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
-# Runs the reviewer and implementor handoffs in the Claude container. Makes no model call.
+# Checks a host for the Claude pilot container: role handoffs and the implementation sandbox.
+# Uses synthetic data and its own volumes. Makes no model call and needs no sign-in.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${BREED_PILOT_CONFIG:=$PWD/examples/bees-n-drones/build/breed/pilot.properties}"
-execution_dir="${BREED_CHECK_DIR:-$(mktemp -d)}"
-export BREED_PILOT_CONFIG BREED_PILOT_EXECUTION_DIR="$execution_dir"
+execution_dir=$(mktemp -d)
+host_dir="$execution_dir"
+if command -v cygpath > /dev/null; then
+  # Git Bash: Docker needs Windows paths, container paths must stay as written.
+  host_dir=$(cygpath -m "$execution_dir")
+  export MSYS_NO_PATHCONV=1
+fi
+export BREED_PILOT_CONFIG="$host_dir/pilot.properties" BREED_PILOT_EXECUTION_DIR="$host_dir"
+cat > "$execution_dir/pilot.properties" <<'EOF'
+project=breed-gradle-example
+mission=gradle-mcp-01
+verificationContract=gradle-example-v1
+runtimeDirectory=/var/lib/breed/state/breed-gradle-example/gradle-mcp-01
+EOF
 chmod 755 "$execution_dir"
 install -m 755 scripts/fixtures/claude-cooperation.sh "$execution_dir/claude"
 compose=(docker compose --profile pilot -p breed-claude-check -f compose.yaml -f compose.claude.yaml)
-trap '"${compose[@]}" down --volumes' EXIT
+trap '"${compose[@]}" down --volumes; rm -rf -- "$execution_dir"' EXIT
 "${compose[@]}" build pilot
 "${compose[@]}" run --rm -T --entrypoint claude pilot --version
 base=$("${compose[@]}" run --rm -T --entrypoint /bin/sh pilot -ec '
@@ -42,3 +54,10 @@ printf '%s\n' "$output"
 grep -Fq 'Revision: 4 | Phase: QUESTION' <<< "$output"
 grep -Fq 'provider=Anthropic model=fixture' <<< "$output"
 echo "PASS Claude container handoffs"
+if "${compose[@]}" run --rm -T --entrypoint bwrap pilot \
+  --unshare-all --die-with-parent --ro-bind / / --proc /proc --dev /dev true; then
+  echo "PASS implementation sandbox starts"
+else
+  echo "BLOCKED implementation sandbox: use this host for run-read-only only" >&2
+  if [[ "${1:-}" == --require-sandbox ]]; then exit 1; fi
+fi
