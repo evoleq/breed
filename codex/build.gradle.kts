@@ -3,6 +3,7 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     api(project(":runner"))
+    implementation(project(":reply"))
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 }
 

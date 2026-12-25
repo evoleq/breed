@@ -87,6 +87,9 @@ jobs:
             python3 scripts/check-mcp-status.py --url http://127.0.0.1:8741/mcp --project breed-second --mission gradle-mcp-02
             python3 scripts/check-mcp-status.py --revision 5 --phase HALTED --next HALTED
           )
+      - name: Check local handoffs with the Claude container
+        shell: bash
+        run: bash scripts/check-claude-pilot.sh
       - name: Publish and pull back the verified image
         if: inputs.image != ''
         env:

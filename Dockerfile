@@ -4,7 +4,9 @@ COPY build.gradle.kts settings.gradle.kts ./
 COPY core core
 COPY workflow workflow
 COPY runner runner
+COPY reply reply
 COPY codex codex
+COPY claude claude
 COPY pilot pilot
 COPY mcp mcp
 COPY preflight/build.gradle.kts preflight/build.gradle.kts
@@ -27,6 +29,21 @@ ENV HOME=/home/breed CODEX_HOME=/var/lib/breed-codex
 WORKDIR /var/lib/breed-work
 ENTRYPOINT ["/opt/breed-pilot/bin/pilot"]
 CMD ["/config/pilot.properties", "status"]
+
+FROM pilot AS pilot-claude
+ARG CLAUDE_VERSION=2.1.358
+ARG CLAUDE_SHA256=b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl socat \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL -o /usr/local/bin/claude \
+        "https://downloads.claude.ai/claude-code-releases/$CLAUDE_VERSION/linux-x64/claude" \
+    && echo "$CLAUDE_SHA256  /usr/local/bin/claude" | sha256sum --check \
+    && chmod 755 /usr/local/bin/claude \
+    && install -d -m 0700 -o breed -g breed /var/lib/breed-claude
+USER 10001:10001
+ENV CLAUDE_CONFIG_DIR=/var/lib/breed-claude
 
 FROM runtime AS mcp
 COPY --from=build /source/mcp/build/install/mcp /opt/breed

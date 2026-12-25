@@ -37,7 +37,9 @@ class PilotConfiguration private constructor(private val directory: Path, privat
         return SignedAuthority(store, contract, key("authorityHumanKey"), key("authorityVerifierKey"))
     }
 
-    internal fun value(key: String): String = requireNotNull(settings.getProperty(key)?.takeIf(String::isNotBlank)) {
+    internal fun optional(key: String): String? = settings.getProperty(key)?.takeIf(String::isNotBlank)
+
+    internal fun value(key: String): String = requireNotNull(optional(key)) {
         "Missing pilot setting: $key"
     }
 
@@ -45,9 +47,13 @@ class PilotConfiguration private constructor(private val directory: Path, privat
 
     companion object {
         private val executionPaths = setOf(
-            "repository", "workspaceRoot", "codexExecutable", "reviewerInstructions", "implementorInstructions"
+            "repository", "workspaceRoot", "codexExecutable", "claudeExecutable",
+            "reviewerInstructions", "implementorInstructions"
         )
-        private val executionKeys = executionPaths + setOf("baseCommit", "implementationBranch", "model")
+        private val executionKeys = executionPaths + setOf(
+            "baseCommit", "implementationBranch", "provider", "model",
+            "reviewerProvider", "reviewerModel", "implementorProvider", "implementorModel"
+        )
 
         fun load(file: Path, executionFile: Path? = null): PilotConfiguration {
             val config = file.toAbsolutePath().normalize()

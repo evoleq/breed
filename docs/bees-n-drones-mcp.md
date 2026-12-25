@@ -121,6 +121,48 @@ the next run. A separate scheduler can use `wake-at` and `resume-due` for
 quota waits in a write-enabled deployment. During a read-only trial, use
 `run-read-only` again once the displayed quota reset is due.
 
+### Use Claude Code for the roles
+
+[compose.claude.yaml](../compose.claude.yaml) runs the same pilot with a pinned
+Claude Code release from the image. Use it in place of `compose.pilot.yaml`.
+The saved sign-in stays in its own `breed-pilot-claude` volume. In
+`execution.properties`, replace the Codex executable and the model:
+
+```properties
+provider=claude
+claudeExecutable=/usr/local/bin/claude
+model=claude-opus-5-6
+```
+
+Prepare the work volume and sign in once, then start a read-only run:
+
+```sh
+compose=(docker compose -p breed-example -f compose.yaml -f compose.claude.yaml)
+"${compose[@]}" build pilot
+"${compose[@]}" run --rm --entrypoint git pilot clone https://github.com/OWNER/REPOSITORY source
+"${compose[@]}" run --rm --entrypoint git pilot -C source config user.name "Pilot operator"
+"${compose[@]}" run --rm --entrypoint git pilot -C source config user.email pilot@example.invalid
+"${compose[@]}" run --rm --entrypoint git pilot -C source branch pilot/example-mission BASE_COMMIT
+"${compose[@]}" run --rm --entrypoint claude pilot auth login
+"${compose[@]}" run --rm -T pilot /config/pilot.properties run-read-only
+```
+
+To mix providers, pass `compose.pilot.yaml` first and `compose.claude.yaml`
+second. Then set the provider and model per role as described in the
+[runner guide](runner.md#local-pilot-entry-point).
+
+Implementation turns use Claude Code's sandbox, which needs unprivileged user
+namespaces. Docker's default seccomp profile blocks them. The supplied
+[profile](../docker/claude-seccomp.json) is the Moby default at commit
+`8c7b0d245fcc96dcb12ded02e1c2a976933cda90` plus `clone`, `mount`, `pivot_root`,
+`umount2` and `unshare`. The container keeps all capabilities dropped and does
+not run privileged. The profile was checked on Docker 29.9.2 with a WSL2
+kernel. Hosts that enforce AppArmor or restrict user namespaces can still
+refuse the sandbox. The implementation turn then fails.
+
+The image contains Git and a Java runtime, but no project build tools. Role
+commands have no network. Verify the candidate outside the pilot.
+
 ## Build verification
 
 The Compose job in **Verify Breed** resolves the versioned plugin from a
