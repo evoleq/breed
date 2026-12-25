@@ -10,3 +10,27 @@ val pilotTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.evoleq.breed.pilot.PilotTestKt")
 }
 tasks.check { dependsOn(pilotTest) }
+
+val authorityTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.pilot.AuthorityTestKt")
+}
+tasks.check { dependsOn(authorityTest) }
+
+val authorityTestJar by tasks.registering(Jar::class) {
+    archiveClassifier.set("authority-test")
+    from(sourceSets["test"].output) { include("org/evoleq/breed/pilot/AuthorityTestKt*.class") }
+}
+
+tasks.register<Zip>("authorityTestZip") {
+    description = "Package the isolated signed-decision test with its JVM dependencies"
+    archiveFileName.set("breed-authority-test.zip")
+    into("breed-authority-test") {
+        from(rootProject.file("LICENSE"))
+        from("src/authority-test/README.md")
+        into("lib") {
+            from(authorityTestJar, tasks.jar, configurations.runtimeClasspath)
+        }
+    }
+}

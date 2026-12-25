@@ -2,6 +2,8 @@
 
 Breed supplies the runner implementation; the adopting project supplies the herd, trust policy, configuration and execution environments. The runner module has no dependency on GitHub, Jira, an LLM SDK or a central service. Each mission has its own persisted history. The reference protocol currently schedules one agent turn per mission at a time; it does not yet compose independently concurrent missions.
 
+Before running live roles, review the [portable execution requirements](portable-execution.md) for deployment configuration, isolation, offline checks and recovery.
+
 ## Embed the library
 
 In a Gradle composite build (see [integration](integration.md)), add `implementation("org.evoleq.breed:runner:0.1.0-SNAPSHOT")`. The library is not published yet. A project can wire its own agents as follows (the passed environments are implemented by the adopting project):
@@ -34,6 +36,8 @@ Call `runner.next()` to execute one turn, or `runner.untilGate()` to execute ord
 ## Codex CLI adapter
 
 Add the optional `org.evoleq.breed:codex` module through the Breed composite build. Create a `CodexEnvironment` per role with an absolute CLI path and managed workspace path, an explicit environment containing the project's chosen authentication configuration, a pinned model, and project-owned instructions. The adapter starts one ephemeral `codex exec` turn with approval prompts disabled. Planning and review use read-only mode. Only the implementor's implementation phase uses workspace-write. The deploying project supplies the surrounding execution isolation and trusted project configuration.
+
+The adapter binds a fresh [private scratch directory](portable-execution.md#private-scratch-storage) to `TMPDIR` for every invocation. Use a Codex CLI supporting named permission profiles even when the project supplies no additional protected paths.
 
 The adapter decodes JSONL, accepts a typed final reply after a completed turn, and records the available turn-level token counts as partial usage. Commands that grant human authority are excluded from the reply schema. The kernel still validates actor, phase, target and evidence. A failed or invalid reply retains the dispatch claim and records usage if present in the CLI output.
 
@@ -90,6 +94,69 @@ Run `pilot CONFIG inventory` to list registered worktrees under the configured `
 - `approve EVENT_ID TARGET_ID` and `answer EVENT_ID TEXT` enter human decisions. Use `feedback EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]` to record a human input and `disposition EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]` to record its resolution or explicit deferral. `stop EVENT_ID REASON` stops the mission.
 - `close EVENT_ID RUN_ID JOB_ID passed|failed ENVIRONMENT ARTIFACT RATIONALE [FOLLOW_UPS]` records a bound CI receipt and closes at `DONE` or `DONE_WITH_ACCEPTED_RISK` (comma-separated follow-up IDs for a failed receipt).
 - `verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT` is a local operator import after authenticating the external verifier and checking the artifact. Use a private mission directory and restrict the command to the designated operator.
+
+### Signed approvals and verification
+
+The optional [SignedAuthority](../runner/src/main/kotlin/org/evoleq/breed/runner/SignedAuthority.kt)
+adapter checks detached Ed25519 signatures for `approve`, `close` and `verification`.
+To require it, provision three settings in the protected mission file.
+Use distinct public keys in standard Base64-encoded X.509 SubjectPublicKeyInfo
+format. Keep the corresponding private keys with separate external signers.
+
+```properties
+authorityMode=ED25519_V1
+authorityHumanKey=REPLACE_WITH_HUMAN_PUBLIC_KEY
+authorityVerifierKey=REPLACE_WITH_VERIFIER_PUBLIC_KEY
+```
+
+Execution overrides cannot change these settings. Partial or invalid
+settings, unknown authority options and assigning the same key to both
+signers block initialization. When all authority settings are absent,
+the existing trusted local operator flow remains available. Protect configuration selection
+and the private mission directory. Anyone able to replace the entire
+configuration or write the store directly is outside this boundary.
+
+In signed mode append the original revision, phase and standard Base64
+signature to the following commands. Unsigned forms are rejected.
+
+```text
+approve EVENT_ID TARGET_ID REVISION PHASE SIGNATURE
+close EVENT_ID RUN_ID JOB_ID passed|failed ENVIRONMENT ARTIFACT RATIONALE [FOLLOW_UPS] REVISION FINAL_GATE SIGNATURE
+verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT REVISION VERIFICATION SIGNATURE
+```
+
+Use a stable event ID. The human independently confirms the exact target
+in `INITIAL_GATE` or `PLAN_GATE` and signs the reviewed candidate and CI decision at `FINAL_GATE`. The external verifier
+checks the artifact and signs its own result for `VERIFICATION`. Pilot
+uses participants `owner` and `verifier` respectively. The immutable
+contract uses the project identifier as repository, the configured
+contract ID and required code review. Use unique mission IDs within that
+trust domain. Reusing the same signed event after a restart is idempotent.
+A different command under an existing event ID is rejected. The journal
+retains the typed event. Archive detached signature evidence separately
+if the project needs later independent signature validation.
+
+For interoperable signers use `SignedAuthority.signingBytes(contract, phase, event)`.
+The v1 payload uses big-endian integers. Each string is a four-byte
+byte count followed by strict UTF-8 bytes, without normalization.
+Booleans are one byte (0 or 1). The ordered fields are
+
+1. `breed.signed-decision.ED25519_V1`, contract repository, contract ID,
+   verifier ID and the boolean requiring code review.
+2. Mission, event ID, signed 64-bit revision, phase name, participant role
+   name and participant ID.
+3. `APPROVE` followed by the target ID, `CLOSE` followed by the review ID,
+   receipt repository, contract ID, commit, run ID, job ID, boolean outcome,
+   environment, artifact, rationale, four-byte follow-up count and ordered
+   follow-up strings (comma-separated in the CLI), or `VERIFY` followed by
+   receipt repository, contract ID, handover ID, full commit, boolean
+   outcome, environment and artifact reference.
+
+Only these three typed commands with empty message lists are supported.
+Other operator actions and the low-level `Runner.human` and `Runner.verified`
+interfaces remain trusted local operations. Keep them inaccessible to
+workers. This mode supplies no login, key provisioning, key rotation
+or artifact validation service. See the [synthetic test](experiments/authority.md).
 
 ### Host layout for a pilot mission
 

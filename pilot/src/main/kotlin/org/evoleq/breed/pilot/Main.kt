@@ -5,7 +5,6 @@ import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Properties
 import java.time.Clock
 import kotlin.system.exitProcess
 
@@ -27,17 +26,13 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     require(args.size >= 2) {
         "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
     }
-    val config = Path.of(args.first()).toAbsolutePath().normalize()
-    val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
-    fun value(key: String) = requireNotNull(settings.getProperty(key)?.takeIf(String::isNotBlank)) {
-        "Missing pilot setting: $key"
-    }
-    fun path(key: String) = config.parent.resolve(value(key)).normalize()
+    val executionFile = hostEnvironment["BREED_PILOT_EXECUTION_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
+    val config = PilotConfiguration.load(Path.of(args.first()), executionFile)
     val request = args.drop(2)
     fun expect(count: Int) = require(request.size == count) { "Incorrect arguments for ${args[1]}" }
     if (args[1] == "inventory") {
         expect(0)
-        val entries = GitWorkspaces.inventory(path("repository"), path("workspaceRoot"), value("project"))
+        val entries = GitWorkspaces.inventory(config.path("repository"), config.path("workspaceRoot"), config.project)
         if (entries.isEmpty()) print("No managed worktrees.")
         for ((key, git) in entries) {
             print("mission=${key.mission} participant=${key.participant} path=${quotePath(git.path)} " +
@@ -46,33 +41,38 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         }
         return
     }
-    val mission = value("mission")
-    val owner = Participant("owner", Role.HUMAN)
-    val reviewer = Participant("reviewer", Role.REVIEWER)
-    val implementor = Participant("implementor", Role.IMPLEMENTOR)
-    val contract = VerificationContract(value("project"), value("verificationContract"),
-        verifierId = "verifier", requireCodeReview = true)
-    val genesis = Cooperation.start(mission, listOf(owner, reviewer, implementor),
-        verificationContract = contract)
-    val store = FileMissionStore(path("runtimeDirectory"), genesis)
+    val genesis = config.initialCooperation()
+    val mission = genesis.mission
+    val owner = genesis.participants.getValue(Role.HUMAN)
+    val reviewer = genesis.participants.getValue(Role.REVIEWER)
+    val implementor = genesis.participants.getValue(Role.IMPLEMENTOR)
+    val contract = checkNotNull(genesis.verificationContract)
+    val store = FileMissionStore(config.runtimeDirectory, genesis)
+    val authority = config.authority(store, contract)
     val workspaces by lazy {
-        GitWorkspaces(path("repository"), WorkspaceLayout(path("workspaceRoot")))
+        GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
     }
-    val model = value("model")
+    val model = config.value("model")
     val authEnvironment = hostEnvironment.filterKeys { it in setOf("HOME", "PATH", "CODEX_HOME") }
+    val protectedPaths = if (executionFile == null) emptyList() else {
+        val codexHome = authEnvironment["CODEX_HOME"]?.let(Path::of)
+            ?: authEnvironment["HOME"]?.let { Path.of(it).resolve(".codex") }
+        listOfNotNull(config.runtimeDirectory, codexHome?.normalize()?.resolve("auth.json"))
+    }
     val herd = Herd(RunnerSpec("codex-review", reviewer, reporting { task ->
-        managedWorktree(value("project"), workspaces,
-            { Checkout.Detached(it.handover?.commit ?: value("baseCommit")) }
+        managedWorktree(config.project, workspaces,
+            { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
         ) { workspace ->
-            CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(path("reviewerInstructions")), checkAccountQuota = true)
+            CodexEnvironment(config.path("codexExecutable"), workspace, authEnvironment,
+                model, Files.readString(config.path("reviewerInstructions")), checkAccountQuota = true,
+                protectedPaths = protectedPaths)
         }.report(task)
     }), RunnerSpec("codex-implement", implementor, reporting { task ->
-        managedWorktree(value("project"), workspaces, { Checkout.Branch(value("implementationBranch")) }
+        managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
         ) { workspace ->
-            CodexEnvironment(path("codexExecutable"), workspace, authEnvironment,
-                model, Files.readString(path("implementorInstructions")), checkAccountQuota = args[1] != "use-credits-once",
-                readOnly = args[1] == "run-read-only")
+            CodexEnvironment(config.path("codexExecutable"), workspace, authEnvironment,
+                model, Files.readString(config.path("implementorInstructions")), checkAccountQuota = args[1] != "use-credits-once",
+                readOnly = args[1] == "run-read-only", protectedPaths = protectedPaths)
         }.report(task)
     }))
     val runner = Runner(store, herd, clock)
@@ -86,6 +86,11 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         val revision = state.journal.firstOrNull { it.id == eventId }?.revision ?: state.revision
         render(runner.human(Event(mission, eventId, revision, owner, command)))
     }
+    fun signed(participant: Participant, command: Command) {
+        val (revision, phase, signature) = request.takeLast(3)
+        val event = Event(mission, request.first(), revision.toLong(), participant, command)
+        render(checkNotNull(authority).submit(Phase.valueOf(phase), event, java.util.Base64.getDecoder().decode(signature)))
+    }
     when (args[1]) {
         "status" -> { expect(0); print(runner.output().render()) }
         "run", "run-read-only" -> { expect(0); print(runner.runWithOutput().render()) }
@@ -97,9 +102,14 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
             check(runner.releaseForRetry(owner, request[0])) { "No matching dispatch eligible for retry" }
             print(runner.output().render())
         }
-        "approve" -> { expect(2); decide(Command.Approve(request[1])) }
+        "approve" -> {
+            expect(if (authority == null) 2 else 5)
+            val approval = Command.Approve(request[1])
+            if (authority == null) decide(approval) else signed(owner, approval)
+        }
         "close" -> {
-            require(request.size in 7..8) {
+            val fields = if (authority == null) request else request.dropLast(3)
+            require(fields.size in 7..8) {
                 "Expected EVENT_ID RUN_ID JOB_ID passed|failed ENVIRONMENT ARTIFACT RATIONALE [FOLLOW_UPS]"
             }
             val state = runner.status().state
@@ -107,10 +117,11 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
             val review = requireNotNull(state.review) { "No final review to close" }
             val outcome = request[3]
             require(outcome == "passed" || outcome == "failed") { "Expected passed or failed" }
-            val followUps = request.getOrNull(7)?.split(',')?.filter(String::isNotBlank).orEmpty()
-            decide(Command.Close(review.id, CiReceipt(
+            val followUps = fields.getOrNull(7)?.split(',')?.filter(String::isNotBlank).orEmpty()
+            val closure = Command.Close(review.id, CiReceipt(
                 contract.repository, contract.id, handover.commit, request[1], request[2],
-                outcome == "passed", request[4], request[5]), request[6], followUps))
+                outcome == "passed", request[4], request[5]), request[6], followUps)
+            if (authority == null) decide(closure) else signed(owner, closure)
         }
         "answer" -> { expect(2); decide(Command.Resolve(request[1])) }
         "stop" -> { expect(2); decide(Command.Stop(request[1])) }
@@ -125,13 +136,14 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
                 request[3], request.getOrNull(4)))
         }
         "verification" -> {
-            expect(7)
+            expect(if (authority == null) 7 else 10)
             val (eventId, handoverId, commit, outcome, environment) = request
             require(outcome in setOf("passed", "failed")) { "Expected passed or failed" }
             require(request[5] == contract.id) { "Unexpected verification contract" }
-            render(runner.verified(contract.verifier, eventId, VerificationReceipt(
-                contract.repository, request[5], handoverId, commit,
-                outcome == "passed", environment, request[6])))
+            val receipt = VerificationReceipt(contract.repository, request[5], handoverId, commit,
+                outcome == "passed", environment, request[6])
+            if (authority == null) render(runner.verified(contract.verifier, eventId, receipt))
+            else signed(contract.verifier, Command.Verify(receipt))
         }
         else -> throw IllegalArgumentException("Unknown pilot command: ${args[1]}")
     }
