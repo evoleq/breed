@@ -13,6 +13,7 @@ Each report includes:
 3. Its local steps/types and the relevant boundary or adapter, showing where technical mechanics and effects are placed. Explain how the implementation preserves prerequisites, input/output context, state and authorization where relevant.
 4. One representative test scenario and the corresponding actual verification result. Explain what it establishes and what remains unverified.
 5. Remaining noise, exceptions to the project's architectural conventions, or unnecessary abstraction. Show counterexamples or changed code that is difficult to read, not only favorable snippets. Where helpful, show exact before/after excerpts with their respective commits.
+6. Trace inherited decisions to their authority and scope. Show which existing code moved, changed or remained as evidence. Verify preserved behavior against the predecessor and challenge duplicate implementations, unjustified replacement or expired exceptions.
 
 Keep the main walkthrough short (normally three to five focused excerpts, not a fixed quota). Provide source links and offer further detail rather than dumping a large diff. Use the project's private authorized channel; never publish credentials, private code, personal data or raw model output to a public log.
 
