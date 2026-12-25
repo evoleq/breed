@@ -178,13 +178,26 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             attempt == null) {
             Update(snapshot, false)
         } else if (attempt.outcome == DispatchOutcome.REJECTED &&
-            snapshot.state.phase in setOf(Phase.REVIEWER_DIALOGUE, Phase.IMPLEMENTOR_DIALOGUE)) {
+            snapshot.state.phase in setOf(Phase.REVIEWER_PLAN, Phase.IMPLEMENTOR_PLAN,
+                Phase.REVIEWER_DIALOGUE, Phase.IMPLEMENTOR_DIALOGUE)) {
             // Preserve the rejection and its receipt. A new turn gets its own dispatch ID.
             Update(snapshot.copy(claim = null), true)
         } else if (attempt.outcome == DispatchOutcome.UNCERTAIN) {
             Update(snapshot.copy(claim = null)
                 .recordUsage(claim, DispatchOutcome.RECONCILED_RETRY, attempt.report), true)
         } else Update(snapshot, false)
+    }
+
+    /** Human operator attests that a STARTED effect has ended and inspected its workspace. */
+    fun recoverStarted(operator: Participant, dispatchId: String, reason: String): Boolean = store.transact { snapshot ->
+        require(reason.isNotBlank()) { "Recovery reason is required" }
+        val claim = snapshot.claim
+        val attempt = snapshot.usage.lastOrNull { it.dispatchId == dispatchId }
+        if (operator != snapshot.state.participants[Role.HUMAN] ||
+            claim?.id != dispatchId || snapshot.state.phase == Phase.HALTED ||
+            attempt?.outcome != DispatchOutcome.STARTED) Update(snapshot, false)
+        else Update(snapshot.copy(claim = null)
+            .recordUsage(claim, DispatchOutcome.RECONCILED_RETRY, attempt.report), true)
     }
 
     /** Import from the project's authenticated verification boundary. The caller verifies the artifact. */

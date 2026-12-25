@@ -118,3 +118,14 @@ that execution has ended and inspect any external effects.
 The manual **Breed Pilot** workflow targets the `solyton-breed` label and checks that the assigned runner is named `solyton`. The job runs from the default branch and uses the host-installed entry point at `~/.local/bin/breed-pilot` with `~/.config/breed/pilot.properties`. The runner account supplies the existing Codex authentication and persistent worktrees. The public job log reports only the invocation result. Mission output stays in `~/.local/state/breed/dispatch-reports` on the host.
 
 To check the wiring, dispatch `status` first. Use `run` for an explicitly authorized agent invocation. Use `resume-due` for a due wait or from the previously described host scheduler. Enable only trusted workflow revisions on the runner group. The dispatcher has no pull-request trigger and does not check out arbitrary workflow input as code.
+# Recovering a stranded STARTED dispatch
+
+If an operator invocation ended after claiming a dispatch, first confirm that its
+agent process has stopped and inspect the participant worktree for effects. Only
+then use `pilot CONFIG recover-started DISPATCH_ID "inspection reason"` as the
+human operator. The command requires the exact active dispatch ID, a nonempty
+reason, and a `STARTED` usage outcome. It records `RECONCILED_RETRY` and clears
+the claim; the next `run` creates a new dispatch ID. Never use this while the
+original invocation may still be running, since its late result would race the
+retry.
+

@@ -117,6 +117,23 @@ private fun operatorReconcilesUncertainDispatch() = withStore { dir ->
     println("PASS operatorReconcilesUncertainDispatch")
 }
 
+private fun operatorRecoversOrphanedStartedDispatch() = withStore { dir ->
+    lateinit var runner: Runner
+    val herd = Herd(RunnerSpec("review", reviewer, Environment {
+        val id = checkNotNull(runner.status().claim).id
+        check(!runner.recoverStarted(reviewer, id, "inspected"))
+        check(!runner.recoverStarted(human, "wrong", "inspected"))
+        check(runner.recoverStarted(human, id, "process ended; workspace inspected"))
+        check(!runner.recoverStarted(human, id, "duplicate"))
+        Command.Propose("Late result")
+    }))
+    runner = Runner(FileMissionStore(dir, initial()), herd)
+    check(runner.next() is Tick.Blocked)
+    check(runner.status().claim == null)
+    check(runner.status().usage.single().outcome == DispatchOutcome.RECONCILED_RETRY)
+    println("PASS operatorRecoversOrphanedStartedDispatch")
+}
+
 private fun revokeDuringEffect() = withStore { dir ->
     val store = FileMissionStore(dir, initial())
     val herd = Herd(RunnerSpec("review", reviewer, Environment {
@@ -414,6 +431,7 @@ fun main(args: Array<String>) {
     resumesAfterQuotaReset()
     verificationBindsContractAndCandidate()
     operatorReconcilesUncertainDispatch()
+    operatorRecoversOrphanedStartedDispatch()
     rejectedDialogue()
     singleFundedTurn()
     println("All 14 runner scenarios passed.")

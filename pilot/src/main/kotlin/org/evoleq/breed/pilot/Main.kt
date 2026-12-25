@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|release-for-retry|recover-started|approve|close|answer|feedback|disposition|verification|stop [arguments]"
     }
     val config = Path.of(args.first()).toAbsolutePath().normalize()
     val settings = Properties().apply { Files.newBufferedReader(config).use(::load) }
@@ -95,6 +95,11 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         "release-for-retry" -> {
             expect(1)
             check(runner.releaseForRetry(owner, request[0])) { "No matching dispatch eligible for retry" }
+            print(runner.output().render())
+        }
+        "recover-started" -> {
+            expect(2)
+            check(runner.recoverStarted(owner, request[0], request[1])) { "No matching STARTED dispatch" }
             print(runner.output().render())
         }
         "approve" -> { expect(2); decide(Command.Approve(request[1])) }
