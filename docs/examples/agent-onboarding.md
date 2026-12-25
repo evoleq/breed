@@ -25,6 +25,14 @@ instead of duplicating them. Keep completed records out of Git. Use the
 > unknown. Do not start a mission, invoke agents, change state or run builds.
 > Return the report to the operator and wait.
 
+## [CSA Academy](../academy/README.md) evidence
+
+- Role and scope, model and effort, exercise revision or equivalent prior evidence
+- Applicable criteria, source references, observed trace and counterexample
+- Independent assessor and UTC, status per criterion, untested claims and limits
+- Gap, next authorized practice, original and revised assessment references
+- Practice time and usage by role, separate from mission execution
+
 ## Evidence and operator assessment
 
 - Newcomer's answers, source references and capability status per required operation

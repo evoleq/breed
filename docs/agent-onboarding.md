@@ -56,6 +56,14 @@ only work that depends on it. Do not spend a provider call to test access.
 | Implementor | Name the approved slice, reusable symbols, first regression check, assigned branch and allowed paths. If planning, name the approval still required. | Planning allows no implementation. Never repurpose the reviewer worktree. |
 | Verifier | Identify the trusted verification contract, handover, candidate, environment, artifact and an observation that would invalidate the receipt. | A report by the implementor cannot substitute for independent verification. Never attest to an unexecuted check. |
 
+### Practical CSA readiness
+
+Use the [CSA Academy](academy/README.md) to check role-specific architectural
+skills before assigning the relevant work. Prefer existing demonstrations.
+For a gap, select the smallest applicable exercise and note its permitted
+scope. A read-only answer can demonstrate reasoning. Record execution
+separately. Do not initiate training runs or research from this procedure.
+
 ## 3. Reconstruct the next step
 
 Before acting, answer these questions in the private record or existing role
