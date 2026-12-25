@@ -125,6 +125,18 @@ The operator checked these authorized local records with the `b6389f4` CI ZIP in
 - **Retrospective.** Let authorized people append interviews, ratings and notes separately from the execution journal, keyed to the run and reviewed revision with author, date and questionnaire version. Use the [existing interview guide](experiments/first-self-hosted-trial.md#human-interview-after-the-experiment) with open questions before optional ratings. Preserve corrections and distinguish human feedback from inferred observations.
 - **Comparison.** Compare selected runs side by side using outcome, human interventions, verification, effort and available [usage data](usage-accounting.md). Show coverage, missing values and differences in task scope. A continuation and its predecessor are related observations, not independent trials. Keep ratings by dimension and avoid an aggregate quality score.
 
+## Future work · Agent onboarding and shared memory
+
+Deferred research question, 2026-12-25. Outside UI 004.0.b. No storage design or implementation selected.
+
+**Onboarding.** Use the [Junie experience](experiments/junie-operator-ui-004-0-b.md) to design a repeatable introduction for new agents and providers. Identify the assigned role, capabilities, access limits and independence requirements. Supply the minimum pinned context, [inherited decisions and reusable code](csa-policy.md#inherited-decisions-and-reuse), current gate and evidence. Ask the newcomer to reconstruct the next permitted action and one prohibited action before acting. Apply the [operator shift procedure](operator-shift.md) only when control changes.
+
+**Memory experiment.** First measure onboarding with existing versioned records alone. Compare that baseline with private agent notes, group knowledge scoped to a mission or team, and shared project knowledge. Determine what each scope needs to retain across sessions. A reviewer must be able to inspect common facts independently without inheriting an implementor's conclusions.
+
+Before any pilot, specify authorship, source revisions, read and write permissions, conflict resolution, expiry, correction and deletion. Keep private data isolated. Breed remains authoritative for mission state and human approvals. Remembered instructions cannot grant permissions.
+
+Compare successful reconstruction, missed decisions, redundant work, human corrections, time and tokens per role. Include stale information and unauthorized cross-group disclosure as failure cases. Keep the simplest approach supported by evidence.
+
 ## How the parts fit together
 
 - **Definition.** A process describes functional components and their connections. Services, tools, human gates, verifiers, filters, transformations and whole sub-processes can be nodes. Distinguish role responsibilities, the agents assigned to them and the services they provide. Directed edges can represent communication, data flow, control or dependencies. A composite can expose its own graph on expansion.
