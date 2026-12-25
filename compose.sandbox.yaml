@@ -9,5 +9,6 @@ services:
       # Docker ignores this option on hosts without AppArmor.
       - apparmor=breed-sandbox
       # The kernel only lets a sandbox mount its own /proc if the container's /proc has no masked
-      # paths. Without its own /proc, a sandbox could reach other processes' files through it.
+      # paths. This keeps Claude Code's full sandbox instead of its weaker nested mode, which
+      # would show role commands the container's other processes.
       - systempaths=unconfined
