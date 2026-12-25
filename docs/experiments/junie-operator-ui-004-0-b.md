@@ -1,8 +1,8 @@
 # Junie as Breed operator · UI 004.0.b
 
-**Current assignment: C, operator analysis only.** A and B are historical.
-The mission reached INITIAL_GATE. Do not repeat earlier dispatches.
-Reading this file authorizes no mission transition.
+**A through C are complete.** The last confirmed state is INITIAL_GATE.
+[Section D](#d-joint-planning-through-plan_gate) is the proposed next step.
+Do not repeat previous assignments. Reading this file authorizes no transition.
 
 ## Source and execution boundaries
 
@@ -135,7 +135,7 @@ The only permitted writes in B are the private evidence and required Breed-manag
 runtime and reviewer workspace. Later build work requires separate approval,
 resource preflight, serial execution, one worker and pressure monitoring.
 
-## C · Reconcile the current plan at INITIAL_GATE
+## C · Reconcile the current plan at INITIAL_GATE (completed)
 
 **Operator only.** A and B have already run. The observed checkpoint was
 revision 3, INITIAL_GATE, ToolKit af08af0. Do not replay either assignment.
@@ -197,6 +197,90 @@ owner decisions. Log usage as below and return to the owner at the same gate.
 
 **No new dispatch or gate transition.** No approval, implementation, repository
 change, build, test, study, publish or merge. Only private log and addendum writes.
+
+## D. Joint planning through PLAN_GATE
+
+**Proposed scope, awaiting the owner's explicit INITIAL_GATE decision.** Junie
+remains operator. Use the existing independent plan and private addendum C.
+Keep the reviewer event, mission files, policy hashes and source pins intact.
+Record this supplement separately with its commit. If the owner authorizes
+planning, supply the constraints to both roles and preserve the implementor's
+independent judgement. This document cannot grant approval.
+
+### Before dispatch
+
+- Recheck the recorded revision 3, INITIAL_GATE, target and latest owner
+  decision, claims and other active writers. Reconcile any drift before acting.
+  Verify the remote stack and local branch against the pins above. Recheck
+  disk, memory, swap and quota. Record evidence privately.
+- Request authority for the isolated implementor worktree and at most **three
+  additional Breed planning dispatches total**, including unsuccessful attempts.
+  Keep the reviewer checkout detached and read-only. Do not assign the planning
+  copy to either role. No new operator shift is implied.
+- Suggested settings are Junie as operator (record actual model and effort),
+  gpt-6.1-sol Medium for implementor planning and gpt-6.3-astra Medium for
+  reviewer dialogue. The prepared pilot has one model setting. Verify the
+  effective model per role before dispatch. If the requested split cannot be
+  honored with authorized configuration, report the difference and ask before
+  spending quota. Never silently change the pinned configuration.
+- After approval, follow the [kernel transitions](../../core/src/main/kotlin/org/evoleq/breed/core/Cooperation.kt#L311-L325)
+  one turn at a time. Expect an independent implementor plan, a reviewer joint
+  proposal and an implementor response to that proposal. Agreement must target
+  the current joint proposal. Stop at PLAN_GATE, an earlier human question,
+  uncertain outcome or exhausted budget, whichever comes first. If agreement
+  needs another round, present the exact disagreement and wait.
+
+### Required joint plan
+
+**Extract the existing implementation.** Carry section C's inventory into the
+joint proposal. For each component cite source lines, destination, smallest
+change, regression evidence and who maintains it after migration. Keep the
+existing experiments reproducible at their pins. Explain how the new external
+callers exercise the production artifact and how to avoid two maintained
+implementations. Require a concrete incompatibility before replacing code.
+
+Address these three review concerns explicitly.
+
+1. **Equality.** Reference order is fixed. Row order is a separate choice.
+   Compare the following observations before proposing equality and hashing.
+
+   | Change | Required distinction |
+   | --- | --- |
+   | Permute rows, keeping every ID and reference list | Enumeration changes. An ID-indexed structural comparison can still agree. |
+   | Reverse two distinct arrow endpoints | Ordered structure and direction change even if the unlabeled graphs are isomorphic. |
+   | Rename IDs consistently through a bijection | Isomorphism can hold while identity-preserving equality fails. |
+   | Reformat JSON whitespace only | Bytes differ while decoded rows agree. |
+
+   Compare explicit structural comparison with public snapshot value equality.
+   State the laws, hash implications and planned counterexample tests. Do not
+   silently make insertion order part of graph identity.
+2. **Effort and cost.** The original 14–28 and revised 17–32 person-hour ranges
+   are estimates. Neither authorizes spend. Explain the increase by comparing
+   scope and assumptions. Separate extraction, contract changes, JSON adapter
+   overhead, shared integration, consumer checks, platform execution, independent
+   review and corrections. Avoid double counting. Keep host availability,
+   queue time, roles, tokens and billing units distinct. Provide the smallest
+   viable first slice and a stop condition before requesting implementation.
+3. **CSA and actual ToolKit reuse.** Compare the existing structural factory,
+   policy callback, typed reading failures and non-inline sequencing with the
+   pinned [ToolKit Result contract](https://github.com/evoleq/toolkit/blob/af08af04de0faf3d42a4336f300b17d2bdcb6ace/toolkit-result/src/commonMain/kotlin/evoleq/toolkit/result/Result.kt#L9-L47).
+   Show whether callers can recover the failing ID and reference position
+   without parsing text. Trace short-circuiting, cancellation and the policy
+   veto on both construction and deletion. Check actual Flow, Store, Action
+   and optics contracts where relevant. Explain adoption or omission by
+   semantics, reader effort and dependency cost. Keep effects with the host.
+   No duplicate generic abstraction or speculative wrapper.
+
+Return a recommendation and smaller alternative for the public API, failure
+and policy migration, JSON v1 placement, dependency direction and packaging.
+Include future TDD steps and separate target evidence for declaration,
+compilation, execution and wire exchange. The Windows task ran, the macOS
+serialization test was skipped and earlier exceptions do not transfer. Identify
+hosts, resource thresholds and decisions still needed from the owner.
+
+**No implementation, builds, tests, verification runs, study, publication,
+merge or PLAN_GATE approval.** Return a short German decision brief with
+source links and private per-role accounting. Preserve remaining dissent.
 
 ## Accounting for all assignments
 
