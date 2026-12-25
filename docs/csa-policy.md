@@ -17,6 +17,40 @@ This policy binds humans and agents planning, implementing and reviewing changes
 - When a process has multiple interpretations, identify shared step IDs, roles, preconditions, outcomes and observations. Separate execution from projections, tests and guidance. Specify what each interpreter can observe or do and check agreement on shared facts. For runtime composition, cover dependency compatibility, capability grants, version changes, activation, disposal and revoked callbacks when affected.
 - Use executable workflows as living documentation. Separate test setup from the business trajectory. Distinguish the attempted action, observed result and unverified claims. Preserve the difference between local correctness, integration and delivery evidence.
 
+## Inherited decisions and reuse
+
+Before planning a successor mission, the operator supplies both roles with a
+short, source-pinned inventory. Use the same factual baseline while preserving
+independent judgement. Check the previous owner decisions, implementation,
+executable contracts, accepted deviations and pending questions. Distinguish:
+
+- **Decided** — cite the authority, revision, rationale and applicable scope.
+  Within that scope the decision stands. Proposals and provisional preferences
+  retain their original status.
+- **Implemented** — cite the actual symbols and tests, including their source
+  set, visibility and verification limits. Separate experiments from public APIs.
+- **Open** — identify the unresolved choice, alternatives and decision owner.
+- **Required change** — describe only the gap between the baseline and the goal.
+
+At INITIAL_GATE and PLAN_GATE, map each relevant component to reuse unchanged,
+extract or move, refactor locally, retain as evidence, replace, or defer. Compare
+against the existing implementation before estimating incremental work. Explain
+any replacement or parallel implementation with a concrete incompatibility,
+the smallest alternative, protected observations and regression checks.
+Preserve existing behavior evidence while migrating code. Identify which copy
+owns future changes and how temporary duplication ends.
+
+Reopen a settled decision only for new evidence, changed constraints or an
+explicit owner request. Cite the prior decision, counterexample, impact and
+proposed replacement. Keep the prior decision in force until the designated
+authority records a change. Escalate unresolved conflicts at the current gate.
+
+At handover reconcile the inventory with the actual diff. At independent review
+check each departure and its evidence. Carry forward only applicable decisions
+and unresolved obligations. Record explicit supersessions. Reuse the
+[shift record](examples/operator-shift.md) when control changes. Do not duplicate
+the record or invent a predecessor for a first mission.
+
 ## Responsibilities at existing gates
 
 | Phase | Required evidence |

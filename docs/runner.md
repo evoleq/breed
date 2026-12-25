@@ -91,6 +91,14 @@ Run `pilot CONFIG inventory` to list registered worktrees under the configured `
 - `close EVENT_ID RUN_ID JOB_ID passed|failed ENVIRONMENT ARTIFACT RATIONALE [FOLLOW_UPS]` records a bound CI receipt and closes at `DONE` or `DONE_WITH_ACCEPTED_RISK` (comma-separated follow-up IDs for a failed receipt).
 - `verification EVENT_ID HANDOVER_ID COMMIT passed|failed ENVIRONMENT CONTRACT_ID ARTIFACT` is a local operator import after authenticating the external verifier and checking the artifact. Use a private mission directory and restrict the command to the designated operator.
 
+### Operator changes
+
+Follow the [mandatory operator shift procedure](operator-shift.md) before
+assuming control of a mission, its branch or its worktree. Use a private
+[handoff record](examples/operator-shift.md). Supply the approved decisions
+and existing implementation inventory to both roles before the next authorized
+planning step. Preserve the active gate and original journal.
+
 ### Host layout for a pilot mission
 
 Copy [pilot.properties](examples/pilot.properties) into a private directory on the pilot host. Keep `source`, `workspaces` and `runtime` on persistent storage. The worktree root must be separate from the source checkout. The host account that runs the pilot uses its own Codex CLI authentication. The config file references project-owned role instruction files and contains no credentials.

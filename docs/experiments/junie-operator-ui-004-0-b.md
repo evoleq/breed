@@ -1,9 +1,8 @@
 # Junie as Breed operator · UI 004.0.b
 
-This document records two assignments. **Reading it grants no permission to start.**
-Assignment A is complete according to the operator's private report. Do not repeat it.
-Assignment B is pending explicit owner authorization. Preparing this file, selecting a
-revision or asking what is needed does not authorize dispatch.
+**Current assignment: C, operator analysis only.** A and B are historical.
+The mission reached INITIAL_GATE. Do not repeat earlier dispatches.
+Reading this file authorizes no mission transition.
 
 ## Source and execution boundaries
 
@@ -88,7 +87,7 @@ Keep the private report and English log under `experiments/junie-onboarding-001/
 in the pilot root. The completed files are `preflight-report.md` and
 `activity-log.md`. Do not overwrite or publish either.
 
-## B · One independent reviewer plan through INITIAL_GATE (pending)
+## B · One independent reviewer plan through INITIAL_GATE (historical)
 
 **Activation requires a new owner instruction explicitly authorizing B, the
 mission-specific runtime and reviewer workspace, and one potentially billable
@@ -136,7 +135,70 @@ The only permitted writes in B are the private evidence and required Breed-manag
 runtime and reviewer workspace. Later build work requires separate approval,
 resource preflight, serial execution, one worker and pressure monitoring.
 
-## Accounting for both assignments
+## C · Reconcile the current plan at INITIAL_GATE
+
+**Operator only.** A and B have already run. The observed checkpoint was
+revision 3, INITIAL_GATE, ToolKit af08af0. Do not replay either assignment.
+Use this document's pinned revision for the [operator shift](../operator-shift.md)
+and [inheritance rule](../csa-policy.md#inherited-decisions-and-reuse).
+Keep the original Breed and ToolKit source pins and the existing mission bundle.
+Document the policy supplement privately. Do not rewrite frozen inputs.
+
+Read the saved reviewer proposal and prior owner decisions. Confirm the current
+gate and target, role receipts and clean detached reviewer checkout. Junie remains
+operator. This follow-up requests a private addendum to the existing proposal.
+Do not overwrite the reviewer event or present your addendum as an independent
+review. If the checkpoint changed, report the difference and stop.
+
+Record `feature/ui-004-0-b-toolkit-graph` and its worktree allocation for the
+next operator. Distinguish the detached planning copy and the read-only reviewer
+worktree from any assigned implementation checkout. If none exists, say so.
+Do not create a checkout or repurpose the reviewer worktree at this gate.
+
+### Decisions to carry forward
+
+- The owner selected a separate optional `toolkit-graph` KMP module. The module
+  is planned. The existing model is implemented in commonTest. Extract and
+  evolve it into commonMain. Preserve the generalized ordered-reference model,
+  external interpretations, local validation with separately composable global
+  validation, and separation of structure, geometry and execution authority.
+- Direct is the provisional reading reference. Keep Composed as comparison
+  evidence. The reply study remains deferred. Do not transfer 004.0.a's host
+  exceptions. Distinguish the Windows CI task from the skipped macOS task.
+- Keep public signatures, typed structural failures, policy callback migration,
+  equality, JSON packaging, integration sequence, host evidence and budget open.
+  A separate JSON artifact is a proposal. JSON v1 interoperability is required.
+
+### Deliverable for the owner
+
+Prepare a compact German decision brief and an English private inventory.
+Use the [module brief](https://github.com/evoleq/toolkit/blob/af08af04de0faf3d42a4336f300b17d2bdcb6ace/docs/plans/GRAPH-MPP.md)
+and the [existing graph sources](https://github.com/evoleq/toolkit/tree/af08af04de0faf3d42a4336f300b17d2bdcb6ace/toolkit-serialization/src/commonTest/kotlin/evoleq/toolkit/serialization/graph).
+For each item cite exact files, symbols and lines, current behavior, proposed
+destination, reuse choice, required edits and a preservation check.
+
+| Existing evidence | Question to resolve |
+| --- | --- |
+| general/Snapshot.kt and SnapshotTest.kt | Which indexing, copying, lookup, incoming reference and atomic removal code can move intact? How will callback users retain their checks? |
+| general/Exchange.kt and existing fixtures | How can the v1 codec move without vocabulary leakage or a dependency cycle? Compare adapter placement and publication costs. |
+| typed/Contracts.kt, Context.kt and SequencingTest.kt | Which failures belong to consumers? Check Reading.then, its non-inline history and existing ToolKit alternatives before adding types. |
+| typed/Direct.kt, Composed.kt and Validation.kt | Preserve owner direction, first rejection, independent cycle detection and parallel p2 identity. Keep domain rules in callers. |
+| Earlier graph variants, BreedProjection, fixtures and tests | Which evidence stays frozen? How will external consumers exercise the extracted artifact without friend access or a second maintained implementation? |
+
+Distinguish graph isomorphism, identity-preserving structural equality,
+enumeration order and wire equality. Give counterexamples for permuting rows,
+reversing arrow endpoints and changing only JSON formatting. Preserve ordered
+references. Do not infer ordered snapshot equality from v1 serialization.
+
+Replace the broad estimate with a breakdown for extraction, necessary contract
+changes, consumer tests, integration and target verification. Separate optional
+packaging work and quantify unknowns only when supported. List only genuine
+owner decisions. Log usage as below and return to the owner at the same gate.
+
+**No new dispatch or gate transition.** No approval, implementation, repository
+change, build, test, study, publish or merge. Only private log and addendum writes.
+
+## Accounting for all assignments
 
 Record timestamps, role, actual agent, provider, model, effort, transport, calls,
 unique receipt references, input, cached subset, output, credits and units, elapsed
