@@ -24,11 +24,14 @@ internal data class AgentChoice(val provider: Provider, val model: String)
 
 /** `provider` and `model` apply to both roles. A role that names its own provider also names its model. */
 internal fun PilotConfiguration.agent(role: String): AgentChoice {
+    checkRoleSettings(role)
     val ownProvider = optional("${role}Provider")
     val name = ownProvider ?: optional("provider") ?: Provider.CODEX.id
     val provider = requireNotNull(Provider.entries.singleOrNull { it.id == name }) {
         "Unknown pilot provider: $name. Expected codex or claude"
     }
-    val model = optional("${role}Model") ?: value(if (ownProvider == null) "model" else "${role}Model")
+    val model = requireNotNull(optional("${role}Model") ?: optional("model").takeIf { ownProvider == null }) {
+        "Missing pilot setting: ${role}Model" + if (ownProvider == null) " or model" else ""
+    }
     return AgentChoice(provider, model)
 }

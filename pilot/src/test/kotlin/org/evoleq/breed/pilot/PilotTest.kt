@@ -99,6 +99,9 @@ fun main() {
                 exit 0
             fi
             task=$(/bin/cat)
+            role=$(printf '%s\n' "${'$'}task" | /bin/sed -n 's/^Role: //p')
+            while [ "${'$'}1" != "--model" ]; do shift; done
+            printf '%s %s\n' "${'$'}role" "${'$'}2" >> "${'$'}{0%/*}/codex-models"
             printf '%s\n' "${'$'}task" | /bin/grep -q 'Mission: pilot-fixture'
             if printf '%s\n' "${'$'}task" | /bin/grep -q 'Phase: REVIEWER_DIALOGUE'; then
                 /bin/cat <<'JSONL'
@@ -182,6 +185,44 @@ fun main() {
         check(state.journal.takeLast(2).map { it.participant.role } == listOf(Role.IMPLEMENTOR, Role.REVIEWER))
         check(state.phase == Phase.QUESTION)
         check(Files.isRegularFile(directory.resolve("workspaces/sample/pilot-fixture/implementor/example.txt")))
+        val models = directory.resolve("codex-models")
+        check(Files.readAllLines(models).toSet() == setOf("REVIEWER fixture-model", "IMPLEMENTOR fixture-model"))
+        println("PASS one shared model reaches both roles")
+        Files.delete(models)
+        val rolesConfig = directory.resolve("roles.properties")
+        Files.writeString(rolesConfig, Files.readString(config)
+            .replace("mission=pilot-fixture", "mission=pilot-fixture-roles")
+            .replace("runtimeDirectory=state", "runtimeDirectory=roles-state"))
+        val withoutModel = Files.readString(executionFile).replace("model=fixture-model", "")
+            .replace("feature/pilot", "feature/roles")
+        git("branch", "feature/roles")
+        val rolesExecution = executionDirectory.resolve("roles.properties")
+        fun roles(settings: String, vararg command: String): String {
+            Files.writeString(rolesExecution, withoutModel + "\n" + settings)
+            return buildString {
+                pilot(listOf(rolesConfig.toString(), *command),
+                    mapOf("BREED_PILOT_EXECUTION_CONFIG" to "runner/roles.properties"), { appendLine(it) })
+            }
+        }
+        val ownModels = "reviewerModel=review-model\nimplementorModel=implement-model"
+        val plan = roles(ownModels, "run")
+        roles(ownModels, "approve", "roles-plan",
+            checkNotNull(Regex("APPROVAL_REQUIRED] to=HUMAN target=([^ ]+)").find(plan)).groupValues[1])
+        roles(ownModels, "run-read-only")
+        check(Files.readAllLines(models).toSet() == setOf("REVIEWER review-model", "IMPLEMENTOR implement-model"))
+        println("PASS each role runs with its own model")
+        // Role settings are also allowed in the mission file, which has no general check for unknown keys.
+        val singleFile = directory.resolve("single.properties")
+        fun rejectedRole(settings: String): String {
+            Files.writeString(singleFile, Files.readString(rolesConfig) + "\n" + settings)
+            val failure = runCatching { pilot(listOf(singleFile.toString(), "status"), emptyMap(), {}) }
+            return checkNotNull(failure.exceptionOrNull()?.message) { "Accepted: $settings" }
+        }
+        check("implementorModel or model" in rejectedRole("reviewerModel=review-model"))
+        check("Empty role setting: reviewerModel" in rejectedRole("model=shared\nreviewerModel="))
+        check("Unsupported role settings: reviewer.model" in rejectedRole("model=shared\nreviewer.model=review-model"))
+        check("Unsupported role settings: implementormodel" in rejectedRole("model=shared\nimplementormodel=other"))
+        println("PASS incomplete, empty and misspelled role settings are rejected")
         val claude = directory.resolve("claude-fixture")
         Files.writeString(claude, """
             #!/bin/sh
