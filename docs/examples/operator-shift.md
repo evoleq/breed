@@ -23,6 +23,11 @@ UTC. Do not publish completed records. Follow the [procedure](../operator-shift.
 | --- | --- | --- | --- |
 | | | | |
 
+## Incoming operator readiness
+
+Include or link the [onboarding answers](agent-onboarding.md), role capability
+checks and remaining limitations. Readiness alone does not transfer control.
+
 ## Acceptance
 
 - Incoming operator, model, effort, transport, UTC and independent observations

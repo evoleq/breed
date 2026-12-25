@@ -125,11 +125,13 @@ The operator checked these authorized local records with the `b6389f4` CI ZIP in
 - **Retrospective.** Let authorized people append interviews, ratings and notes separately from the execution journal, keyed to the run and reviewed revision with author, date and questionnaire version. Use the [existing interview guide](experiments/first-self-hosted-trial.md#human-interview-after-the-experiment) with open questions before optional ratings. Preserve corrections and distinguish human feedback from inferred observations.
 - **Comparison.** Compare selected runs side by side using outcome, human interventions, verification, effort and available [usage data](usage-accounting.md). Show coverage, missing values and differences in task scope. A continuation and its predecessor are related observations, not independent trials. Keep ratings by dimension and avoid an aggregate quality score.
 
-## Future work · Agent onboarding and shared memory
+## Agent onboarding
 
-Deferred research question, 2026-12-25. Outside UI 004.0.b. No storage design or implementation selected.
+Use the [onboarding plan](agent-onboarding.md) and [private record](examples/agent-onboarding.md) for incoming agents. The [Junie case](experiments/junie-operator-ui-004-0-b.md) illustrates the difference between operating Breed and providing a native role adapter. Follow the [operator shift procedure](operator-shift.md) when control changes.
 
-**Onboarding.** Use the [Junie experience](experiments/junie-operator-ui-004-0-b.md) to design a repeatable introduction for new agents and providers. Identify the assigned role, capabilities, access limits and independence requirements. Supply the minimum pinned context, [inherited decisions and reusable code](csa-policy.md#inherited-decisions-and-reuse), current gate and evidence. Ask the newcomer to reconstruct the next permitted action and one prohibited action before acting. Apply the [operator shift procedure](operator-shift.md) only when control changes.
+## Future work · Shared memory
+
+Deferred research question. Outside UI 004.0.b. No storage design or implementation selected.
 
 **Memory experiment.** First measure onboarding with existing versioned records alone. Compare that baseline with private agent notes, group knowledge scoped to a mission or team, and shared project knowledge. Determine what each scope needs to retain across sessions. A reviewer must be able to inspect common facts independently without inheriting an implementor's conclusions.
 

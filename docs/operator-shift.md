@@ -5,6 +5,8 @@ person, agent, provider or session, including recovery after a crash. It also
 applies between missions when a successor inherits work. A consultation, code
 review or status check alone transfers no control.
 
+Use the [onboarding procedure](agent-onboarding.md) for role readiness. Record both checks in one private shift record.
+
 **One operator may act at a time.** The owner designates the successor. A new
 session does not authorize another dispatch. Keep the existing human gates.
 This is an operating rule. The pilot's transaction lock protects individual
