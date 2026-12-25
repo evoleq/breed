@@ -29,6 +29,35 @@ and a dedicated writable volume. This pilot serves local native clients and
 rejects browser origins. Remote access and tools that dispatch agents or
 record decisions need a separate authorization design.
 
+## Run independent instances on one host
+
+The published host port defaults to 8740. Set `BREED_MCP_PORT` to a free
+host port for an additional instance; the internal container port stays 8740
+and the host binding stays on loopback. Keep the existing instance's Compose
+project name unchanged to preserve its volume and journal.
+
+For a new instance, use a distinct Compose project name and its own generated
+pilot configuration (with its own project/mission and runtime directory):
+
+```sh
+BREED_MCP_PORT=8741 \
+BREED_PILOT_CONFIG=/absolute/path/to/other/project/build/breed/pilot.properties \
+docker compose -p breed-lab up --build -d
+```
+
+Register `http://127.0.0.1:8741/mcp` as a separate MCP server. Check
+`breed_status` on both endpoints and verify their project and mission IDs.
+Compose project names scope the named volumes independently. Never reuse
+another mission's state, implementation worktree or private configuration.
+Keep the same project name for subsequent restarts; do not remove its volume
+unless explicitly intending to discard its persisted history. Use the same
+Docker engine as the existing deployment where appropriate.
+
+This is independent status-server deployment, not concurrent agent execution
+coordination. Before live agent dispatch, each mission needs its own verified
+execution configuration and preflight; shared quotas and resources remain
+the operator's responsibility.
+
 ## Use the alpha image
 
 The alpha release workflow publishes `ghcr.io/evoleq/breed:0.1.0-alpha.1` after

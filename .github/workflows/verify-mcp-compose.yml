@@ -73,6 +73,20 @@ jobs:
           "${pilot[@]}" stop ci-stop "Compose persistence fixture"
           docker compose up --no-build --force-recreate -d
           python3 scripts/check-mcp-status.py --revision 5 --phase HALTED --next HALTED
+          (
+            config="$RUNNER_TEMP/breed-second.properties"
+            sed -e 's/^project=.*/project=breed-second/' \
+                -e 's/^mission=.*/mission=gradle-mcp-02/' \
+                -e 's|^runtimeDirectory=.*|runtimeDirectory=/var/lib/breed/state/breed-second/gradle-mcp-02|' \
+                examples/bees-n-drones/build/breed/pilot.properties > "$config"
+            second() {
+              BREED_PILOT_CONFIG="$config" BREED_MCP_PORT=8741 docker compose -p breed-mcp-second "$@"
+            }
+            trap 'second down --volumes' EXIT
+            second up --no-build -d
+            python3 scripts/check-mcp-status.py --url http://127.0.0.1:8741/mcp --project breed-second --mission gradle-mcp-02
+            python3 scripts/check-mcp-status.py --revision 5 --phase HALTED --next HALTED
+          )
       - name: Publish and pull back the verified image
         if: inputs.image != ''
         env:
