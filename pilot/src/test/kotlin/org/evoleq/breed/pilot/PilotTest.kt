@@ -211,20 +211,20 @@ fun main() {
             checkNotNull(Regex("APPROVAL_REQUIRED] to=HUMAN target=([^ ]+)").find(plan)).groupValues[1])
         roles(ownModels, "run-read-only")
         check(Files.readAllLines(models).toSet() == setOf("REVIEWER review-model \"high\"", "IMPLEMENTOR implement-model"))
-        check(Files.readAllLines(directory.resolve("roles-state/role-settings.log")).map { it.split('\t')[3] } ==
+        check(Files.readAllLines(directory.resolve("roles-state/role-settings.log")).map { it.split('\t')[4] } ==
             listOf("codex:review-model:high", "codex:implement-model"))
         println("PASS each role runs with its own model and effort")
-        // Role settings are also allowed in the mission file, which has no general check for unknown keys.
+        // Role settings are also allowed in the mission file.
         val singleFile = directory.resolve("single.properties")
         fun rejectedRole(settings: String): String {
             Files.writeString(singleFile, Files.readString(rolesConfig) + "\n" + settings)
-            val failure = runCatching { pilot(listOf(singleFile.toString(), "status"), emptyMap(), {}) }
+            val failure = runCatching { pilot(listOf(singleFile.toString(), "run"), emptyMap(), {}) }
             return checkNotNull(failure.exceptionOrNull()?.message) { "Accepted: $settings" }
         }
         check("implementorModel or model" in rejectedRole("reviewerModel=review-model"))
         check("Empty role setting: reviewerModel" in rejectedRole("model=shared\nreviewerModel="))
-        check("Unsupported role settings: reviewer.model" in rejectedRole("model=shared\nreviewer.model=review-model"))
-        check("Unsupported role settings: implementormodel" in rejectedRole("model=shared\nimplementormodel=other"))
+        check("Unsupported pilot settings: reviewer.model" in rejectedRole("model=shared\nreviewer.model=review-model"))
+        check("Unsupported pilot settings: implementormodel" in rejectedRole("model=shared\nimplementormodel=other"))
         println("PASS incomplete, empty and misspelled role settings are rejected")
         val claude = directory.resolve("claude-fixture")
         Files.writeString(claude, """
@@ -256,7 +256,7 @@ fun main() {
             }
         }
         fun rejected(settings: String) =
-            checkNotNull(runCatching { mixed(settings, "status") }.exceptionOrNull()?.message)
+            checkNotNull(runCatching { mixed(settings, "run") }.exceptionOrNull()?.message)
         check("Unknown pilot provider" in rejected("provider=other"))
         check("reviewerModel" in rejected("reviewerProvider=claude"))
         val review = mixed("""
