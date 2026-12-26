@@ -1,0 +1,155 @@
+package org.evoleq.breed.bridge
+
+import java.time.Duration
+import java.time.Instant
+import org.evoleq.breed.bridge.HandoverFailure.*
+
+private val implementor = ClientId("implementor-a")
+private val secondImplementor = ClientId("implementor-b")
+private val reviewer = ClientId("reviewer-a")
+private val secondReviewer = ClientId("reviewer-b")
+private val stranger = ClientId("stranger")
+private val roster = Roster(mapOf(
+    implementor to HandoverRole.IMPLEMENTOR, secondImplementor to HandoverRole.IMPLEMENTOR,
+    reviewer to HandoverRole.REVIEWER, secondReviewer to HandoverRole.REVIEWER
+))
+private val now = Instant.parse("2026-01-01T00:00:00Z")
+private val firstCommit = Commit("a".repeat(40))
+private val secondCommit = Commit("b".repeat(40))
+
+private fun order(id: String = "order-0001", commit: Commit = firstCommit, number: Int = 7) = ReviewOrder(
+    OrderId(id), reviewer, PullRequest("example/project", number), commit, "Please review.\nRead only.", now + Duration.ofDays(1)
+)
+
+private fun report(id: String = "order-0001", commit: Commit = firstCommit, findings: String = "One finding.") =
+    ReviewReport(OrderId(id), commit, ReviewOutcome.CHANGES_REQUESTED, findings)
+
+private fun <T> done(result: HandoverResult<T>): T = when (result) {
+    is HandoverResult.Accepted -> result.value
+    is HandoverResult.Rejected -> error("Expected acceptance, got ${result.reason}")
+}
+
+private fun refused(result: HandoverResult<*>, expected: HandoverFailure) =
+    check(result == HandoverResult.Rejected(expected)) { "Expected $expected, got $result" }
+
+private fun withOrder(order: ReviewOrder = order()) = done(Mailbox().submit(roster, implementor, order, now))
+
+private fun reviewTravelsToTheReviewerAndBack() {
+    val sent = withOrder()
+    check(done(sent.openOrders(roster, reviewer, now)) == listOf(order()))
+    check(done(sent.status(roster, implementor, OrderId("order-0001"), now)) == HandoverStatus(null, superseded = false))
+    val answered = done(sent.report(roster, reviewer, report(), now))
+    check(done(answered.openOrders(roster, reviewer, now)).isEmpty())
+    check(done(answered.status(roster, implementor, OrderId("order-0001"), now)) == HandoverStatus(report(), superseded = false))
+}
+
+private fun implementorCannotActAsReviewer() {
+    val sent = withOrder()
+    refused(sent.report(roster, implementor, report(), now), WRONG_ROLE)
+    refused(sent.openOrders(roster, implementor, now), WRONG_ROLE)
+    refused(sent.submit(roster, reviewer, order("order-0002"), now), WRONG_ROLE)
+    refused(sent.submit(roster, implementor, order("order-0002").copy(reviewer = secondImplementor), now), UNKNOWN_REVIEWER)
+}
+
+private fun unknownOrRemovedParticipantIsRefused() {
+    val sent = withOrder()
+    refused(sent.submit(roster, stranger, order("order-0002"), now), UNKNOWN_PARTICIPANT)
+    val withoutReviewer = Roster(mapOf(implementor to HandoverRole.IMPLEMENTOR))
+    refused(sent.openOrders(withoutReviewer, reviewer, now), UNKNOWN_PARTICIPANT)
+    refused(sent.report(withoutReviewer, reviewer, report(), now), UNKNOWN_PARTICIPANT)
+    val withoutImplementor = Roster(mapOf(reviewer to HandoverRole.REVIEWER))
+    refused(sent.status(withoutImplementor, implementor, OrderId("order-0001"), now), UNKNOWN_PARTICIPANT)
+}
+
+private fun othersNeitherSeeNorAnswerAHandover() {
+    val sent = withOrder()
+    check(done(sent.openOrders(roster, secondReviewer, now)).isEmpty())
+    refused(sent.report(roster, secondReviewer, report(), now), UNKNOWN_ORDER)
+    refused(sent.status(roster, secondImplementor, OrderId("order-0001"), now), UNKNOWN_ORDER)
+}
+
+private fun reportMustNameTheOrderedCommit() {
+    refused(withOrder().report(roster, reviewer, report(commit = secondCommit), now), WRONG_COMMIT)
+}
+
+private fun newerOrderReplacesTheOlderOne() {
+    val newer = order("order-0002", secondCommit)
+    val both = done(withOrder().submit(roster, implementor, newer, now))
+    check(done(both.openOrders(roster, reviewer, now)) == listOf(newer))
+    refused(both.report(roster, reviewer, report(), now), SUPERSEDED)
+    done(both.report(roster, reviewer, report("order-0002", secondCommit), now))
+    val otherPullRequest = done(withOrder().submit(roster, implementor, order("order-0003", number = 8), now))
+    check(done(otherPullRequest.openOrders(roster, reviewer, now)).size == 2)
+}
+
+private fun replacedOrderDoesNotReturnWhenTheNewerOneExpires() {
+    val brief = order("order-0002", secondCommit).copy(expiresAt = now + Duration.ofHours(1))
+    val both = done(withOrder().submit(roster, implementor, brief, now))
+    val later = now + Duration.ofHours(2)
+    check(done(both.openOrders(roster, reviewer, later)).isEmpty())
+    refused(both.report(roster, reviewer, report(), later), SUPERSEDED)
+}
+
+private fun existingReportIsMarkedOnceANewCommitIsOrdered() {
+    val answered = done(withOrder().report(roster, reviewer, report(), now))
+    val renewed = done(answered.submit(roster, implementor, order("order-0002", secondCommit), now))
+    check(done(renewed.status(roster, implementor, OrderId("order-0001"), now)) == HandoverStatus(report(), superseded = true))
+}
+
+private fun repetitionIsSafeButCannotChangeContent() {
+    val sent = withOrder()
+    check(done(sent.submit(roster, implementor, order(), now)) == sent)
+    refused(sent.submit(roster, implementor, order(commit = secondCommit), now), CONFLICTING_REPEAT)
+    refused(sent.submit(roster, secondImplementor, order(), now), CONFLICTING_REPEAT)
+    val answered = done(sent.report(roster, reviewer, report(), now))
+    check(done(answered.report(roster, reviewer, report(), now)) == answered)
+    refused(answered.report(roster, reviewer, report(findings = "Changed."), now), CONFLICTING_REPEAT)
+}
+
+private fun expiredHandoverDisappears() {
+    val sent = withOrder()
+    val expiry = order().expiresAt
+    check(done(sent.openOrders(roster, reviewer, expiry.minusNanos(1))).size == 1)
+    check(done(sent.openOrders(roster, reviewer, expiry)).isEmpty())
+    refused(sent.report(roster, reviewer, report(), expiry), UNKNOWN_ORDER)
+    check(sent.without(expiredAt = expiry) == Mailbox())
+    refused(Mailbox().submit(roster, implementor, order(), expiry), INVALID_EXPIRY)
+    val week = now + Duration.ofDays(7)
+    withOrder(order().copy(expiresAt = week))
+    refused(Mailbox().submit(roster, implementor, order().copy(expiresAt = week.plusNanos(1)), now), INVALID_EXPIRY)
+}
+
+private fun oneSenderCannotFillTheMailbox() {
+    val full = (1..20).fold(Mailbox()) { box, n ->
+        done(box.submit(roster, implementor, order("order-%04d".format(n), number = n), now))
+    }
+    refused(full.submit(roster, implementor, order("order-0021", number = 21), now), MAILBOX_FULL)
+    done(full.submit(roster, secondImplementor, order("order-0021", number = 21), now))
+}
+
+private fun malformedContentCannotBeBuilt() {
+    listOf("", "short", "UPPER-CASE", "order/../0001", "a".repeat(65)).forEach { invalid { OrderId(it) } }
+    listOf("", "abc", "A".repeat(40), "a".repeat(41)).forEach { invalid { Commit(it) } }
+    listOf("project", "../project", "a/b/c", "a/..", "a b/c", "a/b\n").forEach { invalid { PullRequest(it, 1) } }
+    invalid { PullRequest("example/project", 0) }
+    listOf("", " \n", "x".repeat(8193), "ä".repeat(4097), "\u001b[2J", "a\u0000", "a\u202eb", "a\r\nb")
+        .forEach { invalid { order().copy(assignment = it) } }
+    order().copy(assignment = "ä".repeat(4096))
+    invalid { report(findings = "x".repeat(65537)) }
+    report(findings = "x".repeat(65536))
+}
+
+internal val handoverScenarios = listOf(
+    ::reviewTravelsToTheReviewerAndBack,
+    ::implementorCannotActAsReviewer,
+    ::unknownOrRemovedParticipantIsRefused,
+    ::othersNeitherSeeNorAnswerAHandover,
+    ::reportMustNameTheOrderedCommit,
+    ::newerOrderReplacesTheOlderOne,
+    ::replacedOrderDoesNotReturnWhenTheNewerOneExpires,
+    ::existingReportIsMarkedOnceANewCommitIsOrdered,
+    ::repetitionIsSafeButCannotChangeContent,
+    ::expiredHandoverDisappears,
+    ::oneSenderCannotFillTheMailbox,
+    ::malformedContentCannotBeBuilt
+)

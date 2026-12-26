@@ -1,0 +1,165 @@
+package org.evoleq.breed.bridge
+
+import java.time.Duration
+import java.time.Instant
+import org.evoleq.breed.bridge.HandoverFailure.*
+import org.evoleq.breed.bridge.HandoverResult.Accepted
+import org.evoleq.breed.bridge.HandoverResult.Rejected
+
+private val orderIdPattern = Regex("[a-z0-9][a-z0-9-]{7,63}")
+private val repositoryPattern = Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
+private val commitPattern = Regex("[0-9a-f]{40}")
+private const val maximumAssignmentBytes = 8 * 1024
+private const val maximumReportBytes = 64 * 1024
+private const val maximumOrdersPerSender = 20
+private val maximumRetention = Duration.ofDays(7)
+
+/** Chosen by the sender, so that repeating an unanswered submission is safe. */
+@JvmInline
+internal value class OrderId(val value: String) {
+    init { require(orderIdPattern.matches(value)) { "Invalid order identifier" } }
+}
+
+@JvmInline
+internal value class Commit(val value: String) {
+    init { require(commitPattern.matches(value)) { "A full commit is required" } }
+}
+
+internal data class PullRequest(val repository: String, val number: Int) {
+    init {
+        require(repositoryPattern.matches(repository)) { "Invalid repository" }
+        require(number > 0) { "Invalid pull request number" }
+    }
+}
+
+/** The text is information for the reviewer. It grants nothing and starts nothing. */
+internal data class ReviewOrder(
+    val id: OrderId,
+    val reviewer: ClientId,
+    val pullRequest: PullRequest,
+    val commit: Commit,
+    val assignment: String,
+    val expiresAt: Instant
+) {
+    init { requireText(assignment, maximumAssignmentBytes) }
+}
+
+/** A reviewer's opinion about one commit, never an approval. */
+internal enum class ReviewOutcome { NO_BLOCKING_FINDINGS, CHANGES_REQUESTED, INCOMPLETE }
+
+internal data class ReviewReport(
+    val order: OrderId,
+    val commit: Commit,
+    val outcome: ReviewOutcome,
+    val findings: String
+) {
+    init { requireText(findings, maximumReportBytes) }
+}
+
+internal enum class HandoverRole { IMPLEMENTOR, REVIEWER }
+
+/** The operator's list. Removing a participant blocks every further action. */
+internal class Roster(participants: Map<ClientId, HandoverRole>) {
+    private val roles = participants.toMap()
+    fun roleOf(participant: ClientId): HandoverRole? = roles[participant]
+}
+
+internal enum class HandoverFailure {
+    UNKNOWN_PARTICIPANT, WRONG_ROLE, UNKNOWN_REVIEWER, INVALID_EXPIRY, MAILBOX_FULL,
+    CONFLICTING_REPEAT, UNKNOWN_ORDER, WRONG_COMMIT, SUPERSEDED
+}
+
+internal sealed interface HandoverResult<out T> {
+    data class Accepted<out T>(val value: T) : HandoverResult<T>
+    data class Rejected(val reason: HandoverFailure) : HandoverResult<Nothing>
+}
+
+internal data class Handover(
+    val sender: ClientId,
+    val order: ReviewOrder,
+    val report: ReviewReport? = null,
+    val superseded: Boolean = false
+)
+
+/**
+ * All handovers in order of arrival. Each step returns a new mailbox and performs no I/O.
+ * Supply `participant` from verified credentials, never from a message.
+ */
+internal data class Mailbox(val handovers: List<Handover> = emptyList()) {
+
+    /** A newer order for the same pull request and reviewer replaces older ones, even after it expires. */
+    fun submit(roster: Roster, participant: ClientId, order: ReviewOrder, now: Instant): HandoverResult<Mailbox> {
+        roster.refuse(participant, HandoverRole.IMPLEMENTOR)?.let { return Rejected(it) }
+        val current = without(expiredAt = now)
+        current.find(order.id)?.let { known ->
+            return if (known.sender == participant && known.order == order) Accepted(current)
+            else Rejected(CONFLICTING_REPEAT)
+        }
+        return when {
+            roster.roleOf(order.reviewer) != HandoverRole.REVIEWER -> Rejected(UNKNOWN_REVIEWER)
+            order.expiresAt <= now || order.expiresAt > now + maximumRetention -> Rejected(INVALID_EXPIRY)
+            current.handovers.count { it.sender == participant } >= maximumOrdersPerSender -> Rejected(MAILBOX_FULL)
+            else -> {
+                val added = Handover(participant, order)
+                Accepted(Mailbox(current.handovers.map { if (it.sameReview(added)) it.copy(superseded = true) else it } + added))
+            }
+        }
+    }
+
+    /** Reading does not consume. An order stays open until its report arrives or it expires. */
+    fun openOrders(roster: Roster, participant: ClientId, now: Instant): HandoverResult<List<ReviewOrder>> {
+        roster.refuse(participant, HandoverRole.REVIEWER)?.let { return Rejected(it) }
+        val current = without(expiredAt = now)
+        return Accepted(current.handovers
+            .filter { it.order.reviewer == participant && it.report == null && !it.superseded }
+            .map { it.order })
+    }
+
+    fun report(roster: Roster, participant: ClientId, report: ReviewReport, now: Instant): HandoverResult<Mailbox> {
+        roster.refuse(participant, HandoverRole.REVIEWER)?.let { return Rejected(it) }
+        val current = without(expiredAt = now)
+        val known = current.find(report.order)?.takeIf { it.order.reviewer == participant }
+            ?: return Rejected(UNKNOWN_ORDER)
+        return when {
+            known.report == report -> Accepted(current)
+            known.report != null -> Rejected(CONFLICTING_REPEAT)
+            known.order.commit != report.commit -> Rejected(WRONG_COMMIT)
+            known.superseded -> Rejected(SUPERSEDED)
+            else -> Accepted(Mailbox(current.handovers.map { if (it === known) it.copy(report = report) else it }))
+        }
+    }
+
+    /** Only the sender sees its handover. A missing report means that none has arrived yet. */
+    fun status(roster: Roster, participant: ClientId, id: OrderId, now: Instant): HandoverResult<HandoverStatus> {
+        roster.refuse(participant, HandoverRole.IMPLEMENTOR)?.let { return Rejected(it) }
+        val current = without(expiredAt = now)
+        val known = current.find(id)?.takeIf { it.sender == participant } ?: return Rejected(UNKNOWN_ORDER)
+        return Accepted(HandoverStatus(known.report, known.superseded))
+    }
+
+    fun without(expiredAt: Instant): Mailbox = Mailbox(handovers.filter { it.order.expiresAt > expiredAt })
+
+    private fun find(id: OrderId) = handovers.find { it.order.id == id }
+}
+
+/** A superseded report may still be read, but it describes an older request. */
+internal data class HandoverStatus(val report: ReviewReport?, val superseded: Boolean)
+
+private fun Handover.sameReview(other: Handover) = sender == other.sender &&
+    order.reviewer == other.order.reviewer && order.pullRequest == other.order.pullRequest
+
+private fun Roster.refuse(participant: ClientId, required: HandoverRole): HandoverFailure? =
+    when (roleOf(participant)) {
+        null -> UNKNOWN_PARTICIPANT
+        required -> null
+        else -> WRONG_ROLE
+    }
+
+/** Control characters could disguise text in a terminal, so only line breaks and tabs are allowed. */
+private fun requireText(text: String, maximumBytes: Int) {
+    require(text.isNotBlank()) { "Text is required" }
+    require(text.length <= maximumBytes && text.toByteArray().size <= maximumBytes) { "Text is too long" }
+    require(text.none { it != '\n' && it != '\t' && (it.isISOControl() || it.category == CharCategory.FORMAT) }) {
+        "Text contains control characters"
+    }
+}
