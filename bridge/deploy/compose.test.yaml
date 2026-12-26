@@ -1,0 +1,65 @@
+# One disposable, isolated network. No implicit routes on a Docker-aware ingress.
+x-sandbox: &sandbox
+  user: "65532:65532"
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 96
+  mem_limit: 384m
+  cpus: 1
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"]
+  labels:
+    traefik.enable: "false"
+
+services:
+  edge:
+    <<: *sandbox
+    image: traefik:v3.6.16@sha256:f79c88ed5252ae1e31c757a9796d751461ddb502437b8d8526db9e12605a82eb
+    command:
+      - --entrypoints.edge.address=:10443
+      - --providers.file.filename=/run/routes.yaml
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+    volumes:
+      - "./routes.test.yaml:/run/routes.yaml:ro"
+      - "${BRIDGE_TEST_DIR:?}/edge:/run/edge:ro"
+    networks:
+      default:
+        aliases: [site.test, gateway.test]
+
+  gateway:
+    <<: *sandbox
+    image: ${BRIDGE_TEST_IMAGE:?run the test script}
+    pull_policy: never
+    command: [gateway]
+    environment:
+      BRIDGE_TARGET: demo-client
+    volumes:
+      - "${BRIDGE_TEST_DIR:?}/gateway:/run/bridge:ro"
+
+  client:
+    <<: *sandbox
+    image: ${BRIDGE_TEST_IMAGE:?run the test script}
+    pull_policy: never
+    command: [client]
+    environment:
+      BRIDGE_TARGET: demo-client
+      BRIDGE_HOST: gateway.test
+      BRIDGE_PORT: "10443"
+    volumes:
+      - "${BRIDGE_TEST_DIR:?}/client:/run/bridge:ro"
+
+  probe:
+    <<: *sandbox
+    image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    profiles: [probe]
+    entrypoint: [python, -I, -B, /probe.py]
+    volumes:
+      - "./probe.py:/probe.py:ro"
+      - "${BRIDGE_TEST_DIR:?}/gateway/token:/run/token:ro"
+      - "${BRIDGE_TEST_DIR:?}/edge/site.pem:/run/site.pem:ro"
+
+networks:
+  default:
+    internal: true

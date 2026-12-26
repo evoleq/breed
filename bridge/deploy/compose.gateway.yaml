@@ -1,0 +1,52 @@
+# Operator template. Review the network trust boundary before enabling the ingress profile.
+services:
+  gateway:
+    profiles: [ingress]
+    image: ${BRIDGE_IMAGE:?require a reviewed local image}
+    pull_policy: never
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    mem_limit: 384m
+    cpus: 1
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"]
+    volumes:
+      - type: bind
+        source: ${BRIDGE_CREDENTIALS:?require an absolute directory for this role only}
+        target: /run/bridge
+        read_only: true
+        bind:
+          create_host_path: false
+    command: [gateway]
+    environment:
+      BRIDGE_TARGET: ${BRIDGE_TARGET:?required}
+    networks: [ingress]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${BRIDGE_TRUSTED_NETWORK:?required}
+      traefik.http.routers.breed-ping.entrypoints: ${BRIDGE_ENTRYPOINT:?required}
+      traefik.http.routers.breed-ping.rule: "Host(`${BRIDGE_HTTP_NAME:?required}`) && Path(`/v1/ping`)"
+      traefik.http.routers.breed-ping.tls: "true"
+      traefik.http.routers.breed-ping.tls.certresolver: ${BRIDGE_RESOLVER:?required}
+      traefik.http.routers.breed-ping.service: breed-ping
+      traefik.http.routers.breed-ping.middlewares: breed-ping-limit
+      traefik.http.middlewares.breed-ping-limit.ratelimit.average: "5"
+      traefik.http.middlewares.breed-ping-limit.ratelimit.burst: "3"
+      traefik.http.services.breed-ping.loadbalancer.server.port: "8080"
+      traefik.tcp.routers.breed-response.entrypoints: ${BRIDGE_ENTRYPOINT:?required}
+      traefik.tcp.routers.breed-response.rule: "HostSNI(`${BRIDGE_CLIENT_NAME:?required}`)"
+      traefik.tcp.routers.breed-response.tls: "true"
+      traefik.tcp.routers.breed-response.tls.passthrough: "true"
+      traefik.tcp.routers.breed-response.service: breed-response
+      traefik.tcp.routers.breed-response.middlewares: breed-response-limit
+      traefik.tcp.middlewares.breed-response-limit.inflightconn.amount: "8"
+      traefik.tcp.services.breed-response.loadbalancer.server.port: "9443"
+
+networks:
+  ingress:
+    external: true
+    name: ${BRIDGE_TRUSTED_NETWORK:?required}

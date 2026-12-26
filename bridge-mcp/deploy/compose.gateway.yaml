@@ -1,0 +1,9 @@
+# Use together with bridge/deploy/compose.gateway.yaml. Lets the gateway answer MCP without sharing the ingress network.
+services:
+  gateway:
+    networks: [mcp]
+
+networks:
+  mcp:
+    external: true
+    name: ${BRIDGE_MCP_NETWORK:?a network only for the gateway, MCP and the tunnel}

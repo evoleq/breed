@@ -1,0 +1,32 @@
+# Isolated test names. No Docker provider, ACME or external DNS.
+tls:
+  certificates:
+    - certFile: /run/edge/site.pem
+      keyFile: /run/edge/site.key
+
+http:
+  routers:
+    ping:
+      entryPoints: [edge]
+      rule: "Host(`site.test`) && Path(`/v1/ping`)"
+      tls: {}
+      service: ping
+  services:
+    ping:
+      loadBalancer:
+        servers:
+          - url: http://gateway:8080
+
+tcp:
+  routers:
+    responder:
+      entryPoints: [edge]
+      rule: "HostSNI(`gateway.test`)"
+      tls:
+        passthrough: true
+      service: responder
+  services:
+    responder:
+      loadBalancer:
+        servers:
+          - address: gateway:9443
