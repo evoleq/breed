@@ -14,16 +14,16 @@ repositories {
     intellijPlatform { defaultRepositories() }
 }
 
+val toolkitVersion = "0.8.0"
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":runner"))
-    implementation("org.evoleq.toolkit:toolkit-evolution:0.7.1")
+    implementation("org.evoleq.toolkit:toolkit-evolution:$toolkitVersion")
     testImplementation(kotlin("test"))
-    testImplementation("org.evoleq.toolkit:toolkit-graph:0.8.0")
-    testImplementation("org.evoleq.toolkit:toolkit-graph-json:0.8.0")
-    // Align the test consumer explicitly; production keeps Evolution 0.7.1.
-    testImplementation("org.evoleq.toolkit:toolkit-evolution:0.8.0")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    testImplementation("org.evoleq.toolkit:toolkit-graph:$toolkitVersion")
+    testImplementation("org.evoleq.toolkit:toolkit-graph-json:$toolkitVersion")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     intellijPlatform {
         if (localIdePath == null) intellijIdeaUltimate("2026.3.0.1") else local(localIdePath)
         bundledModule("intellij.platform.jewel.foundation")
