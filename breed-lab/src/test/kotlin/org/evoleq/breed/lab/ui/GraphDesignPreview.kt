@@ -47,7 +47,7 @@ import java.nio.file.Path as FilePath
 
 private data class GraphContext(val target: GraphTarget, val position: IntOffset)
 
-private enum class DraftKind(val label: String) { ROLE("Rolle"), HUMAN("Human Gate"), MCP("MCP"), RESOURCE("Ressource"), SERVICE("Service") }
+internal enum class DraftKind(val label: String) { ROLE("Rolle"), HUMAN("Human Gate"), MCP("MCP"), RESOURCE("Ressource"), SERVICE("Service") }
 private enum class DraftGroupKind(val title: String) {
     ROLES("Rollen & Human Gates"), SERVICES("Services & MCPs"), RESOURCES("Ressourcen")
 }
@@ -56,9 +56,9 @@ private fun groupFor(kind: DraftKind): DraftGroupKind = when (kind) {
     DraftKind.SERVICE, DraftKind.MCP -> DraftGroupKind.SERVICES
     DraftKind.RESOURCE -> DraftGroupKind.RESOURCES
 }
-private data class DraftNode(val id: String, val title: String, val kind: DraftKind, val status: String, val position: Offset)
-private data class DraftEdge(val id: String, val from: String, val to: String, val label: String, val pending: Boolean = true, val bottom: Boolean = false)
-private val draftNodes = listOf(
+internal data class DraftNode(val id: String, val title: String, val kind: DraftKind, val status: String, val position: Offset)
+internal data class DraftEdge(val id: String, val from: String, val to: String, val label: String, val pending: Boolean = true, val bottom: Boolean = false)
+internal val draftNodes = listOf(
     DraftNode("review", "Reviewer", DraftKind.ROLE, "Vorschlag eingereicht", Offset(35f,65f)),
     DraftNode("owner", "Mission Owner", DraftKind.HUMAN, "Deine Freigabe", Offset(345f,65f)),
     DraftNode("impl1", "Implementor 1", DraftKind.ROLE, "Wartet", Offset(655f,65f)),
@@ -72,7 +72,7 @@ private val draftNodes = listOf(
     DraftNode("impl3", "Implementor 3", DraftKind.ROLE, "Wartet", Offset(655f,545f)),
     DraftNode("repo", "Repository", DraftKind.RESOURCE, "Verfügbar", Offset(965f,545f)),
 )
-private val draftEdges = listOf(
+internal val draftEdges = listOf(
     DraftEdge("proposal","review","owner","Vorschlag",false),
     DraftEdge("approval1","owner","impl1","Freigabe"),
     DraftEdge("approval2","owner","impl2","Freigabe"),
@@ -87,8 +87,8 @@ private val draftEdges = listOf(
     DraftEdge("run","verify","tests","Testauftrag"),
     DraftEdge("result","tests","report","Ergebnis"),
 )
-private data class DraftRoute(val points: List<Offset>, val label: Offset)
-private fun route(edge: DraftEdge, positions: Map<String, Offset>): DraftRoute {
+internal data class DraftRoute(val points: List<Offset>, val label: Offset)
+internal fun route(edge: DraftEdge, positions: Map<String, Offset>): DraftRoute {
     val a = positions.getValue(edge.from)
     val b = positions.getValue(edge.to)
     val horizontal = abs(b.x-a.x) >= abs(b.y-a.y)
