@@ -47,7 +47,6 @@ import java.nio.file.Path as FilePath
 
 private data class GraphContext(val target: GraphTarget, val position: IntOffset)
 
-internal enum class DraftKind(val label: String) { ROLE("Rolle"), HUMAN("Human Gate"), MCP("MCP"), RESOURCE("Ressource"), SERVICE("Service") }
 private enum class DraftGroupKind(val title: String) {
     ROLES("Rollen & Human Gates"), SERVICES("Services & MCPs"), RESOURCES("Ressourcen")
 }
@@ -56,37 +55,6 @@ private fun groupFor(kind: DraftKind): DraftGroupKind = when (kind) {
     DraftKind.SERVICE, DraftKind.MCP -> DraftGroupKind.SERVICES
     DraftKind.RESOURCE -> DraftGroupKind.RESOURCES
 }
-internal data class DraftNode(val id: String, val title: String, val kind: DraftKind, val status: String, val position: Offset)
-internal data class DraftEdge(val id: String, val from: String, val to: String, val label: String, val pending: Boolean = true, val bottom: Boolean = false)
-internal val draftNodes = listOf(
-    DraftNode("review", "Reviewer", DraftKind.ROLE, "Vorschlag eingereicht", Offset(35f,65f)),
-    DraftNode("owner", "Mission Owner", DraftKind.HUMAN, "Deine Freigabe", Offset(345f,65f)),
-    DraftNode("impl1", "Implementor 1", DraftKind.ROLE, "Wartet", Offset(655f,65f)),
-    DraftNode("github", "GitHub", DraftKind.MCP, "Verfügbar", Offset(965f,65f)),
-    DraftNode("manifest", "Coding Manifest", DraftKind.RESOURCE, "Verfügbar", Offset(35f,305f)),
-    DraftNode("tests", "Test-Service", DraftKind.SERVICE, "Wartet", Offset(345f,305f)),
-    DraftNode("impl2", "Implementor 2", DraftKind.ROLE, "Wartet", Offset(655f,305f)),
-    DraftNode("ide", "IDE", DraftKind.MCP, "Verfügbar", Offset(965f,305f)),
-    DraftNode("report", "Testbericht", DraftKind.RESOURCE, "Ausstehend", Offset(35f,545f)),
-    DraftNode("verify", "Verifier", DraftKind.ROLE, "Wartet", Offset(345f,545f)),
-    DraftNode("impl3", "Implementor 3", DraftKind.ROLE, "Wartet", Offset(655f,545f)),
-    DraftNode("repo", "Repository", DraftKind.RESOURCE, "Verfügbar", Offset(965f,545f)),
-)
-internal val draftEdges = listOf(
-    DraftEdge("proposal","review","owner","Vorschlag",false),
-    DraftEdge("approval1","owner","impl1","Freigabe"),
-    DraftEdge("approval2","owner","impl2","Freigabe"),
-    DraftEdge("approval3","owner","impl3","Freigabe"),
-    DraftEdge("tool1","impl1","github","nutzt"),
-    DraftEdge("tool2","impl2","ide","nutzt"),
-    DraftEdge("source1","github","repo","Zugriff"),
-    DraftEdge("source2","ide","repo","Zugriff"),
-    DraftEdge("rules","manifest","review","Vorgaben",false),
-    DraftEdge("write","impl3","repo","schreibt"),
-    DraftEdge("check","repo","verify","Prüfung",bottom=true),
-    DraftEdge("run","verify","tests","Testauftrag"),
-    DraftEdge("result","tests","report","Ergebnis"),
-)
 internal data class DraftRoute(val points: List<Offset>, val label: Offset)
 internal fun route(edge: DraftEdge, positions: Map<String, Offset>): DraftRoute {
     val a = positions.getValue(edge.from)
@@ -131,6 +99,15 @@ private fun previewLayoutPath(): FilePath {
 }
 
 internal fun graphDesignPreview() = application {
+    // One fact/policy revision is projected once, before any writable layout state exists.
+    val candidate = remember { projectPreview(syntheticRows(), syntheticGeometry) }
+    val preview = remember(candidate) { retainPreview(null, candidate) }
+    if (preview == null) {
+        Window(onCloseRequest = { exitApplication() }, title = "Breed Graph Design · Synthetic preview") {
+            BasicText("Graphinhalt nicht verfügbar")
+        }
+        return@application
+    }
     val dark=System.getenv("BREED_GRAPH_THEME")=="dark"
     val palette=if(dark) darkPalette else lightPalette
     val card=palette.card
@@ -144,11 +121,11 @@ internal fun graphDesignPreview() = application {
     val declaredGroups = remember {
         DraftGroupKind.entries.map { group ->
             LayoutGroupSpec(group.name, group.title,
-                draftNodes.filter { groupFor(it.kind) == group }.map { it.id })
+                preview.nodes.filter { groupFor(it.kind) == group }.map { it.id })
         }
     }
     var graphPositions by remember { mutableStateOf(GraphPositionState(
-        draftNodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) },
+        preview.nodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) },
         declaredMemberships(declaredGroups),
     )) }
     val layoutStore = remember { JsonGraphLayoutStore(previewLayoutPath(), "ui004-synthetic-process-v1") }
@@ -175,8 +152,8 @@ internal fun graphDesignPreview() = application {
             else -> GraphLayout(layoutStore.viewId, emptyMap())
         }
         val restored = withContext(Dispatchers.Default) {
-            restoreMembershipLayout(declaredGroups, draftEdges.map { LayoutLink(it.from, it.to) },
-                draftNodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) }, saved)
+            restoreMembershipLayout(declaredGroups, preview.edges.map { LayoutLink(it.from, it.to) },
+                preview.nodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) }, saved)
         }
         dispatchPosition(GraphPositionAction.Install(restored.positions,restored.memberships,restored.groupBounds,restored.groupTitles))
         layoutMessage = when (loaded) {
@@ -279,14 +256,14 @@ internal fun graphDesignPreview() = application {
             semantics { contentDescription=label }
                 .onFocusChanged { if(it.isFocused) select(target) }.focusable()
         val textMeasurer=rememberTextMeasurer()
-        val routes=draftEdges.associate { it.id to route(it,positions) }
-        val paintedNodes=draftNodes.sortedBy { it.id==nodeDrag?.id }
+        val routes=preview.edges.associate { it.id to route(it,positions) }
+        val paintedNodes=preview.nodes.sortedBy { it.id==nodeDrag?.id }
         val scene=GraphHitScene(
             paintedNodes.associate { node -> positions.getValue(node.id).let { node.id to GraphBounds(it.x,it.y,180f,66f) } },
             regions.associate { it.group.id to GraphBounds(it.x,it.y,it.width,it.height) },
             routes.mapValues { (_,r) -> r.points.map { LayoutPoint(it.x,it.y) } },
             routes.mapValues { (id,r) ->
-                val size=textMeasurer.measure(draftEdges.first { it.id==id }.label,
+                val size=textMeasurer.measure(preview.edges.first { it.id==id }.label,
                     TextStyle(fontSize=11.sp,lineHeight=15.sp)).size
                 GraphBounds(r.label.x-28f,r.label.y-9f,size.width/density+6f,size.height/density+6f)
             },
@@ -428,7 +405,7 @@ internal fun graphDesignPreview() = application {
             }
             if(detail && selected != null) {
                 DraftAction("← Zurück zum Graphen",card.text,card.surface) { detail=false }
-                val node=draftNodes.first { it.id==selected }
+                val node=preview.nodes.first { it.id==selected }
                 Box(Modifier.widthIn(max=680.dp)) {
                     MissionStatusCard(LocalMission("UI preview",FilePath.of("synthetic"),Phase.INITIAL_GATE,1,""),
                         MissionStatusCard(node.title,node.status,card.text,card.accentSurface,node.kind.label,
@@ -441,7 +418,7 @@ internal fun graphDesignPreview() = application {
                     DraftAction("+",card.text,card.surface) { zoom=(zoom*1.2f).coerceAtMost(2f) }
                     DraftAction("Einpassen",card.text,card.surface) { fit() }
                     Spacer(Modifier.weight(1f))
-                    val edge=edgeSelection?.let { id -> draftEdges.first { it.id==id } }
+                    val edge=edgeSelection?.let { id -> preview.edges.first { it.id==id } }
                     val membership = graphPositions.memberships[selected]
                     val groupLabel = when (membership) {
                         LayoutMembership.Free -> "Ohne Gruppe"
@@ -449,7 +426,7 @@ internal fun graphDesignPreview() = application {
                         null -> "Gruppenzuordnung fehlt"
                     }
                     DraftText(edge?.let { "${it.from} → ${it.to} · ${it.label}" }
-                        ?: selected?.let { "${draftNodes.first { node -> node.id == it }.title} · $groupLabel" }
+                        ?: selected?.let { "${preview.nodes.first { node -> node.id == it }.title} · $groupLabel" }
                         ?: groupSelection?.let { id -> "${groups.first { it.id==id }.title} · Gruppe" }
                         ?: "Zeichenfläche", card.secondary, 13)
 
@@ -489,7 +466,7 @@ internal fun graphDesignPreview() = application {
                             }
                         }
                         Canvas(Modifier.matchParentSize()) {
-                            for(edge in draftEdges) {
+                            for(edge in preview.edges) {
                                 val points=routes.getValue(edge.id).points.map { (it-boardOrigin)*density }
                                 val ink=if(edge.id==edgeSelection) Color(0xFF3C78B8) else card.secondary
                                 val path=Path().apply { moveTo(points.first().x,points.first().y);points.drop(1).forEach { lineTo(it.x,it.y) } }
@@ -505,7 +482,7 @@ internal fun graphDesignPreview() = application {
                                 drawPath(arrow,ink)
                             }
                         }
-                        for(edge in draftEdges) {
+                        for(edge in preview.edges) {
                             val label=routes.getValue(edge.id).label-boardOrigin
                             DraftText(edge.label,card.secondary,11,modifier=Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}").offset(label.x.dp-28.dp,label.y.dp-9.dp)
                                 .background(card.surface,RoundedCornerShape(4.dp)).padding(3.dp))
@@ -574,7 +551,7 @@ internal fun graphDesignPreview() = application {
                                 .border(1.dp,card.border,RoundedCornerShape(8.dp)).padding(4.dp)) {
                                 when(val target=menu.target) {
                                     is GraphTarget.Node -> {
-                                        val node=draftNodes.first { it.id==target.id }
+                                        val node=preview.nodes.first { it.id==target.id }
                                         DraftText(node.title,card.secondary,12,true,Modifier.padding(10.dp))
                                         DraftAction("Details öffnen",card.text,card.surface) {
                                             selected=target.id;context=null;detail=true
@@ -597,9 +574,9 @@ internal fun graphDesignPreview() = application {
                                         }
                                     }
                                     is GraphTarget.Edge -> {
-                                        val edge=draftEdges.first { it.id==target.id }
+                                        val edge=preview.edges.first { it.id==target.id }
                                         DraftText(edge.label,card.secondary,12,true,Modifier.padding(10.dp))
-                                        DraftText("${draftNodes.first { it.id==edge.from }.title} → ${draftNodes.first { it.id==edge.to }.title}",card.text,13,modifier=Modifier.padding(10.dp))
+                                        DraftText("${preview.nodes.first { it.id==edge.from }.title} → ${preview.nodes.first { it.id==edge.to }.title}",card.text,13,modifier=Modifier.padding(10.dp))
                                         DraftAction("Verbindung einpassen",card.text,card.surface) {
                                             val path=routes.getValue(target.id).points + listOf(positions.getValue(edge.from),positions.getValue(edge.to))
                                             val x=path.minOf { it.x }-32f;val y=path.minOf { it.y }-32f
