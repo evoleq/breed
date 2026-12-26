@@ -21,7 +21,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 "${compose[@]}" --profile probe config --quiet
-# Validate the two operator templates without joining a network or starting either stack.
+# Validate the operator templates without joining a network or starting either stack.
 (
     export BRIDGE_IMAGE="$BRIDGE_TEST_IMAGE" BRIDGE_TARGET=demo-client
     export BRIDGE_CLIENT_NAME=gateway.test BRIDGE_HTTP_NAME=site.test
@@ -30,6 +30,11 @@ trap 'exit 143' TERM
         BRIDGE_CREDENTIALS="$BRIDGE_TEST_DIR/$role" docker compose --env-file /dev/null \
             -p "$project-$role" -f "bridge/deploy/compose.$role.yaml" --profile ingress config --quiet
     done
+    export BRIDGE_MCP_NETWORK=example-mcp BRIDGE_CREDENTIALS="$BRIDGE_TEST_DIR/gateway"
+    docker compose --env-file /dev/null -p "$project-gateway" -f bridge/deploy/compose.gateway.yaml \
+        -f bridge-mcp/deploy/compose.gateway.yaml --profile ingress config --quiet
+    BRIDGE_MCP_IMAGE="$BRIDGE_TEST_IMAGE" BRIDGE_MCP_SECRET_DIR="$BRIDGE_TEST_DIR/gateway" \
+        docker compose --env-file /dev/null -p "$project-mcp" -f bridge-mcp/deploy/compose.yaml config --quiet
 )
 docker build --file bridge/deploy/Dockerfile --tag "$BRIDGE_TEST_IMAGE" .
 "${compose[@]}" --profile probe pull probe edge

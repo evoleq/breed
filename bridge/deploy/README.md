@@ -39,7 +39,8 @@ prevents reconnect. A remote disconnect alone cannot establish a trusted reply.
 The [gateway](compose.gateway.yaml) and [client](compose.client.yaml) are
 separate templates. The test only runs `compose config --quiet` on these two
 files with synthetic values. It never starts either operator stack. The gateway
-requires the explicit `ingress` profile for a normal stack start. No service
+requires the explicit `ingress` profile for a normal stack start. The files for
+[MCP](../../bridge-mcp/deploy/README.md) are checked the same way. No service
 publishes a host port. Use distinct project names on separate hosts.
 
 | Variable | Scope and meaning |
