@@ -1,0 +1,84 @@
+# Isolated trial of the review handover. No published ports and no route to the internet.
+x-sandbox: &sandbox
+  image: ${BRIDGE_TEST_IMAGE:?run the test script}
+  pull_policy: never
+  user: "65532:65532"
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 128
+  mem_limit: 384m
+  cpus: 1
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"]
+  labels:
+    traefik.enable: "false"
+
+x-participant: &participant
+  <<: *sandbox
+  profiles: [participant]
+  entrypoint: [java, -cp, "/opt/bridge/*", org.evoleq.breed.bridge.HandoverService]
+  environment:
+    BRIDGE_HANDOVER_SERVER: https://server.test:9444
+
+services:
+  server:
+    <<: *sandbox
+    entrypoint:
+      - java
+      - -XX:MaxRAMPercentage=50
+      - -Djdk.httpserver.maxConnections=64
+      - -Dsun.net.httpserver.maxReqHeaders=24
+      - -Dsun.net.httpserver.maxReqHeaderSize=8192
+      # Seconds in this JDK, see Dockerfile.
+      - -Dsun.net.httpserver.maxReqTime=5
+      - -Dsun.net.httpserver.maxRspTime=10
+      - -cp
+      - /opt/bridge/*
+      - org.evoleq.breed.bridge.HandoverService
+    command: [server]
+    volumes:
+      - "${BRIDGE_TEST_DIR:?}/server:/run/bridge:ro"
+      - mailbox:/var/lib/bridge-handover
+    networks:
+      implementor: {aliases: [server.test]}
+      reviewer: {aliases: [server.test]}
+
+  # The participants share neither a network nor a directory. Only the server connects them.
+  copilot:
+    <<: *participant
+    volumes: ["${BRIDGE_TEST_DIR:?}/copilot:/run/bridge:ro"]
+    networks: [implementor]
+
+  claude:
+    <<: *participant
+    volumes: ["${BRIDGE_TEST_DIR:?}/claude:/run/bridge:ro"]
+    networks: [reviewer]
+
+  stalled:
+    <<: *sandbox
+    pull_policy: missing
+    image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    profiles: [participant]
+    entrypoint: [python, -I, -B, -u, -c]
+    command:
+      - |
+        import socket, time
+        held = [socket.create_connection(("server.test", 9444)) for _ in range(40)]
+        for s in held: s.sendall(b"\x16\x03\x01")
+        print("holding", flush=True)
+        start = time.monotonic()
+        for s in held:
+            s.settimeout(max(0.1, 25 - (time.monotonic() - start)))
+            try:
+                while s.recv(100): pass
+            except ConnectionResetError: pass
+        print("released", flush=True)
+    networks: [reviewer]
+
+volumes:
+  mailbox:
+
+networks:
+  implementor: {internal: true}
+  reviewer: {internal: true}

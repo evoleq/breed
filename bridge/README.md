@@ -10,6 +10,8 @@ There is no mission adapter or remote tool for files, Git, processes or configur
 Start with the [isolated Docker and Traefik trial](deploy/README.md).
 The test and the two operator templates have separate entry points.
 
+The separate [review handover](HANDOVER.md) has its own rules and service.
+
 ## Follow one ping
 
 The reader is an operator or reviewer asking who can report a fresh answer.

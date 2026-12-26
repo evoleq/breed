@@ -6,10 +6,13 @@ COPY --chown=gradle:gradle build.gradle.kts ./
 COPY --chown=gradle:gradle bridge/build.gradle.kts ./bridge/
 COPY --chown=gradle:gradle bridge/src/main ./bridge/src/main
 RUN printf '%s\n' 'rootProject.name = "breed"' 'include(":bridge")' > settings.gradle.kts \
-    && gradle --no-daemon --max-workers=2 :bridge:stageBridgeRuntime
+    && gradle --no-daemon --max-workers=2 :bridge:stageBridgeRuntime \
+    && mkdir data && mkdir -m 0700 data/bridge-handover
 
 FROM eclipse-temurin:21.0.13.1_2-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7
 COPY --from=build /home/gradle/bridge/build/runtime/*.jar /opt/bridge/
+# A new volume inherits this owner. Only the handover server uses it.
+COPY --from=build --chown=65532:65532 /home/gradle/data/ /var/lib/
 USER 65532:65532
 # Request and response limits are in seconds in this JDK, although its documentation says milliseconds.
 # The container trial checks the effect. Repeat it after every Java update.
