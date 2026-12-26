@@ -5,6 +5,7 @@ import org.evoleq.breed.codex.CodexEnvironment
 import org.evoleq.breed.copilot.CopilotEnvironment
 import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -21,6 +22,11 @@ fun main(args: Array<String>) {
         exitProcess(2)
     }
 }
+
+private val roles = listOf("reviewer", "implementor")
+
+/** Only these commands can start an agent. All others also work while the agent settings are refused. */
+private val startingCommands = setOf("run", "run-read-only", "resume-due", "use-credits-once", "run-once-above-limit")
 
 /** Local operator interface. The deploying project owns access to the config and mission directory. */
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
@@ -54,18 +60,25 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val workspaces by lazy {
         GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
     }
-    val configured = listOf("reviewer", "implementor").associateWith(config::agent)
+    val configured = if (args[1] in startingCommands) roles.associateWith(config::agent) else emptyMap()
     // ROLE REVISION PROVIDER:MODEL:EFFORT REASON
     val exception = if (args[1] != "run-once-above-limit") null else {
         expect(4)
         require(authority == null) { "run-once-above-limit is not available with signed decisions" }
-        require(request[0] in configured) { "Expected reviewer or implementor" }
+        require(request[0] in roles) { "Expected reviewer or implementor" }
         require(request[3].isNotBlank()) { "A reason is required" }
         request[0] to config.exception(request[0], request[2])
     }
     val agents = configured + listOfNotNull(exception)
-    val reviewerAgent = agents.getValue("reviewer")
-    val implementorAgent = agents.getValue("implementor")
+    val reviewerAgent by lazy { agents.getValue("reviewer") }
+    val implementorAgent by lazy { agents.getValue("implementor") }
+    val reason = if (exception == null) config.optional("changeReason") else "one turn above the limit: ${request[3]}"
+    // Called inside a claimed turn, so a request that lost the race leaves no record.
+    fun record(role: String, revision: Long) = try {
+        recordChoice(config.runtimeDirectory, role, revision, agents.getValue(role), reason, clock.instant())
+    } catch (e: IOException) {
+        throw ProcessFailed(detail = "No agent was started, role-settings.log failed: $e")
+    }
     fun environment(agent: AgentChoice, workspace: Path, instructions: String,
                     checkAccountQuota: Boolean = true, readOnly: Boolean = false): Environment {
         val authentication = hostEnvironment.filterKeys { it in agent.provider.environmentKeys }
@@ -87,11 +100,13 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
                 agent.model, text, readOnly = readOnly, protectedPaths = protectedPaths, effort = agent.effort)
         }
     }
-    val herd = Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->
+    val herd = if (agents.isEmpty()) Herd() else Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->
+        record("reviewer", task.revision)
         managedWorktree(config.project, workspaces,
             { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
         ) { workspace -> environment(reviewerAgent, workspace, "reviewerInstructions") }.report(task)
     }), RunnerSpec("${implementorAgent.provider.id}-implement", implementor, reporting { task ->
+        record("implementor", task.revision)
         managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
         ) { workspace ->
             environment(implementorAgent, workspace, "implementorInstructions",
@@ -99,8 +114,6 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         }.report(task)
     }))
     val runner = Runner(store, herd, clock)
-    if (args[1] in setOf("run", "run-read-only", "resume-due", "use-credits-once"))
-        recordChoices(config.runtimeDirectory, configured, config.optional("changeReason"), clock.instant())
     fun render(result: Transition) {
         check(result !is Transition.Rejected) { (result as Transition.Rejected).reason }
         print(runner.output().render())
@@ -120,18 +133,18 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         "status" -> {
             expect(0)
             print(runner.output().render())
-            for ((role, agent) in configured) print("Settings for $role: $agent, limit: ${config.limit(role) ?: "none"}")
+            for (role in roles) print("Settings for $role: " + try {
+                "${config.agent(role)}, limit: ${config.limit(role) ?: "none"}"
+            } catch (e: IllegalArgumentException) {
+                "refused, no agent can start. ${e.message}"
+            })
         }
         "run", "run-read-only" -> { expect(0); print(runner.runWithOutput().render()) }
         "wake-at" -> { expect(0); runner.status().quotaWait?.let { print(it.retryAt.toString()) } }
         "resume-due" -> { expect(0); runner.resumeDueQuota()?.let { print(it.render()) } }
         "use-credits-once" -> { expect(1); print(runner.resumeImplementationOnce(owner, request.single()).render()) }
         "run-once-above-limit" -> {
-            val (role, choice) = checkNotNull(exception)
-            val output = runner.runOnce(owner, Role.valueOf(role.uppercase()), request[1].toLong()) {
-                recordChoices(config.runtimeDirectory, mapOf(role to choice), "one turn above the limit: ${request[3]}", clock.instant())
-            }
-            print(output.render())
+            print(runner.runOnce(owner, Role.valueOf(request[0].uppercase()), request[1].toLong()).render())
         }
         "release-for-retry" -> {
             expect(1)

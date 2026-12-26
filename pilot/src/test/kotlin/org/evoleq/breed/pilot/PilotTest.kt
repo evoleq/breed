@@ -1,9 +1,11 @@
 package org.evoleq.breed.pilot
 
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.TimeUnit
 import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
 
@@ -211,7 +213,7 @@ fun main() {
             checkNotNull(Regex("APPROVAL_REQUIRED] to=HUMAN target=([^ ]+)").find(plan)).groupValues[1])
         roles(ownModels, "run-read-only")
         check(Files.readAllLines(models).toSet() == setOf("REVIEWER review-model \"high\"", "IMPLEMENTOR implement-model"))
-        check(Files.readAllLines(directory.resolve("roles-state/role-settings.log")).map { it.split('\t')[3] } ==
+        check(Files.readAllLines(directory.resolve("roles-state/role-settings.log")).map { it.split('\t')[4] } ==
             listOf("codex:review-model:high", "codex:implement-model"))
         println("PASS each role runs with its own model and effort")
         Files.delete(models)
@@ -253,22 +255,39 @@ fun main() {
         limited("run-read-only")
         check(Files.readAllLines(models).drop(2).toSet() == setOf("REVIEWER small \"low\""))
         check(Files.readAllLines(directory.resolve("limited-state/role-settings.log")).map { it.split('\t').drop(1) } == listOf(
-            listOf("reviewer", "-", "codex:large:high", "one turn above the limit: hard"),
-            listOf("implementor", "-", "codex:large:medium", "one turn above the limit: also hard"),
-            listOf("reviewer", "codex:large:high", "codex:small:low", "-"),
-            listOf("implementor", "codex:large:medium", "codex:small:low", "-")))
+            listOf("reviewer", "0", "-", "codex:large:high", "one turn above the limit: hard"),
+            listOf("implementor", "2", "-", "codex:large:medium", "one turn above the limit: also hard"),
+            listOf("reviewer", "3", "codex:large:high", "codex:small:low", "-")))
         println("PASS the owner can exceed a limit for exactly one turn")
-        // Role settings are also allowed in the mission file, which has no general check for unknown keys.
+        val raceConfig = directory.resolve("race.properties")
+        Files.writeString(raceConfig, Files.readString(limitedConfig).replace("fixture-limited", "fixture-race")
+            .replace("limited-state", "race-state"))
+        Files.delete(models)
+        // Two separate processes, like two operators. Whichever claims the turn first wins.
+        val requests = listOf("medium", "high").map { effort ->
+            ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", System.getProperty("java.class.path"), "org.evoleq.breed.pilot.MainKt",
+                raceConfig.toString(), "run-once-above-limit", "reviewer", "0", "codex:large:$effort", "race")
+                .redirectErrorStream(true).redirectOutput(directory.resolve("race-$effort.txt").toFile())
+                .apply { environment()["BREED_PILOT_EXECUTION_CONFIG"] = "runner/roles.properties" }.start()
+        }
+        requests.forEach { check(it.waitFor(60, TimeUnit.SECONDS)) { "A request did not end" } }
+        check(Files.exists(models)) { listOf("medium", "high").map { Files.readString(directory.resolve("race-$it.txt")) } }
+        val started = Files.readAllLines(models).single().substringAfter('"').substringBefore('"')
+        val recorded = Files.readAllLines(directory.resolve("race-state/role-settings.log")).single().split('\t')
+        check(recorded[4] == "codex:large:$started") { "Started $started, recorded $recorded" }
+        println("PASS of two requests at the same time one starts, and only that one is recorded")
+        // Role settings are also allowed in the mission file.
         val singleFile = directory.resolve("single.properties")
         fun rejectedRole(settings: String): String {
             Files.writeString(singleFile, Files.readString(rolesConfig) + "\n" + settings)
-            val failure = runCatching { pilot(listOf(singleFile.toString(), "status"), emptyMap(), {}) }
+            val failure = runCatching { pilot(listOf(singleFile.toString(), "run"), emptyMap(), {}) }
             return checkNotNull(failure.exceptionOrNull()?.message) { "Accepted: $settings" }
         }
         check("implementorModel or model" in rejectedRole("reviewerModel=review-model"))
         check("Empty role setting: reviewerModel" in rejectedRole("model=shared\nreviewerModel="))
-        check("Unsupported role settings: reviewer.model" in rejectedRole("model=shared\nreviewer.model=review-model"))
-        check("Unsupported role settings: implementormodel" in rejectedRole("model=shared\nimplementormodel=other"))
+        check("Unsupported pilot settings: reviewer.model" in rejectedRole("model=shared\nreviewer.model=review-model"))
+        check("Unsupported pilot settings: implementormodel" in rejectedRole("model=shared\nimplementormodel=other"))
         println("PASS incomplete, empty and misspelled role settings are rejected")
         val claude = directory.resolve("claude-fixture")
         Files.writeString(claude, """
@@ -300,7 +319,7 @@ fun main() {
             }
         }
         fun rejected(settings: String) =
-            checkNotNull(runCatching { mixed(settings, "status") }.exceptionOrNull()?.message)
+            checkNotNull(runCatching { mixed(settings, "run") }.exceptionOrNull()?.message)
         check("Unknown pilot provider" in rejected("provider=other"))
         check("reviewerModel" in rejected("reviewerProvider=claude"))
         val review = mixed("""

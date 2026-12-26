@@ -24,17 +24,24 @@ fun main() {
             reviewerLimit=claude:vendor/opus:1:high, codex:small:medium
             implementorLimit=claude:sonnet:medium
         """.trimIndent()
-        fun status(owner: String, choice: String) {
+        fun invoke(vararg command: String) = buildString {
+            pilot(listOf(mission.toString(), *command), mapOf("BREED_PILOT_EXECUTION_CONFIG" to execution.toString()), { appendLine(it) })
+        }
+        fun configure(owner: String, choice: String) {
             Files.writeString(mission, "$base\n$owner")
             Files.writeString(execution, choice)
-            pilot(listOf(mission.toString(), "status"), mapOf("BREED_PILOT_EXECUTION_CONFIG" to execution.toString()), {})
         }
         fun files() = if (!Files.exists(directory.resolve("state"))) emptyMap() else
             Files.list(directory.resolve("state")).use { all -> all.toList().associate { it to Files.readAllBytes(it).toList() } }
-        fun permitted(choice: String, owner: String = limits) = status(owner, choice)
+        fun permitted(choice: String, owner: String = limits) {
+            configure(owner, choice)
+            val shown = invoke("status")
+            check("Settings for reviewer" in shown && "refused" !in shown) { shown }
+        }
         fun refused(expected: String, choice: String, owner: String = limits) {
+            configure(owner, choice)
             val before = files()
-            val failure = runCatching { status(owner, choice) }.exceptionOrNull()
+            val failure = runCatching { invoke("run") }.exceptionOrNull()
             check(failure is IllegalArgumentException && expected in failure.message.orEmpty()) { "Expected '$expected', got $failure" }
             check(files() == before) { "A refused choice changed the mission" }
         }
@@ -76,12 +83,20 @@ fun main() {
         refused("Expected provider:model:effort", low, "claudeModels=haiku\nreviewerLimit=other:haiku:low")
         refused("Repeated provider", low, "claudeModels=haiku\nreviewerLimit=claude:haiku:low,claude:haiku:max")
         refused("Empty role setting: reviewerLimit", low, "reviewerLimit=")
-        refused("Unsupported role settings: reviewerLimits", low, "reviewerLimits=claude:haiku:low")
+        for (key in listOf("reviewerLimits", "implmentorLimit", "limit", "claudeModel")) {
+            refused("Unsupported pilot settings: $key", low, "$key=claude:haiku:low")
+        }
         println("PASS an incomplete or misspelled limit is an error and never means unlimited")
 
         refused("Unknown effort for claude: minimal", both("haiku", "minimal"), "")
         permitted("provider=claude\nmodel=anything", "")
         println("PASS configurations without limits keep working")
+
+        configure(limits, both("vendor/opus:1", "max"))
+        check("Settings for implementor: refused" in invoke("status") && "exceeds the implementor limit" in invoke("status"))
+        check(invoke("wake-at").isEmpty())
+        check("HALTED" in invoke("stop", "stop-1", "Wrong settings"))
+        println("PASS status and stop work while the agent settings are refused")
 
         recordsChangesOnce(directory.resolve("log"))
         println("PASS changed choices are recorded with their reason")
@@ -94,14 +109,15 @@ private fun recordsChangesOnce(directory: Path) {
     val now = Instant.parse("2026-01-01T00:00:00Z")
     val strong = AgentChoice(Provider.CLAUDE, "opus", "high")
     val cheap = AgentChoice(Provider.CLAUDE, "haiku", "low")
-    fun record(reviewer: AgentChoice, reason: String?, second: Long) =
-        recordChoices(directory, mapOf("reviewer" to reviewer, "implementor" to cheap), reason, now.plusSeconds(second))
-    record(strong, null, 0)
-    record(strong, "unused", 1)
-    record(cheap, "small\tchange\nforged line", 2)
+    fun record(role: String, choice: AgentChoice, reason: String?, second: Long) =
+        recordChoice(directory, role, second, choice, reason, now.plusSeconds(second))
+    record("reviewer", strong, null, 0)
+    record("implementor", cheap, null, 0)
+    record("reviewer", strong, "unused", 1)
+    record("reviewer", cheap, "small\tchange\nforged line", 2)
     check(Files.readAllLines(directory.resolve("role-settings.log")) == listOf(
-        "2026-01-01T00:00:00Z\treviewer\t-\tclaude:opus:high\t-",
-        "2026-01-01T00:00:00Z\timplementor\t-\tclaude:haiku:low\t-",
-        "2026-01-01T00:00:02Z\treviewer\tclaude:opus:high\tclaude:haiku:low\tsmall change forged line"
+        "2026-01-01T00:00:00Z\treviewer\t0\t-\tclaude:opus:high\t-",
+        "2026-01-01T00:00:00Z\timplementor\t0\t-\tclaude:haiku:low\t-",
+        "2026-01-01T00:00:02Z\treviewer\t2\tclaude:opus:high\tclaude:haiku:low\tsmall change forged line"
     ))
 }

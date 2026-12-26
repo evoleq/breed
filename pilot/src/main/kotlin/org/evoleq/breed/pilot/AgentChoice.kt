@@ -34,7 +34,7 @@ internal data class AgentChoice(val provider: Provider, val model: String, val e
  * its model and does not inherit `effort`, because levels differ between providers.
  */
 internal fun PilotConfiguration.agent(role: String): AgentChoice {
-    checkRoleSettings(role)
+    checkSettings(role)
     val ownProvider = optional("${role}Provider")
     val name = ownProvider ?: optional("provider") ?: Provider.CODEX.id
     val provider = requireNotNull(Provider.entries.singleOrNull { it.id == name }) {

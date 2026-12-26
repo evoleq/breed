@@ -67,20 +67,19 @@ internal fun PilotConfiguration.limit(role: String): RoleLimit? {
     return RoleLimit(ceilings.toMap())
 }
 
-/** Appends every changed choice to the private runtime directory: time, role, old, new and reason. */
-internal fun recordChoices(directory: Path, choices: Map<String, AgentChoice>, reason: String?, now: Instant) {
+/** Appends a changed choice to the private runtime directory: time, role, revision, old, new and reason. */
+internal fun recordChoice(directory: Path, role: String, revision: Long, choice: AgentChoice, reason: String?, now: Instant) {
     Files.createDirectories(directory)
     FileChannel.open(directory.resolve("role-settings.log"), CREATE, READ, WRITE).use { file ->
         file.lock().use {
             val content = ByteBuffer.allocate(Math.toIntExact(file.size()))
             while (content.hasRemaining() && file.read(content) >= 0) Unit
-            val known = content.flip().let { Charsets.UTF_8.decode(it) }.lines().map { it.split('\t') }.filter { it.size == 5 }
-            val changes = choices.mapNotNull { (role, choice) ->
-                val previous = known.lastOrNull { it[1] == role }?.get(3) ?: "-"
-                listOf(now.toString(), role, previous, field("$choice"), field(reason ?: "-"))
-                    .takeIf { it[3] != previous }?.joinToString("\t", postfix = "\n")
-            }
-            val added = ByteBuffer.wrap(changes.joinToString("").toByteArray())
+            val known = content.flip().let { Charsets.UTF_8.decode(it) }.lines().map { it.split('\t') }.filter { it.size == 6 }
+            val previous = known.lastOrNull { it[1] == role }?.get(4) ?: "-"
+            val next = field("$choice")
+            if (next == previous) return
+            val record = listOf(now.toString(), role, "$revision", previous, next, field(reason ?: "-"))
+            val added = ByteBuffer.wrap(record.joinToString("\t", postfix = "\n").toByteArray())
             file.position(file.size())
             while (added.hasRemaining()) file.write(added)
             file.force(true)

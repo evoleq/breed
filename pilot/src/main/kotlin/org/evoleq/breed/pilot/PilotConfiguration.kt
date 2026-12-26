@@ -39,15 +39,12 @@ class PilotConfiguration private constructor(private val directory: Path, privat
 
     internal fun optional(key: String): String? = settings.getProperty(key)?.takeIf(String::isNotBlank)
 
-    /** A misspelled or empty role setting is an error. It must not select the shared provider or model. */
-    internal fun checkRoleSettings(role: String) {
-        val keys = settings.stringPropertyNames().filter { it.startsWith(role, ignoreCase = true) }.sorted()
-        val unknown = keys - executionKeys - "${role}Limit"
-        require(unknown.isEmpty()) {
-            "Unsupported role settings: ${unknown.joinToString()}. " +
-                "Expected ${role}Provider, ${role}Model, ${role}Effort, ${role}Limit or ${role}Instructions"
-        }
-        for (key in keys) require(optional(key) != null) { "Empty role setting: $key" }
+    /** A misspelled or empty setting is an error. It must not select a shared model or remove a limit. */
+    internal fun checkSettings(role: String) {
+        val keys = settings.stringPropertyNames().sorted()
+        val unknown = keys - executionKeys - missionKeys
+        require(unknown.isEmpty()) { "Unsupported pilot settings: ${unknown.joinToString()}" }
+        for (key in keys.filter { it.startsWith(role) }) require(optional(key) != null) { "Empty role setting: $key" }
     }
 
     internal fun value(key: String): String = requireNotNull(optional(key)) {
@@ -67,7 +64,12 @@ class PilotConfiguration private constructor(private val directory: Path, privat
             "implementorProvider", "implementorModel", "implementorEffort", "changeReason"
         )
 
-        /** Limits are missing from [executionKeys] on purpose: only the mission file may set them. */
+        /** Only the mission file may set these. */
+        private val missionKeys = setOf(
+            "project", "mission", "runtimeDirectory", "verificationContract",
+            "authorityMode", "authorityHumanKey", "authorityVerifierKey", "reviewerLimit", "implementorLimit"
+        ) + Provider.entries.map { "${it.id}Models" }
+
         fun load(file: Path, executionFile: Path? = null): PilotConfiguration {
             val config = file.toAbsolutePath().normalize()
             val settings = read(config)

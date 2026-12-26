@@ -98,7 +98,7 @@ At the final gate of a mission with a verification contract, closure uses `Comma
 
 ## Local pilot entry point
 
-Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `claudeExecutable` or `copilotExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. Select the agent with `provider=codex` (default), `provider=claude` or `provider=copilot`. A role can differ through `reviewerProvider` and `reviewerModel`, or `implementorProvider` and `implementorModel`. A role with its own provider must name its own model. A missing, empty or misspelled role setting is an error. The model settings combine as follows:
+Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `claudeExecutable` or `copilotExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. Select the agent with `provider=codex` (default), `provider=claude` or `provider=copilot`. A role can differ through `reviewerProvider` and `reviewerModel`, or `implementorProvider` and `implementorModel`. A role with its own provider must name its own model. A missing or empty role setting is an error. An unknown setting is an error too, so a typo cannot remove a limit. The model settings combine as follows:
 
 | Settings | Reviewer | Implementor |
 | --- | --- | --- |
@@ -143,9 +143,10 @@ changeReason=Small documentation change
 - With a limit, an unlisted model, a provider without an entry or a missing effort is an error. No agent starts and the mission does not change.
 - Names must match exactly. An alias and a full model name are different entries.
 - The execution file named by `BREED_PILOT_EXECUTION_CONFIG` cannot set or change limits. Keep the mission file outside every workspace and writable only by the owner.
-- A role without a limit is not restricted. `status` shows the choice and the limit of both roles.
+- `status` shows the choice and the limit of both roles, or why they are refused. `status`, `stop` and the other commands that start no agent keep working in that case.
+- A role without a limit is not restricted.
 - To exceed a limit once, the owner runs `run-once-above-limit ROLE REVISION PROVIDER:MODEL:EFFORT REASON`, for example `run-once-above-limit implementor 4 claude:opus:high "Difficult migration"`. It starts exactly one turn, only if that role is next at that revision. The model must be listed. No approval is stored, so the next `run` uses the configured choice again. The command is not available with signed decisions. Like the other operator commands it must be out of reach for agents.
-- `role-settings.log` in `runtimeDirectory` records time, role, old and new choice and `changeReason` when a run starts with a different choice. It shows what Breed requested. A provider or a wrapper around its CLI can still use something else.
+- `role-settings.log` in `runtimeDirectory` records time, role, mission revision, old and new choice and `changeReason` when a turn starts with a different choice than the role's previous turn. If the log cannot be written, no agent starts and the turn waits for `release-for-retry`. It shows what Breed requested. A provider or a wrapper around its CLI can still use something else.
 
 The host supplies the saved CLI authentication. The implementation branch must already exist and be available for a worktree.
 

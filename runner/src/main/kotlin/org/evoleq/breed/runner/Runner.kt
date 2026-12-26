@@ -77,12 +77,11 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         return status().output(before.state.revision, result)
     }
 
-    /** Exactly one turn, only if [role] is still next at [revision]. Calls [record] before it starts. */
-    fun runOnce(operator: Participant, role: Role, revision: Long, record: () -> Unit = {}): RunOutput {
+    /** Exactly one turn, only if [role] is still next at [revision]. */
+    fun runOnce(operator: Participant, role: Role, revision: Long): RunOutput {
         val before = status()
         require(before.state.participants[Role.HUMAN] == operator) { "Only the owner may authorize a single turn" }
         require(before.nextTurn() == Turn(role, revision)) { "The next turn is not $role at revision $revision" }
-        record()
         val result = next(expectedWait = null, onlyTurn = Turn(role, revision))
         return status().output(revision, result)
     }
