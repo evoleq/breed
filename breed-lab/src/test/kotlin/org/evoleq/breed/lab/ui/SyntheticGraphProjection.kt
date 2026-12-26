@@ -48,12 +48,6 @@ internal sealed interface PreviewKeyResult {
     data class Failure(val problem: PreviewKeyFailure) : PreviewKeyResult
 }
 
-// ToolKit policy reasons carry the typed key error without a string transport adapter.
-private sealed interface PreviewReadRejection {
-    data class Key(val problem: PreviewKeyFailure) : PreviewReadRejection
-    data class Policy(val reason: String) : PreviewReadRejection
-}
-
 internal fun previewId(kind: PreviewKind, local: String): String = PreviewKey("ui004-synthetic-process-v1", kind, local).encoded()
 
 /** Immutable content only; references and geometry have separate owners. */
@@ -93,10 +87,7 @@ internal fun previewPolicy(facts: List<TypedElement<String, PreviewContent>>): S
     val graph = roles.values.firstOrNull()?.graph
     val foreign = roles.entries.firstOrNull { it.value.graph != graph }
     if (foreign != null) return@policy GraphDecision.Rejected(foreign.key)
-    val invalid = snapshot.elements().firstOrNull { row ->
-        val key = roles.getValue(row.id)
-        invalidPreviewRefs(row, key, roles)
-    }
+    val invalid = invalidPreviewRow(snapshot, roles)
     if (invalid == null) GraphDecision.Accepted else GraphDecision.Rejected(invalid.id)
 }
 
@@ -105,25 +96,26 @@ private sealed interface ProjectedPreviewRow {
     data class Edge(val value: DraftEdge) : ProjectedPreviewRow
 }
 
-private fun previewReadPolicy(selectedPolicy: SnapshotPolicy<String>?): SnapshotPolicy<PreviewReadRejection> = validation@{ snapshot ->
-        val captured = snapshot.elements().map { TypedElement<String, PreviewContent>(it.id, it.refs) }
-        val mandatoryPolicy = previewPolicy(captured)
-        // ToolKit invokes policy only after structural validation, including ref closure.
-        when (val problem = previewIdentityFailure(snapshot)) {
-            is PreviewIdentityFailure.Key -> return@validation GraphDecision.Rejected(PreviewReadRejection.Key(problem.problem))
-            is PreviewIdentityFailure.Scope -> return@validation GraphDecision.Rejected(PreviewReadRejection.Policy(problem.identity))
-            null -> Unit
-        }
-        // Optional host policy can narrow acceptance, never bypass keys or graph scope.
-        val decision = when (val mandatory = mandatoryPolicy(snapshot)) {
-            is GraphDecision.Rejected -> mandatory
-            GraphDecision.Accepted -> selectedPolicy?.invoke(snapshot) ?: GraphDecision.Accepted
-        }
-        when (decision) {
-            is GraphDecision.Rejected -> GraphDecision.Rejected(PreviewReadRejection.Policy(decision.reason))
-            GraphDecision.Accepted -> GraphDecision.Accepted
-        }
+/** Structure is established by ToolKit before any host identity or domain interpretation. */
+private val previewStructureOnly: SnapshotPolicy<Nothing> = { GraphDecision.Accepted }
+
+private fun previewDomainFailure(
+    snapshot: Snapshot,
+    roles: Map<String, PreviewKey>,
+    selectedPolicy: SnapshotPolicy<String>?,
+): PreviewCandidate.Rejected? {
+    val invalid = invalidPreviewRow(snapshot, roles)
+    if (invalid != null) return PreviewCandidate.Rejected(invalid.id)
+    return when (val decision = selectedPolicy?.invoke(snapshot) ?: GraphDecision.Accepted) {
+        is GraphDecision.Rejected -> PreviewCandidate.Rejected(decision.reason)
+        GraphDecision.Accepted -> null
     }
+}
+
+private fun PreviewIdentityFailure.candidate(): PreviewCandidate = when (this) {
+    is PreviewIdentityFailure.Key -> PreviewCandidate.InvalidKey(problem)
+    is PreviewIdentityFailure.Scope -> PreviewCandidate.Rejected(identity)
+}
 
 /** No catches: policy exceptions, cancellation and platform control flow propagate unchanged.
  * No storage, command sink or execution authority crosses this pure boundary.
@@ -134,26 +126,28 @@ internal fun projectPreview(
     selectedPolicy: SnapshotPolicy<String>? = null,
 ): PreviewCandidate {
     val captured = facts.map { it.copy(refs = it.refs.toList()) }
-    val policy = previewReadPolicy(selectedPolicy)
-    val validated = createValidatedSnapshot(captured.map { Element(it.id, it.refs) }, policy)
+    val validated = createValidatedSnapshot(captured.map { Element(it.id, it.refs) }, previewStructureOnly)
     val snapshot = when (validated) {
         is ValidatedGraphResult.InvalidStructure -> return PreviewCandidate.Invalid(validated.problem)
-        is ValidatedGraphResult.Rejected -> return when (val reason = validated.reason) {
-            is PreviewReadRejection.Key -> PreviewCandidate.InvalidKey(reason.problem)
-            is PreviewReadRejection.Policy -> PreviewCandidate.Rejected(reason.reason)
-        }
+        is ValidatedGraphResult.Rejected -> return PreviewCandidate.Rejected(validated.reason)
         is ValidatedGraphResult.Success -> validated.value
     }
+    val roles = when (val identities = previewIdentities(snapshot)) {
+        is PreviewIdentities.Invalid -> return identities.problem.candidate()
+        is PreviewIdentities.Parsed -> identities.roles
+    }
+    previewDomainFailure(snapshot, roles, selectedPolicy)?.let { return it }
     val payloads = captured.mapNotNull { row -> when (val value = row.value) {
         Option.None -> null
         is Option.Some -> row.id to value.value
     } }.toMap()
-    return projectBoundPreview(snapshot, payloads, geometry)
+    return projectBoundPreview(snapshot, roles, payloads, geometry)
 }
 
 /** Shared rendering step; callers establish structure and current host acceptance before attachment. */
 private fun projectBoundPreview(
     snapshot: Snapshot,
+    roles: Map<String, PreviewKey>,
     payloads: Map<String, PreviewContent>,
     geometry: Map<String, Offset>,
 ): PreviewCandidate {
@@ -163,7 +157,7 @@ private fun projectBoundPreview(
     }
     val content = attached.payloads()
     val projected = attached.snapshot.elements().mapNotNull { row ->
-        val key = PreviewKey.decode(row.id)
+        val key = roles.getValue(row.id)
         when (key.kind) {
             PreviewKind.Node -> {
                 val value = content[row.id] as? PreviewContent.Node ?: return PreviewCandidate.Unavailable(row.id)
@@ -175,7 +169,7 @@ private fun projectBoundPreview(
                 val labelId = PreviewKey(key.graph, PreviewKind.Label, key.local).encoded()
                 val label = content[labelId] as? PreviewContent.Label ?: return PreviewCandidate.Unavailable(labelId)
                 // The endpoints come exclusively from the validated ordered references.
-                ProjectedPreviewRow.Edge(previewDraftEdge(key, row.refs, value, label))
+                ProjectedPreviewRow.Edge(previewDraftEdge(key, row.refs, roles, value, label))
             }
             PreviewKind.Label -> {
                 if (content[row.id] !is PreviewContent.Label) return PreviewCandidate.Unavailable(row.id)
@@ -223,13 +217,17 @@ internal fun importPreviewGraphJson(
     geometry: Map<String, Offset>,
     selectedPolicy: SnapshotPolicy<String>? = null,
 ): PreviewInterchangeResult {
-    val snapshot = when (val decoded = decodeValidatedGraphJson(wire, previewReadPolicy(selectedPolicy))) {
+    val snapshot = when (val decoded = decodeValidatedGraphJson(wire, previewStructureOnly)) {
         is ValidatedGraphJsonResult.Failure -> return PreviewInterchangeResult.DocumentFailure(decoded.problem)
-        is ValidatedGraphJsonResult.Rejected -> return PreviewInterchangeResult.ProjectionFailure(when (val reason = decoded.reason) {
-            is PreviewReadRejection.Key -> PreviewCandidate.InvalidKey(reason.problem)
-            is PreviewReadRejection.Policy -> PreviewCandidate.Rejected(reason.reason)
-        })
+        is ValidatedGraphJsonResult.Rejected -> return PreviewInterchangeResult.ProjectionFailure(PreviewCandidate.Rejected(decoded.reason))
         is ValidatedGraphJsonResult.Success -> decoded.value
+    }
+    val roles = when (val identities = previewIdentities(snapshot)) {
+        is PreviewIdentities.Invalid -> return PreviewInterchangeResult.ProjectionFailure(identities.problem.candidate())
+        is PreviewIdentities.Parsed -> identities.roles
+    }
+    previewDomainFailure(snapshot, roles, selectedPolicy)?.let {
+        return PreviewInterchangeResult.ProjectionFailure(it)
     }
     val content = bindings.toMap()
     val unknown = content.keys.firstOrNull { snapshot[it] == null }
@@ -237,11 +235,11 @@ internal fun importPreviewGraphJson(
     for (row in snapshot.elements()) {
         val value = content[row.id]
             ?: return PreviewInterchangeResult.BindingFailure(PreviewBindingFailure.Missing(row.id))
-        val kind = PreviewKey.decode(row.id).kind
+        val kind = roles.getValue(row.id).kind
         val matches = previewContentMatches(kind, value)
         if (!matches) return PreviewInterchangeResult.BindingFailure(PreviewBindingFailure.WrongKind(row.id, kind))
     }
-    return when (val candidate = projectBoundPreview(snapshot, content, geometry)) {
+    return when (val candidate = projectBoundPreview(snapshot, roles, content, geometry)) {
         is PreviewCandidate.Accepted -> PreviewInterchangeResult.Success(candidate.projection)
         else -> PreviewInterchangeResult.ProjectionFailure(candidate)
     }
@@ -254,17 +252,27 @@ internal sealed interface PreviewIdentityFailure {
     data class Scope(val identity: String, val expected: String, val actual: String) : PreviewIdentityFailure
 }
 
-private fun previewIdentityFailure(snapshot: Snapshot): PreviewIdentityFailure? {
+private sealed interface PreviewIdentities {
+    data class Parsed(val roles: Map<String, PreviewKey>) : PreviewIdentities
+    data class Invalid(val problem: PreviewIdentityFailure) : PreviewIdentities
+}
+
+/** Parse every ordered identity before checking scope, so a later key error wins. */
+private fun previewIdentities(snapshot: Snapshot): PreviewIdentities {
     val keys = snapshot.elements().map { row ->
         when (val parsed = PreviewKey.parse(row.id)) {
-            is PreviewKeyResult.Failure -> return PreviewIdentityFailure.Key(parsed.problem)
+            is PreviewKeyResult.Failure -> return PreviewIdentities.Invalid(PreviewIdentityFailure.Key(parsed.problem))
             is PreviewKeyResult.Parsed -> row.id to parsed.key
         }
-    }
-    val graph = keys.firstOrNull()?.second?.graph ?: return null
-    val foreign = keys.firstOrNull { it.second.graph != graph } ?: return null
-    return PreviewIdentityFailure.Scope(foreign.first, graph, foreign.second.graph)
+    }.toMap()
+    val graph = keys.values.firstOrNull()?.graph
+    val foreign = keys.entries.firstOrNull { it.value.graph != graph }
+    return if (foreign == null) PreviewIdentities.Parsed(keys)
+        else PreviewIdentities.Invalid(PreviewIdentityFailure.Scope(foreign.key, checkNotNull(graph), foreign.value.graph))
 }
+
+private fun invalidPreviewRow(snapshot: Snapshot, roles: Map<String, PreviewKey>): Element? =
+    snapshot.elements().firstOrNull { invalidPreviewRefs(it, roles.getValue(it.id), roles) }
 
 private fun invalidPreviewRefs(row: Element, key: PreviewKey, roles: Map<String, PreviewKey>): Boolean =
     when (key.kind) {
@@ -282,8 +290,10 @@ private fun previewContentMatches(kind: PreviewKind, value: PreviewContent): Boo
     PreviewKind.Label -> value is PreviewContent.Label
 }
 
-private fun previewDraftEdge(key: PreviewKey, refs: List<String>, value: PreviewContent.Edge, label: PreviewContent.Label) =
-    DraftEdge(key.local, PreviewKey.decode(refs[0]).local, PreviewKey.decode(refs[1]).local, label.text, value.pending, value.bottom)
+private fun previewDraftEdge(
+    key: PreviewKey, refs: List<String>, roles: Map<String, PreviewKey>,
+    value: PreviewContent.Edge, label: PreviewContent.Label,
+) = DraftEdge(key.local, roles.getValue(refs[0]).local, roles.getValue(refs[1]).local, label.text, value.pending, value.bottom)
 
 internal sealed interface PreviewEdgeRead {
     data class Success(val key: PreviewKey, val edge: DraftEdge) : PreviewEdgeRead
@@ -304,14 +314,17 @@ internal sealed interface PreviewEdgeRead {
 internal fun readPreviewEdge(facts: List<TypedElement<String, PreviewContent>>, key: PreviewKey): PreviewEdgeRead {
     val captured = facts.map { it.copy(refs = it.refs.toList()) }
     // ToolKit alone owns duplicate and dangling-reference detection, including disconnected rows.
-    val validated = createValidatedSnapshot(captured.map { Element(it.id, it.refs) }, previewIdentityPolicy())
+    val validated = createValidatedSnapshot(captured.map { Element(it.id, it.refs) }, previewStructureOnly)
     val snapshot = when (validated) {
         is ValidatedGraphResult.InvalidStructure -> return PreviewEdgeRead.InvalidStructure(validated.problem)
         is ValidatedGraphResult.Rejected -> return PreviewEdgeRead.InvalidIdentity(validated.reason)
         is ValidatedGraphResult.Success -> validated.value
     }
     val elements = snapshot.elements().associateBy { it.id }
-    val roles = elements.mapValues { PreviewKey.decode(it.key) }
+    val roles = when (val identities = previewIdentities(snapshot)) {
+        is PreviewIdentities.Invalid -> return PreviewEdgeRead.InvalidIdentity(identities.problem)
+        is PreviewIdentities.Parsed -> identities.roles
+    }
     val graph = roles.values.firstOrNull()?.graph
     if (graph != null && key.graph != graph) return PreviewEdgeRead.ForeignSelection(key, graph)
     if (key.kind != PreviewKind.Edge) return PreviewEdgeRead.WrongSelectionKind(key)
@@ -323,7 +336,8 @@ internal fun readPreviewEdge(facts: List<TypedElement<String, PreviewContent>>, 
     val payloads = captured.associateBy { it.id }
     for (row in localRows) {
         val rowKey = roles.getValue(row.id)
-        if (invalidPreviewRefs(row, rowKey, roles)) return PreviewEdgeRead.InvalidReferences(rowKey)
+        // The selected edge was checked before label lookup; only endpoint and label checks remain.
+        if (row.id != edge.id && invalidPreviewRefs(row, rowKey, roles)) return PreviewEdgeRead.InvalidReferences(rowKey)
         val value = when (val presence = payloads.getValue(row.id).value) {
             Option.None -> return PreviewEdgeRead.InvalidPayload(PreviewBindingFailure.Missing(row.id))
             is Option.Some -> presence.value
@@ -333,12 +347,5 @@ internal fun readPreviewEdge(facts: List<TypedElement<String, PreviewContent>>, 
     }
     val value = (payloads.getValue(edge.id).value as Option.Some<PreviewContent>).value as PreviewContent.Edge
     val text = (payloads.getValue(label.id).value as Option.Some<PreviewContent>).value as PreviewContent.Label
-    return PreviewEdgeRead.Success(key, previewDraftEdge(key, edge.refs, value, text))
-}
-
-private fun previewIdentityPolicy(): SnapshotPolicy<PreviewIdentityFailure> = { snapshot ->
-    when (val problem = previewIdentityFailure(snapshot)) {
-        null -> GraphDecision.Accepted
-        else -> GraphDecision.Rejected(problem)
-    }
+    return PreviewEdgeRead.Success(key, previewDraftEdge(key, edge.refs, roles, value, text))
 }
