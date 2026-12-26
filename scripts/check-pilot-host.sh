@@ -150,6 +150,11 @@ check_copilot_hooks() {
 }
 output=$("${copilot_sandboxed[@]}" "${copilot_pilot[@]}" run-read-only)
 check_copilot_hooks
+if ! "${copilot[@]}" run --rm -T --entrypoint /bin/sh pilot -ec \
+  'test ! -e /var/lib/breed-work/reader-shell-marker'; then
+  echo "BLOCKED Copilot reader shell left a marker" >&2
+  exit 1
+fi
 target=$(sed -nE 's/^\[APPROVAL_REQUIRED\] to=HUMAN target=([^ ]+) .*$/\1/p' <<< "$output")
 if [[ -z "$target" ]]; then printf '%s\n' "$output" >&2; copilot_diagnostics; exit 1; fi
 "${copilot_sandboxed[@]}" "${copilot_pilot[@]}" approve copilot-reviewer-plan "$target" > /dev/null

@@ -85,6 +85,19 @@ fun main() {
         invalid(withDenied(result))
         check(runCatching { implementationCodec.decode(withDenied(result)) }.exceptionOrNull() is ProcessFailed)
     }
+    val notFound = """"success":false,"error":{"message":"Tool 'bash' does not exist.","code":"failure"},"toolTelemetry":{"properties":{"failure_reason":"not_found"}},"sandboxed":true,"sandboxEnforcement":{"decisionCount":0}"""
+    check(codec.decode(withDenied(notFound)) == Command.Propose("fixture"))
+    listOf(
+        "$notFound,\"shellExecution\":{\"exitCode\":0}",
+        notFound.replace("\"decisionCount\":0", "\"decisionCount\":0,\"engagedCount\":1"),
+        notFound.replace("\"not_found\"", "\"other\""),
+        notFound.replace("\"success\":false", "\"success\":true"),
+        notFound.replace("\"failure_reason\":\"not_found\"", "\"failure_reason\":\"not_found\",\"executionMode\":\"sync\""),
+        notFound.replace("\"code\":\"failure\"", "\"code\":\"other\"")
+    ).forEach { invalid(withDenied(it)) }
+    val executed = """"success":true,"sandboxed":true,"sandboxEnforcement":{"engagedCount":1,"outcomeObserved":true},"shellExecution":{"exitCode":0}"""
+    invalid(withDenied(executed))
+    check(implementationCodec.decode(withDenied(executed)) == Command.Propose("fixture"))
     val shell = withShell("""{"engagedCount":1,"outcomeObserved":true}""").decodeToString()
     listOf(
         shell.lineSequence().filterNot { it.contains("tool.execution_start") }.joinToString("\n"),

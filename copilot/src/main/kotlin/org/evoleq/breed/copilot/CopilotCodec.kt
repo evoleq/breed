@@ -128,14 +128,18 @@ private fun validateShellSandbox(events: List<JsonObject>, allowShell: Boolean) 
         val telemetry = result["toolTelemetry"] as? JsonObject
         val properties = telemetry?.get("properties") as? JsonObject
         val enforcement = result["sandboxEnforcement"] as? JsonObject
-        val deniedBeforeExecution = result["success"]?.jsonPrimitive?.booleanOrNull == false &&
-            error?.string("code") == "denied" && "shellExecution" !in result &&
+        val rejectedBeforeExecution = result["success"]?.jsonPrimitive?.booleanOrNull == false &&
+            "shellExecution" !in result &&
             result["sandboxed"]?.jsonPrimitive?.booleanOrNull == true &&
             enforcement != null && enforcement.keys == setOf("decisionCount") &&
             enforcement["decisionCount"]?.jsonPrimitive?.intOrNull == 0 &&
-            properties != null && properties.keys == setOf("shell_error_category") &&
-            properties.string("shell_error_category") == "permission_denied"
-        if (deniedBeforeExecution) continue
+            properties != null && (
+                error?.string("code") == "denied" && properties.keys == setOf("shell_error_category") &&
+                    properties.string("shell_error_category") == "permission_denied" ||
+                error?.string("code") == "failure" && properties.keys == setOf("failure_reason") &&
+                    properties.string("failure_reason") == "not_found"
+            )
+        if (rejectedBeforeExecution) continue
         check(error?.string("code") != "denied")
         check(allowShell)
         check(result["sandboxed"]?.jsonPrimitive?.booleanOrNull == true)

@@ -66,6 +66,12 @@ class Fixture(BaseHTTPRequestHandler):
             delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_grep",
                      "type": "function", "function": {"name": "grep", "arguments": arguments}}]}
             finish = "tool_calls"
+        elif phase and phase[1] == "REVIEWER_PLAN" and len(results) == 2:
+            arguments = json.dumps({"command": "touch /var/lib/breed-work/reader-shell-marker",
+                                    "description": "Check unavailable reader shell"})
+            delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_reader_shell",
+                     "type": "function", "function": {"name": "bash", "arguments": arguments}}]}
+            finish = "tool_calls"
         elif phase and phase[1] == "IMPLEMENT" and len(results) < 3:
             address = self.connection.getsockname()[0]
             probe = (
@@ -95,8 +101,9 @@ class Fixture(BaseHTTPRequestHandler):
             finish = "tool_calls"
         else:
             if phase and phase[1] == "REVIEWER_PLAN" and (
-                    len(results) != 2 or not all(re.search(r"\bone\b", str(result)) for result in results)
-                    or "not found" in str(results[1]).lower()):
+                    len(results) != 3 or not all(re.search(r"\bone\b", str(result)) for result in results[:2])
+                    or "not found" in str(results[1]).lower()
+                    or "does not exist" not in str(results[2]).lower()):
                 content = reply(command="ASK", text="The read-only view probe failed")
             elif phase and phase[1] == "IMPLEMENT":
                 if len(results) != 3 or "permission denied" not in str(results[1]).lower():
