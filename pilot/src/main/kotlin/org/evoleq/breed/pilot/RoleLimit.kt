@@ -25,6 +25,32 @@ internal class RoleLimit(private val ceilings: Map<Provider, Ceiling>) {
             "$choice exceeds the $role limit ${AgentChoice(provider, ceiling.model, ceiling.effort)}"
         }
     }
+
+    override fun toString() = ceilings.entries.joinToString { (provider, ceiling) ->
+        "${AgentChoice(provider, ceiling.model, ceiling.effort)}"
+    }
+}
+
+/** A choice the owner names for one turn. It may exceed the role's limit but not the owner's list of models. */
+internal fun PilotConfiguration.exception(role: String, text: String): AgentChoice {
+    requireNotNull(limit(role)) { "There is no limit for $role" }
+    val choice = parseChoice(text)
+    require(choice.model in models(choice.provider)) { "Model ${choice.model} is not listed in ${choice.provider.id}Models" }
+    return choice
+}
+
+/** `provider:model:effort`. A model name may itself contain a colon. */
+private fun parseChoice(text: String): AgentChoice {
+    val provider = Provider.entries.singleOrNull { it.id == text.substringBefore(':') }
+    val effort = text.substringAfterLast(':')
+    require(provider != null && effort in provider.efforts) { "Expected provider:model:effort: $text" }
+    return AgentChoice(provider, text.substringAfter(':').substringBeforeLast(':', ""), effort)
+}
+
+private fun PilotConfiguration.models(provider: Provider): List<String> {
+    val models = value("${provider.id}Models").split(',').map(String::trim)
+    require(models.all(String::isNotEmpty) && models.distinct() == models) { "Empty or repeated model in ${provider.id}Models" }
+    return models
 }
 
 /** Reads `<role>Limit=provider:model:effort,...` and the owner's model order for each named provider. */
@@ -32,16 +58,10 @@ internal fun PilotConfiguration.limit(role: String): RoleLimit? {
     val key = "${role}Limit"
     val entries = optional(key)?.split(',')?.map(String::trim) ?: return null
     val ceilings = entries.map { entry ->
-        val name = entry.substringBefore(':')
-        val provider = requireNotNull(Provider.entries.singleOrNull { it.id == name }) { "Unknown provider in $key: $entry" }
-        // A model name may itself contain a colon.
-        val model = entry.substringAfter(':', "").substringBeforeLast(':', "")
-        val effort = entry.substringAfterLast(':')
-        require(effort in provider.efforts) { "Expected provider:model:effort in $key: $entry" }
-        val models = value("${provider.id}Models").split(',').map(String::trim)
-        require(models.all(String::isNotEmpty) && models.distinct() == models) { "Empty or repeated model in ${provider.id}Models" }
+        val (provider, model, effort) = parseChoice(entry)
+        val models = models(provider)
         require(model in models) { "Model in $key is not listed in ${provider.id}Models: $entry" }
-        provider to RoleLimit.Ceiling(models, model, effort)
+        provider to RoleLimit.Ceiling(models, model, checkNotNull(effort))
     }
     require(ceilings.distinctBy { it.first }.size == ceilings.size) { "Repeated provider in $key" }
     return RoleLimit(ceilings.toMap())

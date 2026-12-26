@@ -77,7 +77,22 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         return status().output(before.state.revision, result)
     }
 
-    private fun next(expectedWait: QuotaWait?, fundedRevision: Long? = null): Tick {
+    /** Exactly one turn, only if [role] is still next at [revision]. Calls [record] before it starts. */
+    fun runOnce(operator: Participant, role: Role, revision: Long, record: () -> Unit = {}): RunOutput {
+        val before = status()
+        require(before.state.participants[Role.HUMAN] == operator) { "Only the owner may authorize a single turn" }
+        require(before.nextTurn() == Turn(role, revision)) { "The next turn is not $role at revision $revision" }
+        record()
+        val result = next(expectedWait = null, onlyTurn = Turn(role, revision))
+        return status().output(revision, result)
+    }
+
+    private data class Turn(val role: Role, val revision: Long)
+
+    private fun Snapshot.nextTurn(): Turn? =
+        if (claim != null || quotaWait != null) null else state.task()?.let { Turn(it.participant.role, it.revision) }
+
+    private fun next(expectedWait: QuotaWait?, fundedRevision: Long? = null, onlyTurn: Turn? = null): Tick {
         val dispatch = store.transact<Dispatch> { snapshot ->
             val state = snapshot.state
             val task = state.task()
@@ -89,6 +104,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                 fundedRevision != null && (state.revision != fundedRevision || state.phase != Phase.IMPLEMENT) ->
                     Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 active != null -> Update(snapshot, Dispatch.Idle(Tick.Pending(active)))
+                onlyTurn != null && snapshot.nextTurn() != onlyTurn -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 task == null -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 fundedRevision == null && quotaWait != null && clock.instant() < quotaWait.retryAt ->
                     Update(snapshot, Dispatch.Idle(Tick.WaitingForQuota(quotaWait)))

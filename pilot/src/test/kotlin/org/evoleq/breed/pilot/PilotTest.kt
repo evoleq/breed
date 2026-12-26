@@ -214,6 +214,50 @@ fun main() {
         check(Files.readAllLines(directory.resolve("roles-state/role-settings.log")).map { it.split('\t')[3] } ==
             listOf("codex:review-model:high", "codex:implement-model"))
         println("PASS each role runs with its own model and effort")
+        Files.delete(models)
+        val limitedConfig = directory.resolve("limited.properties")
+        Files.writeString(limitedConfig, Files.readString(rolesConfig).replace("fixture-roles", "fixture-limited")
+            .replace("roles-state", "limited-state") + """
+
+            codexModels=small,large
+            reviewerLimit=codex:small:low
+            implementorLimit=codex:small:low
+        """.trimIndent())
+        git("branch", "feature/limited")
+        fun limited(vararg command: String): String {
+            Files.writeString(rolesExecution, withoutModel.replace("feature/roles", "feature/limited") + "\nmodel=small\neffort=low")
+            return buildString {
+                pilot(listOf(limitedConfig.toString(), *command),
+                    mapOf("BREED_PILOT_EXECUTION_CONFIG" to "runner/roles.properties"), { appendLine(it) })
+            }
+        }
+        fun denied(expected: String, vararg arguments: String) {
+            val failure = runCatching { limited("run-once-above-limit", *arguments) }.exceptionOrNull()
+            check(failure is IllegalArgumentException && expected in failure.message.orEmpty()) { "Expected '$expected', got $failure" }
+            check(!Files.exists(models) && !Files.exists(directory.resolve("limited-state/role-settings.log")))
+        }
+        check("Settings for reviewer: codex:small:low, limit: codex:small:low" in limited("status"))
+        denied("The next turn is not REVIEWER at revision 1", "reviewer", "1", "codex:large:high", "hard")
+        denied("The next turn is not IMPLEMENTOR", "implementor", "0", "codex:large:high", "hard")
+        denied("not listed", "reviewer", "0", "codex:other:high", "hard")
+        denied("Missing pilot setting: claudeModels", "reviewer", "0", "claude:opus:high", "hard")
+        denied("A reason is required", "reviewer", "0", "codex:large:high", " ")
+        val once = limited("run-once-above-limit", "reviewer", "0", "codex:large:high", "hard")
+        check(Files.readAllLines(models) == listOf("REVIEWER large \"high\""))
+        check(runCatching { limited("run-once-above-limit", "reviewer", "0", "codex:large:high", "again") }.isFailure)
+        limited("approve", "limited-plan",
+            checkNotNull(Regex("APPROVAL_REQUIRED] to=HUMAN target=([^ ]+)").find(once)).groupValues[1])
+        // The reviewer would follow without a gate, but it must neither start now nor inherit the exception.
+        limited("run-once-above-limit", "implementor", "2", "codex:large:medium", "also hard")
+        check(Files.readAllLines(models).drop(1) == listOf("IMPLEMENTOR large \"medium\""))
+        limited("run-read-only")
+        check(Files.readAllLines(models).drop(2).toSet() == setOf("REVIEWER small \"low\""))
+        check(Files.readAllLines(directory.resolve("limited-state/role-settings.log")).map { it.split('\t').drop(1) } == listOf(
+            listOf("reviewer", "-", "codex:large:high", "one turn above the limit: hard"),
+            listOf("implementor", "-", "codex:large:medium", "one turn above the limit: also hard"),
+            listOf("reviewer", "codex:large:high", "codex:small:low", "-"),
+            listOf("implementor", "codex:large:medium", "codex:small:low", "-")))
+        println("PASS the owner can exceed a limit for exactly one turn")
         // Role settings are also allowed in the mission file, which has no general check for unknown keys.
         val singleFile = directory.resolve("single.properties")
         fun rejectedRole(settings: String): String {
