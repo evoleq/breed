@@ -98,7 +98,7 @@ At the final gate of a mission with a verification contract, closure uses `Comma
 
 ## Local pilot entry point
 
-Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `claudeExecutable` or `copilotExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. Select the agent with `provider=codex` (default), `provider=claude` or `provider=copilot`. A role can differ through `reviewerProvider` and `reviewerModel`, or `implementorProvider` and `implementorModel`. A role with its own provider must name its own model. A missing, empty or misspelled role setting is an error. The model settings combine as follows:
+Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot CONFIG status` on the pilot host. Supply a local Java properties file with `mission`, `project`, `repository`, `workspaceRoot`, `runtimeDirectory`, `model`, `codexExecutable`, `claudeExecutable` or `copilotExecutable`, `verificationContract`, `baseCommit`, `implementationBranch`, `reviewerInstructions` and `implementorInstructions`. Paths are relative to the config file, or absolute. Select the agent with `provider=codex` (default), `provider=claude` or `provider=copilot`. A role can differ through `reviewerProvider` and `reviewerModel`, or `implementorProvider` and `implementorModel`. A role with its own provider must name its own model. A missing or empty role setting is an error. An unknown setting is an error too, so a typo cannot remove a limit. The model settings combine as follows:
 
 | Settings | Reviewer | Implementor |
 | --- | --- | --- |
@@ -110,6 +110,42 @@ Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot 
 | `model=A`, `reviewer.model=B` or another misspelling | Error | |
 
 Breed checks only the settings. The provider decides whether a model exists.
+
+#### Effort and limits
+
+Set the reasoning effort with `effort` for both roles, or with `reviewerEffort` and `implementorEffort`. A role with its own provider does not inherit `effort`. Without a setting the provider chooses. Levels from lowest to highest:
+
+| Provider | Levels |
+| --- | --- |
+| Codex | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| Claude | `low`, `medium`, `high`, `xhigh`, `max` |
+| Copilot | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
+
+A model or an older CLI may support fewer levels. The provider then decides what happens.
+
+The owner can limit each role in the mission file:
+
+```properties
+# From cheapest to most expensive. Breed does not know prices.
+claudeModels=haiku,sonnet,opus
+codexModels=small-model,large-model
+# provider:model:effort, one entry per permitted provider
+reviewerLimit=claude:opus:high,codex:large-model:medium
+implementorLimit=claude:sonnet:medium
+
+model=sonnet
+provider=claude
+effort=low
+changeReason=Small documentation change
+```
+
+- Below the limit, model and effort can change freely between invocations, also back up to the limit. Both must be within the limit.
+- With a limit, an unlisted model, a provider without an entry or a missing effort is an error. No agent starts and the mission does not change.
+- Names must match exactly. An alias and a full model name are different entries.
+- The execution file named by `BREED_PILOT_EXECUTION_CONFIG` cannot set or change limits. Keep the mission file outside every workspace and writable only by the owner.
+- `status` shows the choice and the limit of both roles, or why they are refused. `status`, `stop` and the other commands that start no agent keep working in that case.
+- A role without a limit is not restricted. There is no approval above the limit yet. The owner has to change the mission file.
+- `role-settings.log` in `runtimeDirectory` records time, role, mission revision, old and new choice and `changeReason` when a turn starts with a different choice than the role's previous turn. If the log cannot be written, no agent starts and the turn waits for `release-for-retry`. It shows what Breed requested. A provider or a wrapper around its CLI can still use something else.
 
 The host supplies the saved CLI authentication. The implementation branch must already exist and be available for a worktree.
 

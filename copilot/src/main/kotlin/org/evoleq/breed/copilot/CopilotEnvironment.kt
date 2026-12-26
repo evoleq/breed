@@ -24,7 +24,8 @@ class CopilotEnvironment(
     private val instructions: String,
     private val timeoutSeconds: Long = 600,
     private val readOnly: Boolean = false,
-    private val protectedPaths: List<Path> = emptyList()
+    private val protectedPaths: List<Path> = emptyList(),
+    private val effort: String? = null
 ) : Environment {
     private val environment = environment.toMap()
 
@@ -32,6 +33,7 @@ class CopilotEnvironment(
         require(executable.isAbsolute && workspace.isAbsolute && repository.isAbsolute)
         require(model.isNotBlank() && instructions.isNotBlank())
         require(protectedPaths.all { it.isAbsolute })
+        require(effort == null || effort.isNotBlank())
     }
 
     override fun execute(task: Task): Command = report(task).command
@@ -52,6 +54,7 @@ class CopilotEnvironment(
             val argv = listOf(executable.toString(), "--model", model, "--no-auto-update", "--no-ask-user",
                 "--disable-builtin-mcps", "--no-custom-instructions", "--disallow-temp-dir", "--sandbox",
                 "--secret-env-vars=COPILOT_GITHUB_TOKEN", "--output-format", "json") +
+                effort?.let { listOf("--reasoning-effort", it) }.orEmpty() +
                 if (write) listOf("--available-tools=view,grep,glob,bash", "--allow-tool=shell,write")
                 else listOf("--available-tools=view,grep,glob", "--deny-tool=shell,write")
             val processEnvironment = buildMap {

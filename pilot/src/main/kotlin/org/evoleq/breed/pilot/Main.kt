@@ -5,6 +5,7 @@ import org.evoleq.breed.codex.CodexEnvironment
 import org.evoleq.breed.copilot.CopilotEnvironment
 import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -21,6 +22,11 @@ fun main(args: Array<String>) {
         exitProcess(2)
     }
 }
+
+private val roles = listOf("reviewer", "implementor")
+
+/** Only these commands can start an agent. All others also work while the agent settings are refused. */
+private val startingCommands = setOf("run", "run-read-only", "resume-due", "use-credits-once")
 
 /** Local operator interface. The deploying project owns access to the config and mission directory. */
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
@@ -54,8 +60,15 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val workspaces by lazy {
         GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
     }
-    val reviewerAgent = config.agent("reviewer")
-    val implementorAgent = config.agent("implementor")
+    val agents = if (args[1] in startingCommands) roles.associateWith(config::agent) else emptyMap()
+    val reviewerAgent by lazy { agents.getValue("reviewer") }
+    val implementorAgent by lazy { agents.getValue("implementor") }
+    // Called inside a claimed turn, so a request that lost the race leaves no record.
+    fun record(role: String, revision: Long) = try {
+        recordChoice(config.runtimeDirectory, role, revision, agents.getValue(role), config.optional("changeReason"), clock.instant())
+    } catch (e: IOException) {
+        throw ProcessFailed(detail = "No agent was started, role-settings.log failed: $e")
+    }
     fun environment(agent: AgentChoice, workspace: Path, instructions: String,
                     checkAccountQuota: Boolean = true, readOnly: Boolean = false): Environment {
         val authentication = hostEnvironment.filterKeys { it in agent.provider.environmentKeys }
@@ -68,19 +81,22 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         val text = Files.readString(config.path(instructions))
         return when (agent.provider) {
             Provider.CODEX -> CodexEnvironment(executable, workspace, authentication, agent.model, text,
-                checkAccountQuota = checkAccountQuota, readOnly = readOnly, protectedPaths = protectedPaths)
+                checkAccountQuota = checkAccountQuota, readOnly = readOnly, protectedPaths = protectedPaths,
+                effort = agent.effort)
             // Claude Code offers no quota query without a model turn.
             Provider.CLAUDE -> ClaudeEnvironment(executable, workspace, authentication, agent.model, text,
-                readOnly = readOnly, protectedPaths = protectedPaths)
+                readOnly = readOnly, protectedPaths = protectedPaths, effort = agent.effort)
             Provider.COPILOT -> CopilotEnvironment(executable, workspace, config.path("repository"), authentication,
-                agent.model, text, readOnly = readOnly, protectedPaths = protectedPaths)
+                agent.model, text, readOnly = readOnly, protectedPaths = protectedPaths, effort = agent.effort)
         }
     }
-    val herd = Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->
+    val herd = if (agents.isEmpty()) Herd() else Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->
+        record("reviewer", task.revision)
         managedWorktree(config.project, workspaces,
             { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
         ) { workspace -> environment(reviewerAgent, workspace, "reviewerInstructions") }.report(task)
     }), RunnerSpec("${implementorAgent.provider.id}-implement", implementor, reporting { task ->
+        record("implementor", task.revision)
         managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
         ) { workspace ->
             environment(implementorAgent, workspace, "implementorInstructions",
@@ -104,7 +120,15 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         render(checkNotNull(authority).submit(Phase.valueOf(phase), event, java.util.Base64.getDecoder().decode(signature)))
     }
     when (args[1]) {
-        "status" -> { expect(0); print(runner.output().render()) }
+        "status" -> {
+            expect(0)
+            print(runner.output().render())
+            for (role in roles) print("Settings for $role: " + try {
+                "${config.agent(role)}, limit: ${config.limit(role) ?: "none"}"
+            } catch (e: IllegalArgumentException) {
+                "refused, no agent can start. ${e.message}"
+            })
+        }
         "run", "run-read-only" -> { expect(0); print(runner.runWithOutput().render()) }
         "wake-at" -> { expect(0); runner.status().quotaWait?.let { print(it.retryAt.toString()) } }
         "resume-due" -> { expect(0); runner.resumeDueQuota()?.let { print(it.render()) } }

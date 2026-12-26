@@ -19,7 +19,8 @@ class CodexEnvironment(
     private val timeoutSeconds: Long = 600,
     private val checkAccountQuota: Boolean = false,
     private val readOnly: Boolean = false,
-    private val protectedPaths: List<Path> = emptyList()
+    private val protectedPaths: List<Path> = emptyList(),
+    private val effort: String? = null
 ) : Environment {
     private val environment = environment.toMap()
 
@@ -27,6 +28,7 @@ class CodexEnvironment(
         require(executable.isAbsolute && workspace.isAbsolute)
         require(model.isNotBlank() && instructions.isNotBlank())
         require(protectedPaths.all { it.isAbsolute })
+        require(effort == null || effort.isNotBlank())
     }
 
     override fun execute(task: Task): Command = report(task).command
@@ -44,6 +46,7 @@ class CodexEnvironment(
             withCodexSandbox(write, protectedPaths, scratch) { options ->
                 val argv = listOf(executable.toString(), "--ask-for-approval", "never", "exec",
                     "--json", "--ephemeral", "--ignore-user-config", "--color", "never", "--model", model) +
+                    effort?.let { listOf("--config", "model_reasoning_effort=\"$it\"") }.orEmpty() +
                     options + listOf("--output-schema", schema.toString(), "-")
                 val processEnvironment = environment + ("TMPDIR" to scratch.toString())
                 ProcessEnvironment(argv, workspace, processEnvironment, CodexCodec(model, instructions),
