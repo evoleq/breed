@@ -1,0 +1,73 @@
+package org.evoleq.breed.lab.ui
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
+import evoleq.toolkit.evolution.Evolve
+import evoleq.toolkit.evolution.Flow
+import evoleq.toolkit.graph.SnapshotPolicy
+import evoleq.toolkit.graph.TypedElement
+import kotlinx.coroutines.flow.collect
+
+/** Each value is one fact/policy revision. Geometry seeds layout only at initialization. */
+internal data class PreviewRevision(
+    val facts: List<TypedElement<String, PreviewContent>>,
+    val geometry: Map<String, Offset>,
+    val policy: SnapshotPolicy<String>? = null,
+)
+internal sealed interface PreviewPublicationFailure {
+    data class Candidate(val candidate: PreviewCandidate) : PreviewPublicationFailure
+    data object GraphChanged : PreviewPublicationFailure
+    data object TopologyChanged : PreviewPublicationFailure
+    data object GroupClassificationChanged : PreviewPublicationFailure
+    data object InvalidGeometry : PreviewPublicationFailure
+}
+internal data class PreviewPublication(
+    val scene: PreviewProjection? = null,
+    val failure: PreviewPublicationFailure? = null,
+)
+
+/** Validate the entire candidate before the single publication. No layout or execution capability.
+ * The existing layout belongs to ui004-synthetic-process-v1, even on first load.
+ * Existing layout cannot safely migrate topology, graph scope or declared group membership.
+ * Reject those changes; content revisions preserve every layout and interaction owner.
+ */
+internal fun previewPublicationFlow() = Flow<PreviewPublication, PreviewRevision, GraphPositionCommand> {
+    on<PreviewRevision> { previous, revision ->
+        val candidate = projectPreview(revision.facts, revision.geometry, revision.policy)
+        val next = (candidate as? PreviewCandidate.Accepted)?.projection
+        val old = previous.scene
+        val failure = when {
+            next == null -> PreviewPublicationFailure.Candidate(candidate)
+            next.nodes.isEmpty() || next.nodes.any { !it.position.x.isFinite() || !it.position.y.isFinite() } ->
+                PreviewPublicationFailure.InvalidGeometry
+            graphScope(next) != "ui004-synthetic-process-v1" -> PreviewPublicationFailure.GraphChanged
+            old != null && topology(old) != topology(next) -> PreviewPublicationFailure.TopologyChanged
+            old != null && old.nodes.associate { it.id to it.kind } != next.nodes.associate { it.id to it.kind } ->
+                PreviewPublicationFailure.GroupClassificationChanged
+            else -> null
+        }
+        Evolve(if (failure == null) PreviewPublication(retainPreview(old, candidate))
+            else previous.copy(failure = failure))
+    }
+}
+
+private fun graphScope(scene: PreviewProjection): String? =
+    scene.snapshot.elements().firstOrNull()?.let { PreviewKey.decode(it.id).graph }
+
+private fun topology(scene: PreviewProjection) = scene.snapshot.elements().associate { it.id to it.refs }
+
+/** The actual Compose host observes successive immutable revisions. Projection occurs only on
+ * source emissions, never on a drag/recomposition. One state assignment publishes each result.
+ * Exceptions deliberately escape the structured effect; no retry or fallback catches.
+ */
+@Composable
+internal fun rememberPreviewPublication(source: State<PreviewRevision>): State<PreviewPublication> {
+    val publication = remember { mutableStateOf(PreviewPublication()) }
+    val flow = remember { previewPublicationFlow() }
+    LaunchedEffect(source) {
+        snapshotFlow { source.value }.collect { revision ->
+            publication.value = flow.evolve(publication.value, revision).state
+        }
+    }
+    return publication
+}

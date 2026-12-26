@@ -98,10 +98,14 @@ private fun previewLayoutPath(): FilePath {
     return FilePath.of(stateHome, "breed-lab", "layouts", "ui004-synthetic-process-v1.json")
 }
 
-internal fun graphDesignPreview() = application {
-    // One fact/policy revision is projected once, before any writable layout state exists.
-    val candidate = remember { projectPreview(syntheticRows(), syntheticGeometry) }
-    val preview = remember(candidate) { retainPreview(null, candidate) }
+internal fun graphDesignPreview() = graphDesignPreview(
+    mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)),
+)
+
+/** Injectable observable synthetic facts; the default entry and layout schema remain unchanged. */
+internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
+    val publication by rememberPreviewPublication(source)
+    val preview = publication.scene
     if (preview == null) {
         Window(onCloseRequest = { exitApplication() }, title = "Breed Graph Design · Synthetic preview") {
             BasicText("Graphinhalt nicht verfügbar")
@@ -197,7 +201,7 @@ internal fun graphDesignPreview() = application {
         exitApplication()
     }
 
-    var selected by remember { mutableStateOf<String?>("owner") }
+    var selected by remember { mutableStateOf<String?>("owner".takeIf { id -> preview.nodes.any { it.id == id } }) }
     var groupSelection by remember { mutableStateOf<String?>(null) }
     var edgeSelection by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf(false) }
