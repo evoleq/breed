@@ -47,11 +47,30 @@ Lettered rounds are proposals for separate human decisions within their parent m
 | [UI 004.a–c · Graph interaction](breed-lab-ui-004.md#graph-interaction-contract) | Compare membership menus, then connection gestures, then draft editing in the Compose gallery. Preserve the existing layout and inspection paths. |
 | UI 005.a · Runtime projection | Follow one handoff from sender to recipient to the existing card and back. Compare live, historical and missing evidence for the same graph. |
 | UI 005.b · Human action | Compare an actionable gate with stale, unauthorized and replay views. Start with a synthetic preview. Connecting an actual approval, reply or intervention requires separate authorization. |
+| UI 005.c · Bridge activity | Show a real handoff between two roles through a bridge. Select the connection to inspect its evidence and return to the same graph position. |
+| UI 005.d · Role performance | Select a role to compare its requested settings, effective limits and reported usage for one turn, including missing measurements. |
 | 006.a · Process semantics | Give the shared model stable references for the applicable Coding Manifest, typed steps, flows, effects and invariants. Test agreement between definition, event and projection. |
 | 008.a · Manifest-aware editing | Apply the same validated rules to a visual draft and its 007 Gradle counterpart. Explain one violation at the affected element and show the change before saving. |
 | 008.b · Bulk editing and exchange | Compare multi-edit, copy/paste and selection export/import on a draft. Preview identity conflicts, external links and the scope of undo before applying changes. |
+| 008.c · Bridge and role configuration | Edit a draft in the context menu of a role or bridge, preview the validated change and compare the same settings in the Gradle DSL. |
 
 UI 006 retains mission selection and IDE focus work. Process missions 006–009 retain their own sequence. The [recursive graph contract](breed-lab-ui-004.md#recursive-graph-and-independent-layout) separates persisted geometry from content. Graphs can contain graphs directly. Each edge owns its labels. Groups are special nodes with explicit membership and their own incident edges. Membership implies neither routing nor execution. An encapsulated subgraph behind a node is a separate SystemTools idea. No group gesture creates one.
+
+## Bridges and role performance in Breed Lab
+
+Proposed follow-ups to the graph, selected on 2026-12-26. Keep UI 003 cards and the existing interaction model. Each slice starts with a small Compose comparison and a human refinement gate. Use the same typed projection in Lab and replay. Keep geometry separate. Breed owns dispatch, approval and limits.
+
+### Observe a bridge and a turn
+
+- Reuse the [bridge handover draft](https://github.com/evoleq/breed/blob/96ce9ceaff9ceedcf8a11bf256112c25b4ac9d2c/bridge/HANDOVER.md). Show participating services as nodes and the observed route as directed edges. Distinguish reachability from delivery, receipt, a returned review and owner approval. A successful ping establishes reachability only. Expose order ID, pinned revision, sender, recipient and timestamps where recorded. Flag a report for another commit and preserve the original evidence. Never expose credentials or private payloads in the graph.
+- Show a compact provider, model and reasoning level at the role. Expand for inherited defaults, role overrides, owner limits, the next requested choice and what the provider actually confirmed. Mark unavailable values as unknown. Compare elapsed time, input, cached input, output, cost or credits, remaining budget and resource ceilings by role and turn. Include the operator where observable. Avoid double-counting cache or shared budgets. Link measurements to receipts and preserve their original units and coverage. See [#31](https://github.com/evoleq/breed/issues/31) and [#52](https://github.com/evoleq/breed/issues/52).
+- Compare connected, unavailable, stale and historical states with one fixed example. Replay uses recorded settings at the time of the event. Changing today's configuration must leave history unchanged.
+
+### Configure through the existing authority
+
+Reconcile the [parallel Pilot implementation](https://github.com/evoleq/breed/blob/555c9b37f04fed6a115038b9560e4ecc65899ef9/docs/runner.md) with the actual integrated revision before planning. Its presence on a branch is not evidence of availability in main. Share one validated configuration across the process model, Gradle and Lab. Bind a logical bridge and supported capability to a role without storing secrets in layout files. Keep runtime commands separate from draft edits.
+
+Offer role-specific provider, model, effort, allowed range, call and time budgets, supported resource limits and a shared mission budget. Allow cheaper choices within policy. Compare models only by explicit provider-specific ordering. An increase above a ceiling requires an explicit owner decision. Show the difference between a permanent limit change and a reasoned one-turn exception bound to the exact role and revision. Reject stale or unsupported changes before dispatch. Record the actor, change, reason and effective turn. Test a downgrade, denied upgrade, one-use exception, return to the prior limit and missing telemetry. See [#50](https://github.com/evoleq/breed/issues/50), [#51](https://github.com/evoleq/breed/issues/51) and [#26](https://github.com/evoleq/breed/issues/26).
 
 ## Historical starting point for 004
 
