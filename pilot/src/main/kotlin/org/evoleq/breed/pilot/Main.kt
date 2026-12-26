@@ -2,6 +2,7 @@ package org.evoleq.breed.pilot
 
 import org.evoleq.breed.claude.ClaudeEnvironment
 import org.evoleq.breed.codex.CodexEnvironment
+import org.evoleq.breed.copilot.CopilotEnvironment
 import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
 import java.nio.file.Files
@@ -58,7 +59,10 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     fun environment(agent: AgentChoice, workspace: Path, instructions: String,
                     checkAccountQuota: Boolean = true, readOnly: Boolean = false): Environment {
         val authentication = hostEnvironment.filterKeys { it in agent.provider.environmentKeys }
-        val protectedPaths = if (executionFile == null) emptyList()
+        val protectedPaths = if (reviewerAgent.provider == Provider.COPILOT ||
+            implementorAgent.provider == Provider.COPILOT) {
+            listOf(config.runtimeDirectory) + Provider.entries.mapNotNull { it.credentials(hostEnvironment) }
+        } else if (executionFile == null) emptyList()
             else listOfNotNull(config.runtimeDirectory, agent.provider.credentials(authentication))
         val executable = config.path(agent.provider.executableKey)
         val text = Files.readString(config.path(instructions))
@@ -68,6 +72,8 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
             // Claude Code offers no quota query without a model turn.
             Provider.CLAUDE -> ClaudeEnvironment(executable, workspace, authentication, agent.model, text,
                 readOnly = readOnly, protectedPaths = protectedPaths)
+            Provider.COPILOT -> CopilotEnvironment(executable, workspace, config.path("repository"), authentication,
+                agent.model, text, readOnly = readOnly, protectedPaths = protectedPaths)
         }
     }
     val herd = Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->

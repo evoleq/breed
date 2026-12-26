@@ -40,14 +40,16 @@ Then run the check:
 bash scripts/check-pilot-host.sh
 ```
 
-The check runs a synthetic mission with the real Claude Code and a simulated
-model, up to a commit from inside the sandbox. It needs no sign-in and removes
-its own volumes. The first run builds the image and downloads dependencies.
+The check runs synthetic missions with the pinned Claude Code and Copilot CLIs
+and simulated models, up to commits from inside their sandboxes. It needs no
+sign-in and removes its own volumes. The first run builds the images and
+downloads dependencies.
 
 | Result | Meaning |
 | --- | --- |
 | `PASS planning and review roles` | `run-read-only` works here. |
 | `PASS Claude implementation sandbox` | Implementation turns can edit and commit in their worktree. Git configuration, the journal, the sign-in, other processes and the network stayed blocked. |
+| `PASS Copilot implementation sandbox` | The Copilot fixture committed while its checked configuration, journal, authentication, process and network access attempts were blocked. |
 | `BLOCKED …` | Use `run-read-only` only. Check the AppArmor profile and user namespace restrictions first. Do not work around it with `privileged` or added capabilities. |
 
 Tested on Windows with WSL2 and, in CI, on Ubuntu 22.04 and 24.04 (x64) and
@@ -158,6 +160,56 @@ check then also tests the Codex sandbox. In `execution.properties`, set
 `codexExecutable` and a Codex model, and remove `provider` and
 `claudeExecutable`. Sign in with `--entrypoint /usr/local/bin/codex pilot login
 --device-auth`. See the [MCP guide](bees-n-drones-mcp.md#run-the-two-local-roles).
+
+## Use Copilot
+
+The current Copilot integration is token-only. **Saved sign-in and a persistent
+login volume are not supported**: the adapter creates a private CLI home for
+each turn so that saved settings, permissions and hooks cannot broaden access.
+Provide `COPILOT_GITHUB_TOKEN` securely to the pilot process, not in mission
+files or source control. The role shell does not receive it. Do not pass
+`GH_TOKEN`, `GITHUB_TOKEN` or `COPILOT_PROVIDER_*` as authentication.
+This configuration targets GitHub.com; GitHub Enterprise Server is not supported
+by this pilot. Its provider configuration requires a separate security decision.
+
+For GitHub.com, use an account with Copilot access and a supported token. GitHub
+documents fine-grained personal access tokens owned by the personal account with
+the **Copilot Requests** account permission; classic personal access tokens are
+not supported by Copilot CLI. See [GitHub's authentication guide](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli).
+Do not paste tokens into chat or put them in command arguments. Anyone with
+Docker access on the host may be able to inspect container environment variables.
+Actual GitHub authentication has not been validated by the synthetic host check.
+When real use has been authorized, one way to provide the token from an
+interactive Bash terminal without recording it in shell history is:
+
+```sh
+IFS= read -r -s -p 'GitHub.com Copilot token: ' COPILOT_GITHUB_TOKEN < /dev/tty
+printf '\n'
+export COPILOT_GITHUB_TOKEN
+# Run the pilot commands in this shell, then remove the token from its environment.
+unset COPILOT_GITHUB_TOKEN
+```
+
+An absent token can leave a claimed turn in an uncertain state; follow
+[runner recovery](runner.md) rather than blindly retrying.
+
+Use `compose.copilot.yaml` and `compose.sandbox.yaml`, with
+`provider=copilot`, `copilotExecutable=/usr/local/bin/copilot` and a Copilot
+model in `execution.properties`. Run the host check before implementation.
+For mixed roles, put `compose.copilot.yaml` after `compose.pilot.yaml` and/or
+`compose.claude.yaml`, and put `compose.sandbox.yaml` last. The Copilot image
+also contains Claude; Codex still requires its separately supplied executable.
+Configure each role's own provider and model as described in the
+[runner guide](runner.md).
+
+Copilot turns use a fresh process, disable custom instructions and hooks, and
+limit tools by role. Implementation requires a linked Git worktree and a host
+where the sandbox check passes; network access from role shell commands is
+disabled. Managed Copilot policy hooks cannot be disabled safely, so a host
+with files in `/etc/github-copilot/policy.d` is rejected. An unavailable
+sandbox or invalid reply leaves the turn for operator reconciliation.
+The CLI's built-in file-tool protections are best-effort, not an OS sandbox.
+Do not treat this as isolation from a hostile host or a malicious executable.
 
 ## Remove a host
 

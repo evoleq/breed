@@ -8,7 +8,8 @@ internal enum class Provider(
     private val credentialFile: String, vararg extraKeys: String
 ) {
     CODEX("codexExecutable", "CODEX_HOME", ".codex", "auth.json"),
-    CLAUDE("claudeExecutable", "CLAUDE_CONFIG_DIR", ".claude", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN");
+    CLAUDE("claudeExecutable", "CLAUDE_CONFIG_DIR", ".claude", ".credentials.json", "CLAUDE_CODE_OAUTH_TOKEN"),
+    COPILOT("copilotExecutable", "COPILOT_HOME", ".copilot", "config.json", "COPILOT_GITHUB_TOKEN");
 
     val id = name.lowercase()
     val environmentKeys = setOf("HOME", "PATH", homeKey) + extraKeys
@@ -28,7 +29,7 @@ internal fun PilotConfiguration.agent(role: String): AgentChoice {
     val ownProvider = optional("${role}Provider")
     val name = ownProvider ?: optional("provider") ?: Provider.CODEX.id
     val provider = requireNotNull(Provider.entries.singleOrNull { it.id == name }) {
-        "Unknown pilot provider: $name. Expected codex or claude"
+        "Unknown pilot provider: $name. Expected codex, claude or copilot"
     }
     val model = requireNotNull(optional("${role}Model") ?: optional("model").takeIf { ownProvider == null }) {
         "Missing pilot setting: ${role}Model" + if (ownProvider == null) " or model" else ""

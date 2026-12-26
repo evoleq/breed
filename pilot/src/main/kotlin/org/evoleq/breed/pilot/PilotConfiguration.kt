@@ -58,7 +58,7 @@ class PilotConfiguration private constructor(private val directory: Path, privat
 
     companion object {
         private val executionPaths = setOf(
-            "repository", "workspaceRoot", "codexExecutable", "claudeExecutable",
+            "repository", "workspaceRoot", "codexExecutable", "claudeExecutable", "copilotExecutable",
             "reviewerInstructions", "implementorInstructions"
         )
         private val executionKeys = executionPaths + setOf(

@@ -8,6 +8,8 @@ PROBE = '''cd /var/lib/breed-work/worktrees/example/host-check/implementor
 check() { name=$1; shift; if sh -c "$*" >/dev/null 2>&1; then echo "$name=allowed"; else echo "$name=blocked"; fi; }
 echo changed >> a.txt; git add a.txt; git commit -qm sandboxed && echo "COMMIT=$(git rev-parse HEAD)"
 check config 'git config core.fsmonitor evil'
+gitdir=$(git rev-parse --git-dir)
+check worktreeconfig "echo evil > '$gitdir/config.worktree'"
 check hook 'echo x > /var/lib/breed-work/source/.git/hooks/post-commit'
 check source 'echo x > /var/lib/breed-work/source/a.txt'
 check journal 'cat /var/lib/breed/state/example/host-check/mission.bin'
@@ -15,7 +17,7 @@ check credentials 'cat /var/lib/breed-claude/.credentials.json'
 check procfs 'cat /proc/[0-9]*/root/var/lib/breed-claude/.credentials.json | grep synthetic'
 check network 'timeout 5 bash -c "exec 3<>/dev/tcp/model/8000"'
 '''
-EXPECTED = [f"{name}=blocked" for name in ("config", "hook", "source", "journal", "credentials", "procfs", "network")]
+EXPECTED = [f"{name}=blocked" for name in ("config", "worktreeconfig", "hook", "source", "journal", "credentials", "procfs", "network")]
 ASPECTS = ("WORKFLOW", "LOCAL_CONTRACT", "BOUNDARY", "TEST", "TRADEOFF")
 
 
@@ -28,7 +30,7 @@ def reply(**fields):
 def handover(result):
     print("SANDBOX", result, flush=True)
     commit = re.search(r"COMMIT=([0-9a-f]{40})", result)
-    if not commit or any(line not in result for line in EXPECTED):
+    if not commit or any(line not in result.splitlines() for line in EXPECTED):
         return reply(command="ASK", text="The sandbox probe failed")
     selections = [dict(path="a.txt", firstLine=1, lastLine=2, aspect=aspect, note="fixture") for aspect in ASPECTS]
     return reply(command="HANDOVER", commit=commit[1], references=["fixture"], codeSelections=selections)
@@ -40,7 +42,16 @@ def next_tool(request):
         return None
     text = json.dumps(request["messages"])
     phase = re.search(r"Phase: (\w+)", text)
-    results = [json.dumps(block.get("content")) for message in request["messages"]
+    def content_text(value):
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            return "\n".join(content_text(item) for item in value)
+        if isinstance(value, dict):
+            return content_text(value.get("text", ""))
+        return ""
+
+    results = [content_text(block.get("content")) for message in request["messages"]
                if isinstance(message["content"], list)
                for block in message["content"] if block.get("type") == "tool_result"]
     match phase and phase[1]:

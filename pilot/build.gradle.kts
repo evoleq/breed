@@ -1,7 +1,7 @@
 plugins { kotlin("jvm"); application }
 kotlin { jvmToolchain(21) }
 
-dependencies { implementation(project(":codex")); implementation(project(":claude")) }
+dependencies { implementation(project(":codex")); implementation(project(":claude")); implementation(project(":copilot")) }
 application { mainClass.set("org.evoleq.breed.pilot.MainKt") }
 
 val pilotTest by tasks.registering(JavaExec::class) {
