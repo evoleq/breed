@@ -2,6 +2,7 @@ package org.evoleq.breed.lab.ui
 
 import androidx.compose.ui.geometry.Offset
 import evoleq.toolkit.graph.*
+import evoleq.toolkit.graph.json.*
 import evoleq.toolkit.types.Option
 
 internal enum class PreviewKind { Node, Edge, Label }
@@ -108,17 +109,9 @@ private sealed interface ProjectedPreviewRow {
     data class Edge(val value: DraftEdge) : ProjectedPreviewRow
 }
 
-/** No catches: policy exceptions, cancellation and platform control flow propagate unchanged.
- * No storage, command sink or execution authority crosses this pure boundary.
- */
-internal fun projectPreview(
-    facts: List<TypedElement<String, PreviewContent>>,
-    geometry: Map<String, Offset>,
-    selectedPolicy: SnapshotPolicy<String>? = null,
-): PreviewCandidate {
-    val captured = facts.map { it.copy(refs = it.refs.toList()) }
-    val mandatoryPolicy = previewPolicy(captured)
-    val policy: SnapshotPolicy<PreviewReadRejection> = validation@{ snapshot ->
+private fun previewReadPolicy(selectedPolicy: SnapshotPolicy<String>?): SnapshotPolicy<PreviewReadRejection> = validation@{ snapshot ->
+        val captured = snapshot.elements().map { TypedElement<String, PreviewContent>(it.id, it.refs) }
+        val mandatoryPolicy = previewPolicy(captured)
         // ToolKit invokes policy only after structural validation, including ref closure.
         for (row in captured) {
             when (val result = PreviewKey.parse(row.id)) {
@@ -136,6 +129,17 @@ internal fun projectPreview(
             GraphDecision.Accepted -> GraphDecision.Accepted
         }
     }
+
+/** No catches: policy exceptions, cancellation and platform control flow propagate unchanged.
+ * No storage, command sink or execution authority crosses this pure boundary.
+ */
+internal fun projectPreview(
+    facts: List<TypedElement<String, PreviewContent>>,
+    geometry: Map<String, Offset>,
+    selectedPolicy: SnapshotPolicy<String>? = null,
+): PreviewCandidate {
+    val captured = facts.map { it.copy(refs = it.refs.toList()) }
+    val policy = previewReadPolicy(selectedPolicy)
     val validated = createValidatedSnapshot(captured.map { Element(it.id, it.refs) }, policy)
     val snapshot = when (validated) {
         is ValidatedGraphResult.InvalidStructure -> return PreviewCandidate.Invalid(validated.problem)
@@ -149,6 +153,15 @@ internal fun projectPreview(
         Option.None -> null
         is Option.Some -> row.id to value.value
     } }.toMap()
+    return projectBoundPreview(snapshot, payloads, geometry)
+}
+
+/** Shared rendering step; callers establish structure and current host acceptance before attachment. */
+private fun projectBoundPreview(
+    snapshot: Snapshot,
+    payloads: Map<String, PreviewContent>,
+    geometry: Map<String, Offset>,
+): PreviewCandidate {
     val attached = when (val result = snapshot.withPayloads(payloads)) {
         is GraphResult.Failure -> return PreviewCandidate.Invalid(result.problem)
         is GraphResult.Success -> result.value
@@ -186,3 +199,59 @@ internal fun retainPreview(previous: PreviewProjection?, candidate: PreviewCandi
         is PreviewCandidate.Accepted -> candidate.projection
         else -> previous
     }
+
+
+internal sealed interface PreviewBindingFailure {
+    data class Unknown(val identity: String) : PreviewBindingFailure
+    data class Missing(val identity: String) : PreviewBindingFailure
+    data class WrongKind(val identity: String, val expected: PreviewKind) : PreviewBindingFailure
+}
+
+internal sealed interface PreviewInterchangeResult {
+    data class Success(val projection: PreviewProjection) : PreviewInterchangeResult
+    data class DocumentFailure(val problem: GraphJsonProblem) : PreviewInterchangeResult
+    data class ProjectionFailure(val candidate: PreviewCandidate) : PreviewInterchangeResult
+    data class BindingFailure(val problem: PreviewBindingFailure) : PreviewInterchangeResult
+}
+
+/** Export only an accepted candidate's structure. No content or geometry enters the codec. */
+internal fun PreviewCandidate.Accepted.encodePreviewGraphJson(): String = projection.snapshot.encodeGraphJson()
+
+/**
+ * In-memory composition: strict ToolKit decode -> current mandatory/host validation -> exact typed
+ * bindings -> existing projection with external geometry. No fixture references, I/O or catches.
+ * Acceptance is checked anew on every import; the wire carries no policy authority.
+ */
+internal fun importPreviewGraphJson(
+    wire: String,
+    bindings: Map<String, PreviewContent>,
+    geometry: Map<String, Offset>,
+    selectedPolicy: SnapshotPolicy<String>? = null,
+): PreviewInterchangeResult {
+    val snapshot = when (val decoded = decodeValidatedGraphJson(wire, previewReadPolicy(selectedPolicy))) {
+        is ValidatedGraphJsonResult.Failure -> return PreviewInterchangeResult.DocumentFailure(decoded.problem)
+        is ValidatedGraphJsonResult.Rejected -> return PreviewInterchangeResult.ProjectionFailure(when (val reason = decoded.reason) {
+            is PreviewReadRejection.Key -> PreviewCandidate.InvalidKey(reason.problem)
+            is PreviewReadRejection.Policy -> PreviewCandidate.Rejected(reason.reason)
+        })
+        is ValidatedGraphJsonResult.Success -> decoded.value
+    }
+    val content = bindings.toMap()
+    val unknown = content.keys.firstOrNull { snapshot[it] == null }
+    if (unknown != null) return PreviewInterchangeResult.BindingFailure(PreviewBindingFailure.Unknown(unknown))
+    for (row in snapshot.elements()) {
+        val value = content[row.id]
+            ?: return PreviewInterchangeResult.BindingFailure(PreviewBindingFailure.Missing(row.id))
+        val kind = PreviewKey.decode(row.id).kind
+        val matches = when (kind) {
+            PreviewKind.Node -> value is PreviewContent.Node
+            PreviewKind.Edge -> value is PreviewContent.Edge
+            PreviewKind.Label -> value is PreviewContent.Label
+        }
+        if (!matches) return PreviewInterchangeResult.BindingFailure(PreviewBindingFailure.WrongKind(row.id, kind))
+    }
+    return when (val candidate = projectBoundPreview(snapshot, content, geometry)) {
+        is PreviewCandidate.Accepted -> PreviewInterchangeResult.Success(candidate.projection)
+        else -> PreviewInterchangeResult.ProjectionFailure(candidate)
+    }
+}
