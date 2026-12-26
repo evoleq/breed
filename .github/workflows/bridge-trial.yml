@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'bridge/**'
+      - 'bridge-mcp/deploy/**'
       - 'scripts/test-bridge-containers.sh'
       - '.github/workflows/bridge-trial.yml'
       - 'build.gradle.kts'

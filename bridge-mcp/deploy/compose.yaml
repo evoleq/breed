@@ -15,7 +15,7 @@ services:
     environment:
       MCP_PORT: "3000"
       MCP_BIND_HOST: "0.0.0.0"
-      BRIDGE_GATEWAY_URL: "http://compose-gateway-1:8080/v1/ping"
+      BRIDGE_GATEWAY_URL: "http://gateway:8080/v1/ping"
       BRIDGE_GATEWAY_TOKEN_FILE: "/run/secrets/bridge-token"
     volumes:
       - type: bind
@@ -24,11 +24,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    networks:
-      - proxy
+    networks: [mcp]
     labels:
       traefik.enable: "false"
 
+# MCP has no login of its own. Only the gateway and the tunnel may join this network.
 networks:
-  proxy:
+  mcp:
     external: true
+    name: ${BRIDGE_MCP_NETWORK:?a network only for the gateway, MCP and the tunnel}
