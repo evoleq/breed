@@ -56,6 +56,10 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     }
     val reviewerAgent = config.agent("reviewer")
     val implementorAgent = config.agent("implementor")
+    if (args[1] in setOf("run", "run-read-only", "resume-due", "use-credits-once")) {
+        recordChoices(config.runtimeDirectory, mapOf("reviewer" to reviewerAgent, "implementor" to implementorAgent),
+            config.optional("changeReason"), clock.instant())
+    }
     fun environment(agent: AgentChoice, workspace: Path, instructions: String,
                     checkAccountQuota: Boolean = true, readOnly: Boolean = false): Environment {
         val authentication = hostEnvironment.filterKeys { it in agent.provider.environmentKeys }
@@ -68,12 +72,13 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         val text = Files.readString(config.path(instructions))
         return when (agent.provider) {
             Provider.CODEX -> CodexEnvironment(executable, workspace, authentication, agent.model, text,
-                checkAccountQuota = checkAccountQuota, readOnly = readOnly, protectedPaths = protectedPaths)
+                checkAccountQuota = checkAccountQuota, readOnly = readOnly, protectedPaths = protectedPaths,
+                effort = agent.effort)
             // Claude Code offers no quota query without a model turn.
             Provider.CLAUDE -> ClaudeEnvironment(executable, workspace, authentication, agent.model, text,
-                readOnly = readOnly, protectedPaths = protectedPaths)
+                readOnly = readOnly, protectedPaths = protectedPaths, effort = agent.effort)
             Provider.COPILOT -> CopilotEnvironment(executable, workspace, config.path("repository"), authentication,
-                agent.model, text, readOnly = readOnly, protectedPaths = protectedPaths)
+                agent.model, text, readOnly = readOnly, protectedPaths = protectedPaths, effort = agent.effort)
         }
     }
     val herd = Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->

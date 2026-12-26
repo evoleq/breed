@@ -17,7 +17,8 @@ class ClaudeEnvironment(
     private val instructions: String,
     private val timeoutSeconds: Long = 600,
     private val readOnly: Boolean = false,
-    private val protectedPaths: List<Path> = emptyList()
+    private val protectedPaths: List<Path> = emptyList(),
+    private val effort: String? = null
 ) : Environment {
     private val environment = environment.toMap()
 
@@ -25,6 +26,7 @@ class ClaudeEnvironment(
         require(executable.isAbsolute && workspace.isAbsolute)
         require(model.isNotBlank() && instructions.isNotBlank())
         require(protectedPaths.all { it.isAbsolute })
+        require(effort == null || effort.isNotBlank())
     }
 
     override fun execute(task: Task): Command = report(task).command
@@ -35,6 +37,7 @@ class ClaudeEnvironment(
         val argv = listOf(executable.toString(), "-p", "--output-format", "json", "--json-schema", replySchema,
             "--model", model, "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
             "--disable-slash-commands", "--permission-mode", "dontAsk", "--permission-prompts", "none") +
+            effort?.let { listOf("--effort", it) }.orEmpty() +
             if (write) writeAccess(workspace, protectedPaths) else readAccess(protectedPaths)
         return ProcessEnvironment(argv, workspace, environment, ClaudeCodec(instructions),
             timeoutSeconds, maxBytes = 8 * 1024 * 1024).report(task)

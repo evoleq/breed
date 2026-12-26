@@ -18,6 +18,13 @@ val authorityTest by tasks.registering(JavaExec::class) {
 }
 tasks.check { dependsOn(authorityTest) }
 
+val roleLimitTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.pilot.RoleLimitTestKt")
+}
+tasks.check { dependsOn(roleLimitTest) }
+
 val authorityTestJar by tasks.registering(Jar::class) {
     archiveClassifier.set("authority-test")
     from(sourceSets["test"].output) { include("org/evoleq/breed/pilot/AuthorityTestKt*.class") }
