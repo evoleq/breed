@@ -26,7 +26,7 @@ fun main(args: Array<String>) {
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|run-once-above-limit|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
     }
     val executionFile = hostEnvironment["BREED_PILOT_EXECUTION_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
     val config = PilotConfiguration.load(Path.of(args.first()), executionFile)
@@ -54,12 +54,18 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val workspaces by lazy {
         GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
     }
-    val reviewerAgent = config.agent("reviewer")
-    val implementorAgent = config.agent("implementor")
-    if (args[1] in setOf("run", "run-read-only", "resume-due", "use-credits-once")) {
-        recordChoices(config.runtimeDirectory, mapOf("reviewer" to reviewerAgent, "implementor" to implementorAgent),
-            config.optional("changeReason"), clock.instant())
+    val configured = listOf("reviewer", "implementor").associateWith(config::agent)
+    // ROLE REVISION PROVIDER:MODEL:EFFORT REASON
+    val exception = if (args[1] != "run-once-above-limit") null else {
+        expect(4)
+        require(authority == null) { "run-once-above-limit is not available with signed decisions" }
+        require(request[0] in configured) { "Expected reviewer or implementor" }
+        require(request[3].isNotBlank()) { "A reason is required" }
+        request[0] to config.exception(request[0], request[2])
     }
+    val agents = configured + listOfNotNull(exception)
+    val reviewerAgent = agents.getValue("reviewer")
+    val implementorAgent = agents.getValue("implementor")
     fun environment(agent: AgentChoice, workspace: Path, instructions: String,
                     checkAccountQuota: Boolean = true, readOnly: Boolean = false): Environment {
         val authentication = hostEnvironment.filterKeys { it in agent.provider.environmentKeys }
@@ -93,6 +99,8 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         }.report(task)
     }))
     val runner = Runner(store, herd, clock)
+    if (args[1] in setOf("run", "run-read-only", "resume-due", "use-credits-once"))
+        recordChoices(config.runtimeDirectory, configured, config.optional("changeReason"), clock.instant())
     fun render(result: Transition) {
         check(result !is Transition.Rejected) { (result as Transition.Rejected).reason }
         print(runner.output().render())
@@ -109,11 +117,22 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         render(checkNotNull(authority).submit(Phase.valueOf(phase), event, java.util.Base64.getDecoder().decode(signature)))
     }
     when (args[1]) {
-        "status" -> { expect(0); print(runner.output().render()) }
+        "status" -> {
+            expect(0)
+            print(runner.output().render())
+            for ((role, agent) in configured) print("Settings for $role: $agent, limit: ${config.limit(role) ?: "none"}")
+        }
         "run", "run-read-only" -> { expect(0); print(runner.runWithOutput().render()) }
         "wake-at" -> { expect(0); runner.status().quotaWait?.let { print(it.retryAt.toString()) } }
         "resume-due" -> { expect(0); runner.resumeDueQuota()?.let { print(it.render()) } }
         "use-credits-once" -> { expect(1); print(runner.resumeImplementationOnce(owner, request.single()).render()) }
+        "run-once-above-limit" -> {
+            val (role, choice) = checkNotNull(exception)
+            val output = runner.runOnce(owner, Role.valueOf(role.uppercase()), request[1].toLong()) {
+                recordChoices(config.runtimeDirectory, mapOf(role to choice), "one turn above the limit: ${request[3]}", clock.instant())
+            }
+            print(output.render())
+        }
         "release-for-retry" -> {
             expect(1)
             check(runner.releaseForRetry(owner, request[0])) { "No matching dispatch eligible for retry" }
