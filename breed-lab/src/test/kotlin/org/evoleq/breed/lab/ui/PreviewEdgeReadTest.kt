@@ -86,18 +86,26 @@ class PreviewEdgeReadTest {
         val otherLabel = previewId(PreviewKind.Label, "approval1")
         val otherNode = previewId(PreviewKind.Node, "impl1")
         val cases = listOf(
-            changed(otherEdge) { it.copy(refs = listOf(nodeId)) },
-            changed(otherLabel) { it.copy(refs = listOf(nodeId)) },
-            changed(otherNode) { it.copy(refs = listOf(otherEdge)) },
-            changed(otherEdge) { it.copy(value = Option.None) },
-            changed(otherLabel) { it.copy(value = Option.Some(PreviewContent.Edge(false, false))) },
-            changed(otherNode) { it.copy(value = Option.None) },
+            changed(otherEdge) { it.copy(refs = listOf(nodeId)) } to PreviewCandidate.Rejected(otherEdge),
+            changed(otherLabel) { it.copy(refs = listOf(nodeId)) } to PreviewCandidate.Rejected(otherLabel),
+            changed(otherNode) { it.copy(refs = listOf(otherEdge)) } to PreviewCandidate.Rejected(otherNode),
+            changed(otherEdge) { it.copy(value = Option.None) } to PreviewCandidate.Unavailable(otherEdge),
+            changed(otherLabel) { it.copy(value = Option.Some(PreviewContent.Edge(false, false))) } to
+                PreviewCandidate.Unavailable(otherLabel),
+            changed(otherNode) { it.copy(value = Option.None) } to PreviewCandidate.Unavailable(otherNode),
         )
-        for (facts in cases) {
+        val flow = previewPublicationFlow()
+        val accepted = flow.evolve(PreviewPublication(), PreviewRevision(syntheticRows(), syntheticGeometry))
+        assertNotNull(accepted.state.scene)
+        assertNull(accepted.state.failure)
+        assertTrue(accepted.commands.isEmpty())
+        for ((facts, expected) in cases) {
             assertEquals(draftEdges.single { it.id == "rules" }, success(facts).edge)
-            assertFalse(projectPreview(facts, syntheticGeometry) is PreviewCandidate.Accepted)
-            val previous = assertIs<PreviewCandidate.Accepted>(projectPreview(syntheticRows(), syntheticGeometry))
-            assertSame(previous.projection, retainPreview(previous.projection, projectPreview(facts, syntheticGeometry)))
+            assertEquals(expected, projectPreview(facts, syntheticGeometry))
+            val rejected = flow.evolve(accepted.state, PreviewRevision(facts, syntheticGeometry))
+            assertSame(accepted.state.scene, rejected.state.scene)
+            assertEquals(PreviewPublicationFailure.Candidate(expected), rejected.state.failure)
+            assertTrue(rejected.commands.isEmpty())
         }
     }
 }

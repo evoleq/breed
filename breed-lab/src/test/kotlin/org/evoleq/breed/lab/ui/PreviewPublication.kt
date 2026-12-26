@@ -17,6 +17,7 @@ internal data class PreviewRevision(
 internal sealed interface PreviewPublicationFailure {
     data class Candidate(val candidate: PreviewCandidate) : PreviewPublicationFailure
     data object GraphChanged : PreviewPublicationFailure
+    data class BlankNodeIdentity(val local: String) : PreviewPublicationFailure
     data object TopologyChanged : PreviewPublicationFailure
     data object GroupClassificationChanged : PreviewPublicationFailure
     data object InvalidGeometry : PreviewPublicationFailure
@@ -30,17 +31,20 @@ internal data class PreviewPublication(
  * The existing layout belongs to ui004-synthetic-process-v1, even on first load.
  * Existing layout cannot safely migrate topology, graph scope or declared group membership.
  * Reject those changes; content revisions preserve every layout and interaction owner.
+ * Blank local node IDs are readable graph identities but cannot enter the writable layout.
  */
 internal fun previewPublicationFlow() = Flow<PreviewPublication, PreviewRevision, GraphPositionCommand> {
     on<PreviewRevision> { previous, revision ->
         val candidate = projectPreview(revision.facts, revision.geometry, revision.policy)
         val next = (candidate as? PreviewCandidate.Accepted)?.projection
         val old = previous.scene
+        val blankNode = next?.nodes?.firstOrNull { it.id.isBlank() }
         val failure = when {
             next == null -> PreviewPublicationFailure.Candidate(candidate)
             next.nodes.isEmpty() || next.nodes.any { !it.position.x.isFinite() || !it.position.y.isFinite() } ->
                 PreviewPublicationFailure.InvalidGeometry
             graphScope(next) != "ui004-synthetic-process-v1" -> PreviewPublicationFailure.GraphChanged
+            blankNode != null -> PreviewPublicationFailure.BlankNodeIdentity(blankNode.id)
             old != null && topology(old) != topology(next) -> PreviewPublicationFailure.TopologyChanged
             old != null && old.nodes.associate { it.id to it.kind } != next.nodes.associate { it.id to it.kind } ->
                 PreviewPublicationFailure.GroupClassificationChanged
