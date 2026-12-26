@@ -30,6 +30,7 @@ services:
       - -Djdk.httpserver.maxConnections=64
       - -Dsun.net.httpserver.maxReqHeaders=24
       - -Dsun.net.httpserver.maxReqHeaderSize=8192
+      # Seconds in this JDK, see Dockerfile.
       - -Dsun.net.httpserver.maxReqTime=5
       - -Dsun.net.httpserver.maxRspTime=10
       - -cp

@@ -73,12 +73,13 @@ expect 0 'copilot sends an order' copilot send order-0001 claude example/project
 expect 3 'copilot sees that the report is missing' copilot result order-0001 </dev/null
 start_server
 expect 0 'claude finds the order after a server restart' claude inbox </dev/null
-[[ $output == order-0001 ]]
-expect 0 'claude reads the order' claude show order-0001 </dev/null
+reference=${output%% *}
+[[ $output == "$reference example/project#7 $commit" ]]
+expect 0 'claude reads the order' claude show "$reference" </dev/null
 [[ $output == *"commit: $commit"*'Bitte prüfen. Nur lesen.' ]]
-expect 1 'copilot cannot answer its own order' copilot report order-0001 "$commit" NO_BLOCKING_FINDINGS <<<'ok'
+expect 1 'copilot cannot answer its own order' copilot report "$reference" "$commit" NO_BLOCKING_FINDINGS <<<'ok'
 refused WRONG_ROLE
-expect 0 'claude sends the report' claude report order-0001 "$commit" CHANGES_REQUESTED <<<'Ein Befund.'
+expect 0 'claude sends the report' claude report "$reference" "$commit" CHANGES_REQUESTED <<<'Ein Befund.'
 expect 0 'copilot receives the report' copilot result order-0001 </dev/null
 [[ $output == *'outcome: CHANGES_REQUESTED'*'Ein Befund.' ]]
 

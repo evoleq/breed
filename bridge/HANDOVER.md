@@ -7,15 +7,15 @@ no ports. Ping is unchanged and runs as a separate service.
 ## Follow one handover
 
 1. The implementor sends an order with repository, pull request, full commit and assignment.
-2. The reviewer lists open orders and reads one. Reading does not consume it.
-3. The reviewer sends a report for exactly that commit.
+2. The server gives the order a random reference. The reviewer lists open orders and reads one. Reading does not consume it.
+3. The reviewer sends a report for exactly that reference and commit.
 4. The implementor collects the report. The human still decides about approval and merge.
 
 ```sh
 send order-0001 claude example/project 7 <full commit> < assignment.txt
 inbox
-show order-0001
-report order-0001 <full commit> CHANGES_REQUESTED < findings.txt
+show <reference>
+report <reference> <full commit> CHANGES_REQUESTED < findings.txt
 result order-0001
 ```
 
@@ -37,6 +37,7 @@ sets the expiry by the UTC date, so repeat it on the same day.
 | Visibility | Only the named reviewer sees an order, only its sender sees the report |
 | Commit | A report for another commit is refused |
 | Newer order | Replaces older ones for the same pull request and reviewer |
+| Identity | An order identifier belongs to its sender. Reports name the reference, which is never reused, so a late report cannot reach a later order |
 | Limits | 7 days, 20 orders per sender, 8 KiB per assignment, 64 KiB per report |
 
 ## Participants

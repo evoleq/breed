@@ -45,14 +45,19 @@ internal fun readOrder(bytes: ByteArray): ReviewOrder =
             Commit(value("commit")), text, instant(value("expires-at")))
     }
 
+/** What the reviewer sees: the order together with the reference its report must name. */
+internal fun OpenOrder.toDocument() = order.toDocument().let {
+    Document(mapOf("reference" to reference.value) + it.fields, it.text)
+}
+
 internal fun ReviewReport.toDocument() = Document(
-    mapOf("order" to order.value, "commit" to commit.value, "outcome" to outcome.name), findings
+    mapOf("reference" to reference.value, "commit" to commit.value, "outcome" to outcome.name), findings
 )
 
 internal fun readReport(bytes: ByteArray): ReviewReport =
-    with(Document.decode(bytes, "order", "commit", "outcome")) {
+    with(Document.decode(bytes, "reference", "commit", "outcome")) {
         val outcome = requireNotNull(ReviewOutcome.entries.find { it.name == value("outcome") }) { "Invalid outcome" }
-        ReviewReport(OrderId(value("order")), Commit(value("commit")), outcome, text)
+        ReviewReport(Reference(value("reference")), Commit(value("commit")), outcome, text)
     }
 
 private fun instant(text: String): Instant = try {

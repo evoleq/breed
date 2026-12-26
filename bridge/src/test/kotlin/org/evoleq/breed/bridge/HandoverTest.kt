@@ -21,8 +21,11 @@ private fun order(id: String = "order-0001", commit: Commit = firstCommit, numbe
     OrderId(id), reviewer, PullRequest("example/project", number), commit, "Please review.\nRead only.", now + Duration.ofDays(1)
 )
 
+/** Fixed references, one per order identifier, so that the scenarios stay readable. */
+private fun reference(id: String = "order-0001") = Reference(id.takeLast(2).padStart(32, '0'))
+
 private fun report(id: String = "order-0001", commit: Commit = firstCommit, findings: String = "One finding.") =
-    ReviewReport(OrderId(id), commit, ReviewOutcome.CHANGES_REQUESTED, findings)
+    ReviewReport(reference(id), commit, ReviewOutcome.CHANGES_REQUESTED, findings)
 
 private fun <T> done(result: HandoverResult<T>): T = when (result) {
     is HandoverResult.Accepted -> result.value
@@ -32,11 +35,15 @@ private fun <T> done(result: HandoverResult<T>): T = when (result) {
 private fun refused(result: HandoverResult<*>, expected: HandoverFailure) =
     check(result == HandoverResult.Rejected(expected)) { "Expected $expected, got $result" }
 
+private fun Mailbox.submit(
+    roster: Roster, participant: ClientId, order: ReviewOrder, now: Instant, reference: Reference = reference(order.id.value)
+) = submit(roster, participant, order, reference, now)
+
 private fun withOrder(order: ReviewOrder = order()) = done(Mailbox().submit(roster, implementor, order, now))
 
 private fun reviewTravelsToTheReviewerAndBack() {
     val sent = withOrder()
-    check(done(sent.openOrders(roster, reviewer, now)) == listOf(order()))
+    check(done(sent.openOrders(roster, reviewer, now)) == listOf(OpenOrder(reference(), order())))
     check(done(sent.status(roster, implementor, OrderId("order-0001"), now)) == HandoverStatus(null, superseded = false))
     val answered = done(sent.report(roster, reviewer, report(), now))
     check(done(answered.openOrders(roster, reviewer, now)).isEmpty())
@@ -75,7 +82,7 @@ private fun reportMustNameTheOrderedCommit() {
 private fun newerOrderReplacesTheOlderOne() {
     val newer = order("order-0002", secondCommit)
     val both = done(withOrder().submit(roster, implementor, newer, now))
-    check(done(both.openOrders(roster, reviewer, now)) == listOf(newer))
+    check(done(both.openOrders(roster, reviewer, now)) == listOf(OpenOrder(reference("order-0002"), newer)))
     refused(both.report(roster, reviewer, report(), now), SUPERSEDED)
     done(both.report(roster, reviewer, report("order-0002", secondCommit), now))
     val otherPullRequest = done(withOrder().submit(roster, implementor, order("order-0003", number = 8), now))
@@ -100,10 +107,39 @@ private fun repetitionIsSafeButCannotChangeContent() {
     val sent = withOrder()
     check(done(sent.submit(roster, implementor, order(), now)) == sent)
     refused(sent.submit(roster, implementor, order(commit = secondCommit), now), CONFLICTING_REPEAT)
-    refused(sent.submit(roster, secondImplementor, order(), now), CONFLICTING_REPEAT)
     val answered = done(sent.report(roster, reviewer, report(), now))
     check(done(answered.report(roster, reviewer, report(), now)) == answered)
     refused(answered.report(roster, reviewer, report(findings = "Changed."), now), CONFLICTING_REPEAT)
+}
+
+private fun lateReportNeverReachesALaterOrder() {
+    val expired = withOrder()
+    val later = order().expiresAt
+    val again = order().copy(expiresAt = later + Duration.ofDays(1))
+    listOf(secondImplementor, implementor).forEach { sender ->
+        val renewed = done(expired.submit(roster, sender, again, later, Reference("f".repeat(32))))
+        refused(renewed.report(roster, reviewer, report(), later), UNKNOWN_ORDER)
+        check(done(renewed.status(roster, sender, again.id, later)).report == null)
+    }
+}
+
+private fun identifiersOfOthersCannotBeProbed() {
+    val taken = withOrder()
+    val attempts = listOf(
+        order(), order(commit = secondCommit), order().copy(reviewer = stranger), order().copy(expiresAt = now)
+    )
+    attempts.forEach { attempt ->
+        fun answer(box: Mailbox) = when (val result = box.submit(roster, secondImplementor, attempt, now, Reference("f".repeat(32)))) {
+            is HandoverResult.Accepted -> "accepted"
+            is HandoverResult.Rejected -> result.reason.name
+        }
+        check(answer(taken) == answer(Mailbox())) { "The answer reveals an identifier of another sender" }
+    }
+    val both = done(taken.submit(roster, secondImplementor, order(commit = secondCommit), now, Reference("f".repeat(32))))
+    check(done(both.openOrders(roster, reviewer, now)).map { it.order.commit } == listOf(firstCommit, secondCommit))
+    val answered = done(both.report(roster, reviewer, report(), now))
+    check(done(answered.status(roster, implementor, OrderId("order-0001"), now)).report == report())
+    check(done(answered.status(roster, secondImplementor, OrderId("order-0001"), now)).report == null)
 }
 
 private fun expiredHandoverDisappears() {
@@ -129,6 +165,7 @@ private fun oneSenderCannotFillTheMailbox() {
 
 private fun malformedContentCannotBeBuilt() {
     listOf("", "short", "UPPER-CASE", "order/../0001", "a".repeat(65)).forEach { invalid { OrderId(it) } }
+    listOf("", "f".repeat(31), "F".repeat(32), "order-0001").forEach { invalid { Reference(it) } }
     listOf("", "abc", "A".repeat(40), "a".repeat(41)).forEach { invalid { Commit(it) } }
     listOf("project", "../project", "a/b/c", "a/..", "a b/c", "a/b\n").forEach { invalid { PullRequest(it, 1) } }
     invalid { PullRequest("example/project", 0) }
@@ -149,6 +186,8 @@ internal val handoverScenarios = listOf(
     ::replacedOrderDoesNotReturnWhenTheNewerOneExpires,
     ::existingReportIsMarkedOnceANewCommitIsOrdered,
     ::repetitionIsSafeButCannotChangeContent,
+    ::lateReportNeverReachesALaterOrder,
+    ::identifiersOfOthersCannotBeProbed,
     ::expiredHandoverDisappears,
     ::oneSenderCannotFillTheMailbox,
     ::malformedContentCannotBeBuilt

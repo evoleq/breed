@@ -69,7 +69,7 @@ internal class MailboxStore(directory: Path, private val clock: Clock) : AutoClo
     override fun close() = lock.close()
 }
 
-private const val formatVersion = 1
+private const val formatVersion = 2
 
 internal fun Mailbox.encode(): ByteArray = ByteArrayOutputStream().also { bytes ->
     DataOutputStream(bytes).run {
@@ -77,6 +77,7 @@ internal fun Mailbox.encode(): ByteArray = ByteArrayOutputStream().also { bytes 
         writeInt(handovers.size)
         for (handover in handovers) {
             writeUTF(handover.sender.value)
+            writeUTF(handover.reference.value)
             writeBoolean(handover.superseded)
             writeDocument(handover.order.toDocument())
             writeBoolean(handover.report != null)
@@ -90,9 +91,10 @@ internal fun decodeMailbox(bytes: ByteArray): Mailbox = try {
         require(readInt() == formatVersion)
         val handovers = List(readInt().also { require(it in 0..bytes.size) }) {
             val sender = ClientId(readUTF())
+            val reference = Reference(readUTF())
             val superseded = readBoolean()
             val order = readOrder(readDocument())
-            Handover(sender, order, if (readBoolean()) readReport(readDocument()) else null, superseded)
+            Handover(sender, reference, order, if (readBoolean()) readReport(readDocument()) else null, superseded)
         }
         require(read() == -1)
         Mailbox(handovers)

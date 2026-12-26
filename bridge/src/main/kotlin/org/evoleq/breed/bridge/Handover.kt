@@ -6,6 +6,7 @@ import org.evoleq.breed.bridge.HandoverFailure.*
 import org.evoleq.breed.bridge.HandoverResult.Accepted
 import org.evoleq.breed.bridge.HandoverResult.Rejected
 
+private val referencePattern = Regex("[0-9a-f]{32}")
 private val orderIdPattern = Regex("[a-z0-9][a-z0-9-]{7,63}")
 private val repositoryPattern = Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
 private val commitPattern = Regex("[0-9a-f]{40}")
@@ -14,10 +15,16 @@ private const val maximumReportBytes = 64 * 1024
 private const val maximumOrdersPerSender = 20
 private val maximumRetention = Duration.ofDays(7)
 
-/** Chosen by the sender, so that repeating an unanswered submission is safe. */
+/** Chosen by the sender and unique only for that sender, so that repeating a submission is safe. */
 @JvmInline
 internal value class OrderId(val value: String) {
     init { require(orderIdPattern.matches(value)) { "Invalid order identifier" } }
+}
+
+/** Chosen at random by the server for one accepted order and never reused, not even after it expires. */
+@JvmInline
+internal value class Reference(val value: String) {
+    init { require(referencePattern.matches(value)) { "Invalid order reference" } }
 }
 
 @JvmInline
@@ -48,7 +55,7 @@ internal data class ReviewOrder(
 internal enum class ReviewOutcome { NO_BLOCKING_FINDINGS, CHANGES_REQUESTED, INCOMPLETE }
 
 internal data class ReviewReport(
-    val order: OrderId,
+    val reference: Reference,
     val commit: Commit,
     val outcome: ReviewOutcome,
     val findings: String
@@ -76,6 +83,7 @@ internal sealed interface HandoverResult<out T> {
 
 internal data class Handover(
     val sender: ClientId,
+    val reference: Reference,
     val order: ReviewOrder,
     val report: ReviewReport? = null,
     val superseded: Boolean = false
@@ -88,37 +96,39 @@ internal data class Handover(
 internal data class Mailbox(val handovers: List<Handover> = emptyList()) {
 
     /** A newer order for the same pull request and reviewer replaces older ones, even after it expires. */
-    fun submit(roster: Roster, participant: ClientId, order: ReviewOrder, now: Instant): HandoverResult<Mailbox> {
+    fun submit(
+        roster: Roster, participant: ClientId, order: ReviewOrder, reference: Reference, now: Instant
+    ): HandoverResult<Mailbox> {
         roster.refuse(participant, HandoverRole.IMPLEMENTOR)?.let { return Rejected(it) }
         val current = without(expiredAt = now)
-        current.find(order.id)?.let { known ->
-            return if (known.sender == participant && known.order == order) Accepted(current)
-            else Rejected(CONFLICTING_REPEAT)
+        current.sent(participant, order.id)?.let { known ->
+            return if (known.order == order) Accepted(current) else Rejected(CONFLICTING_REPEAT)
         }
+        require(handovers.none { it.reference == reference }) { "References must not be reused" }
         return when {
             roster.roleOf(order.reviewer) != HandoverRole.REVIEWER -> Rejected(UNKNOWN_REVIEWER)
             order.expiresAt <= now || order.expiresAt > now + maximumRetention -> Rejected(INVALID_EXPIRY)
             current.handovers.count { it.sender == participant } >= maximumOrdersPerSender -> Rejected(MAILBOX_FULL)
             else -> {
-                val added = Handover(participant, order)
+                val added = Handover(participant, reference, order)
                 Accepted(Mailbox(current.handovers.map { if (it.sameReview(added)) it.copy(superseded = true) else it } + added))
             }
         }
     }
 
     /** Reading does not consume. An order stays open until its report arrives or it expires. */
-    fun openOrders(roster: Roster, participant: ClientId, now: Instant): HandoverResult<List<ReviewOrder>> {
+    fun openOrders(roster: Roster, participant: ClientId, now: Instant): HandoverResult<List<OpenOrder>> {
         roster.refuse(participant, HandoverRole.REVIEWER)?.let { return Rejected(it) }
         val current = without(expiredAt = now)
         return Accepted(current.handovers
             .filter { it.order.reviewer == participant && it.report == null && !it.superseded }
-            .map { it.order })
+            .map { OpenOrder(it.reference, it.order) })
     }
 
     fun report(roster: Roster, participant: ClientId, report: ReviewReport, now: Instant): HandoverResult<Mailbox> {
         roster.refuse(participant, HandoverRole.REVIEWER)?.let { return Rejected(it) }
         val current = without(expiredAt = now)
-        val known = current.find(report.order)?.takeIf { it.order.reviewer == participant }
+        val known = current.handovers.find { it.reference == report.reference && it.order.reviewer == participant }
             ?: return Rejected(UNKNOWN_ORDER)
         return when {
             known.report == report -> Accepted(current)
@@ -133,14 +143,16 @@ internal data class Mailbox(val handovers: List<Handover> = emptyList()) {
     fun status(roster: Roster, participant: ClientId, id: OrderId, now: Instant): HandoverResult<HandoverStatus> {
         roster.refuse(participant, HandoverRole.IMPLEMENTOR)?.let { return Rejected(it) }
         val current = without(expiredAt = now)
-        val known = current.find(id)?.takeIf { it.sender == participant } ?: return Rejected(UNKNOWN_ORDER)
+        val known = current.sent(participant, id) ?: return Rejected(UNKNOWN_ORDER)
         return Accepted(HandoverStatus(known.report, known.superseded))
     }
 
     fun without(expiredAt: Instant): Mailbox = Mailbox(handovers.filter { it.order.expiresAt > expiredAt })
 
-    private fun find(id: OrderId) = handovers.find { it.order.id == id }
+    private fun sent(sender: ClientId, id: OrderId) = handovers.find { it.sender == sender && it.order.id == id }
 }
+
+internal data class OpenOrder(val reference: Reference, val order: ReviewOrder)
 
 /** A superseded report may still be read, but it describes an older request. */
 internal data class HandoverStatus(val report: ReviewReport?, val superseded: Boolean)

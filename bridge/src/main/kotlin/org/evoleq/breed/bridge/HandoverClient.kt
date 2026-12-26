@@ -3,9 +3,11 @@ package org.evoleq.breed.bridge
 import java.io.IOException
 import java.io.InputStream
 import java.io.PrintStream
+import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpRequest
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse
@@ -21,16 +23,19 @@ import javax.net.ssl.SSLParameters
 private const val usage = """Usage:
   send ORDER REVIEWER OWNER/REPOSITORY PULL_REQUEST COMMIT   assignment on standard input
   result ORDER                                              report, or exit code 3 while it is missing
-  inbox                                                     open orders for this reviewer
-  show ORDER                                                one open order
-  report ORDER COMMIT OUTCOME                               findings on standard input
-OUTCOME: NO_BLOCKING_FINDINGS, CHANGES_REQUESTED or INCOMPLETE. ORDER: 8 to 64 of a-z, 0-9 and "-"."""
+  inbox                                                     reference, pull request and commit of open orders
+  show REFERENCE                                            one open order
+  report REFERENCE COMMIT OUTCOME                               findings on standard input
+OUTCOME: NO_BLOCKING_FINDINGS, CHANGES_REQUESTED or INCOMPLETE. ORDER: 8 to 64 of a-z, 0-9 and "-", chosen by the sender."""
+
+/** Includes the TLS handshake. Five seconds were too short on a host with very little CPU time. */
+private val connectTimeout = Duration.ofSeconds(15)
 
 /** One request per call and no polling. Received text goes to standard output and nowhere else. */
 internal class HandoverClient(identity: BridgeIdentity, private val server: URI, private val clock: Clock) {
     private val http = HttpClient.newBuilder().sslContext(identity.tls)
         .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.3") })
-        .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5))
+        .version(HttpClient.Version.HTTP_1_1).connectTimeout(connectTimeout)
         .followRedirects(HttpClient.Redirect.NEVER).build()
 
     /** Returns 0 for success, 1 for a refusal, 2 for wrong usage, 3 for a missing report and 4 if the server is unreachable. */
@@ -46,7 +51,13 @@ internal class HandoverClient(identity: BridgeIdentity, private val server: URI,
             return 2
         }
         val response = try {
-            http.send(request.timeout(Duration.ofSeconds(20)).build(), BodyHandlers.ofByteArray())
+            http.send(request.timeout(Duration.ofSeconds(30)).build(), BodyHandlers.ofByteArray())
+        } catch (_: ConnectException) {
+            errors.println("Could not connect to the server. Repeating the same command is safe.")
+            return 4
+        } catch (_: HttpConnectTimeoutException) {
+            errors.println("The connection to the server timed out. Repeating the same command is safe.")
+            return 4
         } catch (_: IOException) {
             errors.println("No confirmed answer from the server. Repeating the same command is safe.")
             return 4
@@ -63,12 +74,12 @@ internal class HandoverClient(identity: BridgeIdentity, private val server: URI,
             post("/v1/orders", ReviewOrder(OrderId(id), ClientId(reviewer), pullRequest, Commit(commit), input.text(), expiresAt).toDocument())
         }
         arguments.firstOrNull() == "report" && arguments.size == 4 -> {
-            val (id, commit, outcome) = arguments.drop(1)
+            val (reference, commit, outcome) = arguments.drop(1)
             val known = requireNotNull(ReviewOutcome.entries.find { it.name == outcome }) { "Invalid outcome" }
-            post("/v1/reports", ReviewReport(OrderId(id), Commit(commit), known, input.text()).toDocument())
+            post("/v1/reports", ReviewReport(Reference(reference), Commit(commit), known, input.text()).toDocument())
         }
         arguments == listOf("inbox") -> get("/v1/orders")
-        arguments.firstOrNull() == "show" && arguments.size == 2 -> get("/v1/orders/${OrderId(arguments[1]).value}")
+        arguments.firstOrNull() == "show" && arguments.size == 2 -> get("/v1/orders/${Reference(arguments[1]).value}")
         arguments.firstOrNull() == "result" && arguments.size == 2 -> get("/v1/reports/${OrderId(arguments[1]).value}")
         else -> null
     }

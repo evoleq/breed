@@ -9,10 +9,12 @@ import com.sun.net.httpserver.HttpsServer
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Path
+import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.time.Clock
 import java.util.Date
+import java.util.HexFormat
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -80,13 +82,13 @@ private class HandoverHttp(
             when {
                 requestMethod == "POST" && path == "/v1/orders" -> {
                     val order = readOrder(readBody())
-                    acknowledge(store.change { box, now -> box.submit(identity.roster, participant, order, now) })
+                    acknowledge(store.change { box, now -> box.submit(identity.roster, participant, order, newReference(), now) })
                 }
                 requestMethod == "GET" && path == "/v1/orders" ->
-                    publish(openOrders(participant)) { orders -> orders.joinToString("") { "${it.id.value}\n" }.toByteArray() }
+                    publish(openOrders(participant)) { orders -> orders.joinToString("") { it.summary() }.toByteArray() }
                 requestMethod == "GET" && path.startsWith("/v1/orders/") -> {
-                    val id = OrderId(path.removePrefix("/v1/orders/"))
-                    publish(openOrders(participant).single { it.id == id }) { it.toDocument().encode() }
+                    val reference = Reference(path.removePrefix("/v1/orders/"))
+                    publish(openOrders(participant).single { it.reference == reference }) { it.toDocument().encode() }
                 }
                 requestMethod == "POST" && path == "/v1/reports" -> {
                     val report = readReport(readBody())
@@ -148,6 +150,13 @@ private class HandoverHttp(
         if (body.isNotEmpty()) responseBody.use { it.write(body) }
     }
 }
+
+private val random = SecureRandom()
+
+private fun newReference() = Reference(HexFormat.of().formatHex(ByteArray(16).also(random::nextBytes)))
+
+private fun OpenOrder.summary() =
+    "${reference.value} ${order.pullRequest.repository}#${order.pullRequest.number} ${order.commit.value}\n"
 
 private fun <T> HandoverResult<List<T>>.single(matches: (T) -> Boolean): HandoverResult<T> = when (this) {
     is HandoverResult.Rejected -> this

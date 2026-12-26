@@ -29,16 +29,16 @@ internal class HandoverServiceTest {
             send(port).expect(0)
             send(port).expect(0)
             call(port, implementor, "result", id).expect(3)
-            check(call(port, reviewer, "inbox").output == "$id\n")
+            check(Regex("[0-9a-f]{32} example/project#7 $commit\n").matches(call(port, reviewer, "inbox").output))
         }
         serving(data) { port ->
-            val shown = call(port, reviewer, "show", id).output
+            val shown = call(port, reviewer, "show", reference(port)).output
             check("commit: $commit\n" in shown && shown.endsWith("\n\nBitte prüfen.\nNur lesen."))
-            call(port, reviewer, "report", id, commit, "NO_BLOCKING_FINDINGS", input = "Geprüft.").expect(0)
+            call(port, reviewer, "report", reference(port), commit, "NO_BLOCKING_FINDINGS", input = "Geprüft.").expect(0)
         }
         serving(data) { port ->
             val result = call(port, implementor, "result", id).expect(0).output
-            check(result == "order: $id\ncommit: $commit\noutcome: NO_BLOCKING_FINDINGS\n\nGeprüft.")
+            check(result.substringAfter('\n') == "commit: $commit\noutcome: NO_BLOCKING_FINDINGS\n\nGeprüft.")
             check(call(port, reviewer, "inbox").output.isEmpty())
         }
     }
@@ -47,8 +47,8 @@ internal class HandoverServiceTest {
         serving(data) { port ->
             send(port).expect(0)
             call(port, implementor, "inbox").expect(1, "WRONG_ROLE")
-            call(port, implementor, "report", id, commit, "NO_BLOCKING_FINDINGS", input = "ok").expect(1, "WRONG_ROLE")
-            call(port, reviewer, "report", id, "b".repeat(40), "INCOMPLETE", input = "ok").expect(1, "WRONG_COMMIT")
+            call(port, implementor, "report", reference(port), commit, "NO_BLOCKING_FINDINGS", input = "ok").expect(1, "WRONG_ROLE")
+            call(port, reviewer, "report", reference(port), "b".repeat(40), "INCOMPLETE", input = "ok").expect(1, "WRONG_COMMIT")
             call(port, stranger, "inbox").expect(4)
         }
     }
@@ -123,9 +123,11 @@ internal class HandoverServiceTest {
             order.replace("repository: a/b\n", ""), order.replace("\n\n", "\nextra: 1\n\n"), order.replace("2026-01-01T", "2026-13-01T")
         ).forEach { invalid { readOrder(it.toByteArray()) } }
         invalid { readOrder(order.toByteArray() + byteArrayOf(-1)) }
-        call(1, implementor, "report", id, commit, "APPROVED", input = "ok").expect(2)
+        call(1, implementor, "report", "f".repeat(32), commit, "APPROVED", input = "ok").expect(2)
         call(1, implementor, "merge", id).expect(2)
     }
+
+    private fun reference(port: Int) = call(port, reviewer, "inbox").expect(0).output.substringBefore(' ')
 
     private fun send(port: Int) =
         call(port, implementor, "send", id, "claude", "example/project", "7", commit, input = "Bitte prüfen.\nNur lesen.")
