@@ -42,10 +42,10 @@ class PilotConfiguration private constructor(private val directory: Path, privat
     /** A misspelled or empty role setting is an error. It must not select the shared provider or model. */
     internal fun checkRoleSettings(role: String) {
         val keys = settings.stringPropertyNames().filter { it.startsWith(role, ignoreCase = true) }.sorted()
-        val unknown = keys - executionKeys
+        val unknown = keys - executionKeys - "${role}Limit"
         require(unknown.isEmpty()) {
             "Unsupported role settings: ${unknown.joinToString()}. " +
-                "Expected ${role}Provider, ${role}Model or ${role}Instructions"
+                "Expected ${role}Provider, ${role}Model, ${role}Effort, ${role}Limit or ${role}Instructions"
         }
         for (key in keys) require(optional(key) != null) { "Empty role setting: $key" }
     }
@@ -62,10 +62,12 @@ class PilotConfiguration private constructor(private val directory: Path, privat
             "reviewerInstructions", "implementorInstructions"
         )
         private val executionKeys = executionPaths + setOf(
-            "baseCommit", "implementationBranch", "provider", "model",
-            "reviewerProvider", "reviewerModel", "implementorProvider", "implementorModel"
+            "baseCommit", "implementationBranch", "provider", "model", "effort",
+            "reviewerProvider", "reviewerModel", "reviewerEffort",
+            "implementorProvider", "implementorModel", "implementorEffort", "changeReason"
         )
 
+        /** Limits are missing from [executionKeys] on purpose: only the mission file may set them. */
         fun load(file: Path, executionFile: Path? = null): PilotConfiguration {
             val config = file.toAbsolutePath().normalize()
             val settings = read(config)

@@ -111,6 +111,41 @@ Run `gradle :pilot:installDist` and invoke `pilot/build/install/pilot/bin/pilot 
 
 Breed checks only the settings. The provider decides whether a model exists.
 
+#### Effort and limits
+
+Set the reasoning effort with `effort` for both roles, or with `reviewerEffort` and `implementorEffort`. A role with its own provider does not inherit `effort`. Without a setting the provider chooses. Levels from lowest to highest:
+
+| Provider | Levels |
+| --- | --- |
+| Codex | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| Claude | `low`, `medium`, `high`, `xhigh`, `max` |
+| Copilot | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
+
+A model or an older CLI may support fewer levels. The provider then decides what happens.
+
+The owner can limit each role in the mission file:
+
+```properties
+# From cheapest to most expensive. Breed does not know prices.
+claudeModels=haiku,sonnet,opus
+codexModels=small-model,large-model
+# provider:model:effort, one entry per permitted provider
+reviewerLimit=claude:opus:high,codex:large-model:medium
+implementorLimit=claude:sonnet:medium
+
+model=sonnet
+provider=claude
+effort=low
+changeReason=Small documentation change
+```
+
+- Below the limit, model and effort can change freely between invocations, also back up to the limit. Both must be within the limit.
+- With a limit, an unlisted model, a provider without an entry or a missing effort is an error. No agent starts and the mission does not change.
+- Names must match exactly. An alias and a full model name are different entries.
+- The execution file named by `BREED_PILOT_EXECUTION_CONFIG` cannot set or change limits. Keep the mission file outside every workspace and writable only by the owner.
+- A role without a limit is not restricted. There is no approval above the limit yet. The owner has to change the mission file.
+- `role-settings.log` in `runtimeDirectory` records time, role, old and new choice and `changeReason` when a run starts with a different choice. It shows what Breed requested. A provider or a wrapper around its CLI can still use something else.
+
 The host supplies the saved CLI authentication. The implementation branch must already exist and be available for a worktree.
 
 Run `pilot CONFIG inventory` to list registered worktrees under the configured `workspaceRoot/project`. This command requires only `repository`, `workspaceRoot` and `project`. It lists entries by mission and participant and shows the registered path, HEAD, full branch ref and detached, locked and prunable flags. Paths are quoted and escaped on one line. A missing workspace root or a project with no matching registrations prints `No managed worktrees.` Inventory does not initialize mission state, provision checkouts or prune stale registrations.

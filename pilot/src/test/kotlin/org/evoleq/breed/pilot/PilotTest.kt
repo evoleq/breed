@@ -100,8 +100,9 @@ fun main() {
             fi
             task=$(/bin/cat)
             role=$(printf '%s\n' "${'$'}task" | /bin/sed -n 's/^Role: //p')
+            effort=$(printf '%s\n' "${'$'}@" | /bin/sed -n 's/^model_reasoning_effort=/ /p')
             while [ "${'$'}1" != "--model" ]; do shift; done
-            printf '%s %s\n' "${'$'}role" "${'$'}2" >> "${'$'}{0%/*}/codex-models"
+            printf '%s %s%s\n' "${'$'}role" "${'$'}2" "${'$'}effort" >> "${'$'}{0%/*}/codex-models"
             printf '%s\n' "${'$'}task" | /bin/grep -q 'Mission: pilot-fixture'
             if printf '%s\n' "${'$'}task" | /bin/grep -q 'Phase: REVIEWER_DIALOGUE'; then
                 /bin/cat <<'JSONL'
@@ -204,13 +205,15 @@ fun main() {
                     mapOf("BREED_PILOT_EXECUTION_CONFIG" to "runner/roles.properties"), { appendLine(it) })
             }
         }
-        val ownModels = "reviewerModel=review-model\nimplementorModel=implement-model"
+        val ownModels = "reviewerModel=review-model\nimplementorModel=implement-model\nreviewerEffort=high"
         val plan = roles(ownModels, "run")
         roles(ownModels, "approve", "roles-plan",
             checkNotNull(Regex("APPROVAL_REQUIRED] to=HUMAN target=([^ ]+)").find(plan)).groupValues[1])
         roles(ownModels, "run-read-only")
-        check(Files.readAllLines(models).toSet() == setOf("REVIEWER review-model", "IMPLEMENTOR implement-model"))
-        println("PASS each role runs with its own model")
+        check(Files.readAllLines(models).toSet() == setOf("REVIEWER review-model \"high\"", "IMPLEMENTOR implement-model"))
+        check(Files.readAllLines(directory.resolve("roles-state/role-settings.log")).map { it.split('\t')[3] } ==
+            listOf("codex:review-model:high", "codex:implement-model"))
+        println("PASS each role runs with its own model and effort")
         // Role settings are also allowed in the mission file, which has no general check for unknown keys.
         val singleFile = directory.resolve("single.properties")
         fun rejectedRole(settings: String): String {
@@ -231,6 +234,7 @@ fun main() {
             test -z "${'$'}{CODEX_HOME:-}${'$'}{ANTHROPIC_API_KEY:-}"
             printf '%s\n' "${'$'}@" | /bin/grep -q '/claude-config/.credentials.json'
             printf '%s\n' "${'$'}@" | /bin/grep -q 'mixed-state'
+            printf '%s\n' "${'$'}@" | /bin/grep -A1 -- '--effort' | /bin/grep -qx 'max'
             /bin/grep -q 'Role: REVIEWER'
             /bin/cat <<'JSON'
             {"type":"result","subtype":"success","is_error":false,"session_id":"pilot-claude","structured_output":{"command":"PROPOSE","text":"Plan from Claude","messages":[],"codeSelections":[]},"modelUsage":{"claude-model":{"inputTokens":1,"outputTokens":5,"cacheReadInputTokens":0,"cacheCreationInputTokens":9}}}
@@ -258,6 +262,7 @@ fun main() {
         val review = mixed("""
             reviewerProvider=claude
             reviewerModel=claude-model
+            reviewerEffort=max
             claudeExecutable=../claude-fixture
         """.trimIndent(), "run")
         check("Plan from Claude" in review && "provider=Anthropic model=claude-model" in review) { review }
@@ -275,8 +280,9 @@ fun main() {
             /bin/grep -q -- '-state' "${'$'}COPILOT_HOME/settings.json"
             printf '%s\n' "${'$'}@" | /bin/grep -q -- '--sandbox'
             printf '%s\n' "${'$'}@" | /bin/grep -q -- '--available-tools=view,grep,glob'
+            effort=$(printf '%s\n' "${'$'}@" | /bin/grep -A1 -- '--reasoning-effort' | /bin/sed -n '2s/^/ /p')
             while [ "${'$'}1" != "--model" ]; do shift; done
-            model="${'$'}2"
+            model="${'$'}2${'$'}effort"
             task=$(/bin/cat)
             role=$(printf '%s\n' "${'$'}task" | /bin/sed -n 's/^Role: //p')
             printf '%s %s\n' "${'$'}role" "${'$'}model" >> "${'$'}{0%/*}/copilot-models"
@@ -290,6 +296,7 @@ fun main() {
         Files.writeString(mixedExecution, Files.readString(executionFile) + "\n" + """
             reviewerProvider=copilot
             reviewerModel=copilot-model
+            reviewerEffort=low
             copilotExecutable=../copilot-fixture
         """.trimIndent())
         val copilotMixedConfig = directory.resolve("copilot-mixed.properties")
@@ -329,7 +336,7 @@ fun main() {
         copilotImplementor("approve", "copilot-implementor-plan", codexTarget)
         copilotImplementor("run-read-only")
         check(Files.readAllLines(directory.resolve("copilot-models")).toSet() ==
-            setOf("REVIEWER copilot-model", "IMPLEMENTOR copilot-implement-model"))
+            setOf("REVIEWER copilot-model low", "IMPLEMENTOR copilot-implement-model"))
         println("PASS Copilot reviewer beside a Codex implementor, with isolated authentication")
         println("PASS pilot status, one-shot dispatch, scheduled quota resume and exact human approval")
         println("PASS shared mission config, separate execution settings and automatic role handover")
