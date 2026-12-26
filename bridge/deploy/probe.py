@@ -3,6 +3,7 @@ from datetime import datetime
 from http.client import HTTPSConnection
 import json
 from pathlib import Path
+import socket
 import ssl
 import sys
 import time
@@ -51,11 +52,29 @@ def await_status(nonce, expected):
     raise RuntimeError(f"Expected status {expected}")
 
 
+def check_slow_requests():
+    """Unfinished requests, sent past the proxy, occupy every HTTP worker. The gateway must drop them."""
+    started = time.monotonic()
+    held = [socket.create_connection(("gateway", 8080), timeout=15) for _ in range(4)]
+    for connection in held:
+        connection.sendall(b"POST /v1/ping HTTP/1.1\r\nHost: ")
+    for connection in held:
+        try:
+            assert connection.recv(1) == b""
+        except ConnectionResetError:
+            pass
+        connection.close()
+    assert time.monotonic() - started < 12
+    await_status("after-slow", 503)
+
+
 mode = sys.argv[1]
 if mode == "before":
     await_status("starting", 503)
     assert ping("probe-1", "invalid") == 401
     print("PASS offline and unauthorized")
+    check_slow_requests()
+    print("PASS slow requests are closed and release the gateway")
 elif mode == "live":
     assert ping("probe-1", "invalid") == 401
     await_status("probe-1", 200)

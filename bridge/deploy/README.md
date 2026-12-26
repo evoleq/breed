@@ -26,6 +26,7 @@ for these containers with labels. No ACME, public DNS or external proxy is invol
 | HTTPS before the responder starts | Valid caller gets 503, invalid caller gets 401 |
 | Same entry point, second DNS name | TCP passthrough carries a mutually authenticated outbound TLS connection |
 | Two POSTs with different nonces | Two 200 replies, each with its own correlation and the responder's UTC time |
+| Four unfinished HTTP requests sent directly to the gateway | Closed within seconds, then the gateway answers again |
 | Stop the responder, repeat the last nonce | No success. A stale connection can fail with 502 once, then 503 |
 
 The [JVM scenarios](../src/test/kotlin/org/evoleq/breed/bridge/ServiceTest.kt)
