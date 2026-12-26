@@ -142,6 +142,8 @@ Design each graph refinement for later reuse as an Evoleq/ToolKit module. Keep t
 
 These are design and verification requirements. Publishing, ToolKit changes and new plugin dependencies remain separate decisions.
 
+The [UI 004.0.c consumer round](breed-lab-ui-004-0-c.md) applies these boundaries to the published ToolKit 0.8.0 graph model. It is prepared only and leaves the interaction rounds open.
+
 ### Recursive graph and independent layout
 
 Owner clarification, 2026-12-24. Apply this to the extraction requirement and the interaction rounds above.
