@@ -1,0 +1,20 @@
+{
+  "name": "breed-local",
+  "interface": {
+    "displayName": "Breed"
+  },
+  "plugins": [
+    {
+      "name": "breed-ping",
+      "source": {
+        "source": "local",
+        "path": "./bridge/desktop/plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

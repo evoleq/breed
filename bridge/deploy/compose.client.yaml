@@ -1,0 +1,29 @@
+# Outbound only. No listener, inbound port, workspace or Docker socket.
+services:
+  client:
+    image: ${BRIDGE_IMAGE:?require a reviewed local image}
+    pull_policy: never
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    mem_limit: 384m
+    cpus: 1
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"]
+    volumes:
+      - type: bind
+        source: ${BRIDGE_CREDENTIALS:?require an absolute directory for this role only}
+        target: /run/bridge
+        read_only: true
+        bind:
+          create_host_path: false
+    command: [client]
+    environment:
+      BRIDGE_TARGET: ${BRIDGE_TARGET:?required}
+      BRIDGE_HOST: ${BRIDGE_CLIENT_NAME:?required}
+      BRIDGE_PORT: "443"
+    labels:
+      traefik.enable: "false"
