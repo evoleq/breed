@@ -14,4 +14,6 @@ COPY --from=build /home/gradle/bridge/build/runtime/*.jar /opt/bridge/
 # A new volume inherits this owner. Only the handover server uses it.
 COPY --from=build --chown=65532:65532 /home/gradle/data/ /var/lib/
 USER 65532:65532
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-Djdk.httpserver.maxConnections=16", "-Dsun.net.httpserver.maxReqHeaders=24", "-Dsun.net.httpserver.maxReqHeaderSize=8192", "-Dsun.net.httpserver.maxReqTime=5000", "-Dsun.net.httpserver.maxRspTime=10000", "-cp", "/opt/bridge/*", "org.evoleq.breed.bridge.BridgeService"]
+# Request and response limits are in seconds in this JDK, although its documentation says milliseconds.
+# The container trial checks the effect. Repeat it after every Java update.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-Djdk.httpserver.maxConnections=16", "-Dsun.net.httpserver.maxReqHeaders=24", "-Dsun.net.httpserver.maxReqHeaderSize=8192", "-Dsun.net.httpserver.maxReqTime=5", "-Dsun.net.httpserver.maxRspTime=10", "-cp", "/opt/bridge/*", "org.evoleq.breed.bridge.BridgeService"]
