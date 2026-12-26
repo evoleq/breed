@@ -145,8 +145,9 @@ fun main() {
         service::stopBreaksTheIdleReadAndPreventsReconnect
     )
     runScenarios(endpoints)
-    runScenarios(handoverScenarios)
-    println("${protocol.size + connections.size + endpoints.size + handoverScenarios.size} bridge scenarios passed")
+    val handover = handoverScenarios + HandoverServiceTest().scenarios
+    runScenarios(handover)
+    println("${protocol.size + connections.size + endpoints.size + handover.size} bridge scenarios passed")
 }
 
 private fun runScenarios(scenarios: List<kotlin.reflect.KFunction0<Unit>>) {

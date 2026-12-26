@@ -17,16 +17,33 @@ internal class BridgeIdentity private constructor(
 ) {
     companion object {
         fun load(directory: Path): BridgeIdentity {
-            val pin = Files.newInputStream(directory.resolve("peer.pem")).use {
-                CertificateFactory.getInstance("X.509").generateCertificates(it).single() as X509Certificate
-            }
-            val trusted = KeyStore.getInstance("PKCS12").apply {
-                load(null, null)
-                setCertificateEntry("peer", pin)
-            }
-            val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-            trust.init(trusted)
+            val pin = readCertificate(directory.resolve("peer.pem"))
+            val keys = OwnKeys.load(directory)
+            return BridgeIdentity(keys.certificate, pin, keys.context(listOf(pin)))
+        }
+    }
+}
 
+internal fun readCertificate(file: Path): X509Certificate = Files.newInputStream(file).use {
+    CertificateFactory.getInstance("X.509").generateCertificates(it).single() as X509Certificate
+}
+
+/** This process's private key from `identity.p12` and `password`. */
+internal class OwnKeys private constructor(val certificate: X509Certificate, private val keys: KeyManagerFactory) {
+
+    /** Trusts exactly the given certificates and no authority. */
+    fun context(trusted: List<X509Certificate>): SSLContext {
+        val pins = KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            trusted.forEachIndexed { index, certificate -> setCertificateEntry("peer-$index", certificate) }
+        }
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        trust.init(pins)
+        return SSLContext.getInstance("TLS").apply { init(keys.keyManagers, trust.trustManagers, null) }
+    }
+
+    companion object {
+        fun load(directory: Path): OwnKeys {
             val source = KeyStore.getInstance("PKCS12")
             val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
             val password = Files.readString(directory.resolve("password")).trimEnd('\r', '\n').toCharArray()
@@ -39,9 +56,7 @@ internal class BridgeIdentity private constructor(
             }
             val alias = source.aliases().toList().single()
             require(source.isKeyEntry(alias))
-            val local = source.getCertificate(alias) as X509Certificate
-            val tls = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, trust.trustManagers, null) }
-            return BridgeIdentity(local, pin, tls)
+            return OwnKeys(source.getCertificate(alias) as X509Certificate, keys)
         }
     }
 }

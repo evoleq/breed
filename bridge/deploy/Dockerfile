@@ -6,9 +6,12 @@ COPY --chown=gradle:gradle build.gradle.kts ./
 COPY --chown=gradle:gradle bridge/build.gradle.kts ./bridge/
 COPY --chown=gradle:gradle bridge/src/main ./bridge/src/main
 RUN printf '%s\n' 'rootProject.name = "breed"' 'include(":bridge")' > settings.gradle.kts \
-    && gradle --no-daemon --max-workers=2 :bridge:stageBridgeRuntime
+    && gradle --no-daemon --max-workers=2 :bridge:stageBridgeRuntime \
+    && mkdir empty
 
 FROM eclipse-temurin:21.0.13.1_2-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7
 COPY --from=build /home/gradle/bridge/build/runtime/*.jar /opt/bridge/
+# A new volume inherits this owner. Only the handover server uses it.
+COPY --from=build --chown=65532:65532 --chmod=0700 /home/gradle/empty /var/lib/bridge-handover
 USER 65532:65532
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-Djdk.httpserver.maxConnections=16", "-Dsun.net.httpserver.maxReqHeaders=24", "-Dsun.net.httpserver.maxReqHeaderSize=8192", "-Dsun.net.httpserver.maxReqTime=5000", "-Dsun.net.httpserver.maxRspTime=10000", "-cp", "/opt/bridge/*", "org.evoleq.breed.bridge.BridgeService"]

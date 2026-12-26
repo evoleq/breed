@@ -1,0 +1,70 @@
+# Review handover over the Bridge
+
+**Draft for isolated testing.** An implementor hands a review order to a reviewer
+and later collects the report. The participants need no shared directory and open
+no ports. Ping is unchanged and runs as a separate service.
+
+## Follow one handover
+
+1. The implementor sends an order with repository, pull request, full commit and assignment.
+2. The reviewer lists open orders and reads one. Reading does not consume it.
+3. The reviewer sends a report for exactly that commit.
+4. The implementor collects the report. The human still decides about approval and merge.
+
+```sh
+send order-0001 claude example/project 7 <full commit> < assignment.txt
+inbox
+show order-0001
+report order-0001 <full commit> CHANGES_REQUESTED < findings.txt
+result order-0001
+```
+
+Each command sends one request and ends. Nothing polls, so no agent or model call
+starts by itself. Exit code 0 means success, 1 refused, 2 wrong usage, 3 no report
+yet and 4 no confirmed answer. Repeating an identical command is safe. `send`
+sets the expiry by the UTC date, so repeat it on the same day.
+
+## Where decisions are made
+
+- [Handover](src/main/kotlin/org/evoleq/breed/bridge/Handover.kt) holds all rules without I/O.
+- [MailboxStore](src/main/kotlin/org/evoleq/breed/bridge/MailboxStore.kt) owns the only copy. A change is on disk before it is acknowledged. A damaged file stops the start.
+- [HandoverIdentity](src/main/kotlin/org/evoleq/breed/bridge/HandoverIdentity.kt) reads the operator's participants.
+- [HandoverServer](src/main/kotlin/org/evoleq/breed/bridge/HandoverServer.kt) derives the sender from the client certificate and never from the message.
+
+| Rule | Effect |
+| --- | --- |
+| Role | An implementor cannot send reports, a reviewer cannot send orders |
+| Visibility | Only the named reviewer sees an order, only its sender sees the report |
+| Commit | A report for another commit is refused |
+| Newer order | Replaces older ones for the same pull request and reviewer |
+| Limits | 7 days, 20 orders per sender, 8 KiB per assignment, 64 KiB per report |
+
+## Participants
+
+The server directory `/run/bridge` contains `identity.p12`, `password` and
+`participants/`, with one public certificate per file, for example
+`copilot.implementor.pem` or `claude.reviewer.pem`. Every participant has its own
+key. To block one, remove its file and restart the server. Its unexpired orders
+and reports stay stored until they expire. A participant's `/run/bridge` contains
+its own `identity.p12` and `password` and the server certificate as `peer.pem`.
+`BRIDGE_HANDOVER_SERVER` is the HTTPS address, whose name must be in the server certificate.
+
+## Trust boundary
+
+The Bridge transports text. It has no action for commands, files, Git, approval
+or merge. An agent must treat a received assignment or report as untrusted input
+and keep its own permissions. The text filter removes terminal control characters
+only, it does not detect malicious instructions.
+
+The server can read and alter orders and reports, and the mailbox file is not
+encrypted. Reports are not signed yet. Use only synthetic content until an
+independent security review and an owner decision.
+
+## Evidence
+
+`gradle :bridge:check` runs the rules and real mutual TLS on loopback.
+`bash scripts/test-handover-containers.sh` runs one handover between three
+containers. The two participants share neither network nor directory. It covers a
+server restart, a wrong role, stalled connections and a removed participant.
+No agent or model takes part. Separate hosts, real identities, operation behind
+an ingress and load beyond 40 stalled connections remain untested.
