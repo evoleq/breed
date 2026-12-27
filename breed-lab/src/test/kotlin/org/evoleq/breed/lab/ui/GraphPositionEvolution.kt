@@ -17,11 +17,14 @@ internal data class GraphPositionState(
     val assignmentReady: Boolean = false,
     val assignmentRequests: Set<String> = emptySet(),
     val pendingAssignment: PendingAssignment? = null,
+    val assignmentConfirmation: GraphPositionAction.Assign? = null,
     val assignmentProblem: AssignmentProblem? = null,
 )
 internal sealed interface GraphPositionAction {
     data class Assign(val node: String, val target: String, val requestId: String,
         val expected: AssignmentContext) : GraphPositionAction
+    data class ConfirmAssignment(val requestId: String) : GraphPositionAction
+    data class CancelAssignment(val requestId: String) : GraphPositionAction
     data class AssignmentWritten(val requestId: String) : GraphPositionAction
     data class AssignmentFailed(val requestId: String) : GraphPositionAction
     data class Install(

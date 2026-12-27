@@ -49,6 +49,43 @@ class GraphAssignmentTest {
         assertEquals(accepted.state,flow.evolve(accepted.state,GraphPositionAction.AssignmentWritten(pending.requestId)).state)
     }
 
+    @Test fun groupedTransferRequiresMatchingConfirmationAndRevalidatesWithoutEffects() {
+        val free=fixture()
+        val initial=free.copy(positions=free.positions+("owner" to LayoutPoint(248f,272f)),
+            memberships=free.memberships+("owner" to LayoutMembership.Group("ROLES")))
+        val proposed=flow.evolve(initial,assign(initial))
+        assertTrue(proposed.commands.isEmpty())
+        assertEquals(initial.positions,proposed.state.positions)
+        assertEquals(initial.memberships,proposed.state.memberships)
+        assertNotNull(proposed.state.assignmentConfirmation)
+        assertEquals(proposed.state,flow.evolve(proposed.state,GraphPositionAction.ConfirmAssignment("wrong")).state)
+        val cancelled=flow.evolve(proposed.state,GraphPositionAction.CancelAssignment("request-1"))
+        assertTrue(cancelled.commands.isEmpty())
+        assertNull(cancelled.state.assignmentConfirmation)
+        assertEquals(initial.positions,cancelled.state.positions)
+        assertEquals(initial.memberships,cancelled.state.memberships)
+        assertEquals(cancelled.state,flow.evolve(cancelled.state,GraphPositionAction.ConfirmAssignment("request-1")).state)
+        rejected(cancelled.state,assign(initial),AssignmentProblem.DUPLICATE_REQUEST)
+        val submitted=flow.evolve(proposed.state,GraphPositionAction.ConfirmAssignment("request-1"))
+        assertEquals(1,submitted.commands.size)
+        assertEquals(LayoutPoint(644f,52f),submitted.state.pendingAssignment?.point)
+        assertTrue(flow.evolve(submitted.state,GraphPositionAction.ConfirmAssignment("request-1")).commands.isEmpty())
+        val accepted=flow.evolve(submitted.state,GraphPositionAction.AssignmentWritten("request-1")).state
+        val layout=GraphLayout(assignmentFixture().viewId,accepted.positions,accepted.memberships,accepted.groupBounds,accepted.groupTitles)
+        AssignmentRoute.entries.forEach { verifyAssignment(layout,AssignmentScenario(it,case=AssignmentCase.MOVE)) }
+        assertEquals(accepted,flow.evolve(accepted,GraphPositionAction.ConfirmAssignment("request-1")).state)
+        assertEquals(accepted,flow.evolve(accepted,GraphPositionAction.AssignmentWritten("request-1")).state)
+        val changed=proposed.state.copy(positions=initial.positions+("github" to LayoutPoint(650f,162f)))
+        val stale=flow.evolve(changed,GraphPositionAction.ConfirmAssignment("request-1"))
+        assertEquals(AssignmentProblem.STALE,stale.state.assignmentProblem)
+        assertTrue(stale.commands.isEmpty())
+        assertEquals(changed.positions,stale.state.positions)
+        val full=initial.copy(groupBounds=initial.groupBounds+("SERVICES" to GraphBounds(620f,0f,204f,118f)),
+            positions=initial.positions+("github" to LayoutPoint(644f,52f)))
+        rejected(full,assign(full),AssignmentProblem.NO_ROOM)
+        rejected(initial,assign(initial,target="ROLES"),AssignmentProblem.SAME_GROUP)
+    }
+
     @Test fun existingMembershipWriterPreservesPinnedFrameAndReloadsBothChanges() {
         val directory=Files.createTempDirectory("breed-assignment-test-")
         val path=directory.resolve("layout.json")
@@ -100,7 +137,7 @@ class GraphAssignmentTest {
         rejected(state.copy(assignmentReady=false),assign(state),AssignmentProblem.NOT_READY)
         rejected(state,assign(state,"unknown"),AssignmentProblem.UNKNOWN_NODE)
         rejected(state,assign(state,target="unknown"),AssignmentProblem.UNKNOWN_GROUP)
-        rejected(state,assign(state,"github"),AssignmentProblem.NOT_FREE)
+        rejected(state,assign(state,"github"),AssignmentProblem.SAME_GROUP)
         rejected(state,assign(state,request=""),AssignmentProblem.INVALID_REQUEST)
         val moved=flow.evolve(state,GraphPositionAction.Move("github",LayoutPoint(1f,0f))).state
         rejected(moved,assign(state),AssignmentProblem.STALE)

@@ -3,7 +3,7 @@ package org.evoleq.breed.lab.ui
 import evoleq.toolkit.evolution.Evolve
 import evoleq.toolkit.evolution.Flow
 
-internal enum class AssignmentProblem { NOT_READY, BUSY, STALE, UNKNOWN_NODE, UNKNOWN_GROUP, NOT_FREE, INVALID_GEOMETRY, NO_ROOM, INVALID_REQUEST, DUPLICATE_REQUEST, STORAGE_FAILURE }
+internal enum class AssignmentProblem { NOT_READY, BUSY, STALE, UNKNOWN_NODE, UNKNOWN_GROUP, SAME_GROUP, UNKNOWN_SOURCE, INVALID_GEOMETRY, NO_ROOM, INVALID_REQUEST, DUPLICATE_REQUEST, STORAGE_FAILURE }
 internal data class AssignmentContext(
     val positions: Map<String, LayoutPoint>, val memberships: Map<String, LayoutMembership>,
     val bounds: Map<String, GraphBounds>, val titles: Map<String, String>,
@@ -36,7 +36,9 @@ internal fun decideAssignment(state: GraphPositionState, action: GraphPositionAc
     if (action.requestId in state.assignmentRequests) return reject(AssignmentProblem.DUPLICATE_REQUEST)
     if (action.expected != state.assignmentContext()) return reject(AssignmentProblem.STALE)
     val current = state.positions[action.node] ?: return reject(AssignmentProblem.UNKNOWN_NODE)
-    if (state.memberships[action.node] != LayoutMembership.Free) return reject(AssignmentProblem.NOT_FREE)
+    val source = state.memberships[action.node] ?: return reject(AssignmentProblem.UNKNOWN_SOURCE)
+    if (source == LayoutMembership.Group(action.target)) return reject(AssignmentProblem.SAME_GROUP)
+    if (source is LayoutMembership.Group && source.id !in state.groupBounds) return reject(AssignmentProblem.UNKNOWN_SOURCE)
     val frame = state.groupBounds[action.target] ?: return reject(AssignmentProblem.UNKNOWN_GROUP)
     if (!frame.finiteGeometry() || state.positions.values.any { !it.x.isFinite() || !it.y.isFinite() ||
             !(it.x + 180f).isFinite() || !(it.y + 66f).isFinite() }) return reject(AssignmentProblem.INVALID_GEOMETRY)
@@ -51,15 +53,38 @@ internal fun decideAssignment(state: GraphPositionState, action: GraphPositionAc
         ?: reject(AssignmentProblem.NO_ROOM)
 }
 
+/** Confirmation stores the original request and snapshot. Confirm reuses validation before any effect. */
+internal data class AssignmentTransition(val state: GraphPositionState, val command: GraphPositionCommand? = null)
+internal fun assignmentTransition(state: GraphPositionState, action: GraphPositionAction.Assign, confirmed: Boolean = false): AssignmentTransition =
+    when (val decision = decideAssignment(state, action)) {
+        is AssignmentDecision.Rejected -> AssignmentTransition(state.copy(assignmentConfirmation = null, assignmentProblem = decision.problem,
+            assignmentRequests = state.assignmentRequests + action.requestId))
+        is AssignmentDecision.Accepted -> if (!confirmed && state.memberships[action.node] is LayoutMembership.Group)
+            AssignmentTransition(state.copy(assignmentConfirmation = action, assignmentProblem = null))
+        else AssignmentTransition(state.copy(pendingAssignment = decision.pending, assignmentConfirmation = null, assignmentProblem = null,
+            assignmentRequests = state.assignmentRequests + action.requestId), GraphPositionCommand.PersistAssignment(decision.pending))
+    }
+
 /** One shared decision, then one host-owned write, then atomic accepted membership + point. */
 internal fun assignmentFlow() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Assign> { state, action ->
-        when (val decision = decideAssignment(state, action)) {
-            is AssignmentDecision.Rejected -> Evolve(state.copy(assignmentProblem = decision.problem))
-            is AssignmentDecision.Accepted -> Evolve(state.copy(pendingAssignment = decision.pending, assignmentProblem = null,
-                assignmentRequests = state.assignmentRequests + action.requestId),
-                GraphPositionCommand.PersistAssignment(decision.pending))
+        if (state.assignmentConfirmation != null) Evolve(state)
+        else assignmentTransition(state, action).let { transition ->
+            val command=transition.command
+            if (command == null) Evolve(transition.state) else Evolve(transition.state, command)
         }
+    }
+    on<GraphPositionAction.ConfirmAssignment> { state, action ->
+        val request = state.assignmentConfirmation
+        if (request?.requestId != action.requestId) Evolve(state)
+        else assignmentTransition(state, request, confirmed = true).let { transition ->
+            val command=transition.command
+            if (command == null) Evolve(transition.state) else Evolve(transition.state, command)
+        }
+    }
+    on<GraphPositionAction.CancelAssignment> { state, action ->
+        Evolve(if (state.assignmentConfirmation?.requestId == action.requestId)
+            state.copy(assignmentConfirmation = null, assignmentRequests = state.assignmentRequests + action.requestId) else state)
     }
     on<GraphPositionAction.AssignmentWritten> { state, action ->
         val pending = state.pendingAssignment

@@ -47,6 +47,8 @@ internal fun runGraphHostProof() {
     val path = graphHostProofPath(System.getenv("BREED_GRAPH_HOST_PROOF_DIR"), System.getenv("BREED_GRAPH_LAYOUT_PATH"))
     require(System.getenv("BREED_GRAPH_THEME") != "dark") { "First checkpoint requires light theme" }
     val route = System.getenv("BREED_ASSIGNMENT_ROUTE")?.let { AssignmentRoute.valueOf(it) }
+    val case = assignmentCase(System.getenv("BREED_ASSIGNMENT_CASE"))
+    require(case == AssignmentCase.FREE || route != null) { "Transfer case requires route A or B" }
     val manual = System.getenv("BREED_ASSIGNMENT_MANUAL") == "1"
     require(!manual || route != null) { "Manual assignment requires route A or B" }
     val pacing = System.getenv("BREED_ASSIGNMENT_PACING_MS")?.toLong()?.also { require(it in 0..30_000) } ?: 0L
@@ -54,16 +56,16 @@ internal fun runGraphHostProof() {
     val positions = syntheticGeometry.keys.sorted().mapIndexed { index, id ->
         id to LayoutPoint(40f + index % 4 * 240f, 40f + index / 4 * 130f)
     }.toMap()
-    val fixture = encodeGraphLayout(if (route != null) assignmentFixture() else GraphLayout("ui004-synthetic-process-v1", positions,
+    val fixture = encodeGraphLayout(if (route != null) assignmentFixture(case) else GraphLayout("ui004-synthetic-process-v1", positions,
         positions.keys.associateWith { LayoutMembership.Free }))
     Files.writeString(path, fixture, CREATE_NEW)
-    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it) }, manual, pacing, widthDp = widthDp)
+    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it,case=case) }, manual, pacing, widthDp = widthDp)
     try {
         graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), proof)
         if (!manual) {
             check(proof.passed) { "Graph host proof failed or was closed before PASS" }
-            if (route != null) {
-                val reopened = GraphHostProof(path, fixture, AssignmentScenario(route), pacingMs = pacing, reload = true, widthDp = widthDp)
+            if (route != null && case in listOf(AssignmentCase.FREE, AssignmentCase.MOVE)) {
+                val reopened = GraphHostProof(path, fixture, AssignmentScenario(route,case=case), pacingMs = pacing, reload = true, widthDp = widthDp)
                 graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), reopened)
                 check(reopened.passed) { "Assignment reload verification failed" }
             }
@@ -92,6 +94,9 @@ internal data class GraphHostObservation(
     val groupCounts: Map<String, Int> = emptyMap(),
     val assignmentTrace: AssignmentTrace = AssignmentTrace(),
     val density: Float = 1f,
+    val confirmation: GraphPositionAction.Assign? = null,
+    val assignmentProblem: AssignmentProblem? = null,
+    val confirmationText: String? = null,
 )
 
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
@@ -123,10 +128,11 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     @Composable
     fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null,
         contextGroup: String? = null, expectedTargets: Map<String, Rect> = emptyMap(),
-        acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace(), density: Float = 1f) {
+        acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace(), density: Float = 1f,
+        confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null) {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText)
         SideEffect { observation = captured }
     }
 

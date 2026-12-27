@@ -8,6 +8,53 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GraphAssignmentWorkflowTest {
+    @Test fun transferCasesShareGroupedFixtureAndKeepFreeDefault() {
+        assertEquals(AssignmentCase.FREE, assignmentCase(null))
+        AssignmentCase.entries.filter { it != AssignmentCase.FREE }.forEach { case ->
+            val fixture=assignmentFixture(case)
+            assertEquals(LayoutPoint(248f,272f),fixture.positions["owner"])
+            assertEquals(LayoutMembership.Group("ROLES"),fixture.memberships["owner"])
+            AssignmentRoute.entries.forEach { route ->
+                val scenario=AssignmentScenario(route,case=case)
+                verifyAssignment(if(case==AssignmentCase.MOVE) fixture.copy(
+                    positions=fixture.positions+("owner" to scenario.expectedPoint),
+                    memberships=fixture.memberships+("owner" to LayoutMembership.Group("SERVICES"))) else fixture,scenario)
+            }
+        }
+    }
+
+    @Test fun confirmationRequiresBothSeparateLiveControlsAndNames() {
+        val bounds=mapOf("confirmation:move" to Rect(20f,20f,470f,220f),
+            "confirmation:names" to Rect(30f,30f,460f,80f),
+            "confirmation:accept" to Rect(30f,90f,170f,130f),
+            "confirmation:cancel" to Rect(30f,140f,170f,180f))
+        assertTrue(assignmentConfirmationVisible(GraphHostObservation(bounds=bounds)))
+        bounds.keys.forEach { missing ->
+            assertTrue(!assignmentConfirmationVisible(GraphHostObservation(bounds=bounds-missing)))
+        }
+        assertTrue(!assignmentConfirmationVisible(GraphHostObservation(bounds=bounds+
+            ("confirmation:cancel" to bounds.getValue("confirmation:accept")))))
+        val full=assignmentFixture(AssignmentCase.FULL)
+        val state=GraphPositionState(full.positions,full.memberships,groupBounds=full.groupBounds,assignmentReady=true)
+        assertEquals(AssignmentDecision.Rejected(AssignmentProblem.NO_ROOM),decideAssignment(state,
+            GraphPositionAction.Assign("owner","SERVICES","full",state.assignmentContext())))
+        val frame=full.groupBounds.getValue("SERVICES")
+        full.memberships.filterValues { it==LayoutMembership.Group("SERVICES") }.keys.forEach { id ->
+            val point=full.positions.getValue(id)
+            assertTrue(frame.contains(point) && frame.contains(LayoutPoint(point.x+180f,point.y+66f)))
+        }
+    }
+
+    @Test fun confirmationNamesIncludeStableIdsOnlyWhenTitlesCollide() {
+        val layout=assignmentFixture(AssignmentCase.MOVE)
+        val request=GraphPositionAction.Assign("owner","SERVICES","move",AssignmentContext(
+            layout.positions,layout.memberships,layout.groupBounds,layout.groupTitles))
+        assertEquals("Mission Owner: Rollen & Human Gates → Services & MCPs",assignmentConfirmationText(request,
+            mapOf("ROLES" to "Rollen & Human Gates","SERVICES" to "Services & MCPs"),"Mission Owner"))
+        assertEquals("Mission Owner: Shared · ROLES → Shared · SERVICES",assignmentConfirmationText(request,
+            mapOf("ROLES" to "Shared","SERVICES" to "Shared"),"Mission Owner"))
+    }
+
     @Test fun compactHeaderRequiresMeasuredLegibleTextAndControls() {
         val bounds = mapOf("viewport" to Rect(20f, 200f, 480f, 900f),
             "header" to Rect(20f, 20f, 480f, 110f),

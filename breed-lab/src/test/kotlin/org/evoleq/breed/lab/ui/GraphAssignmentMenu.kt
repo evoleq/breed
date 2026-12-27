@@ -12,3 +12,10 @@ internal fun assignmentMenuChoices(names: List<Pair<String, String>>): List<Assi
         AssignmentMenuChoice(id, if (counts.getValue(title) > 1) "$title · $id" else title)
     }
 }
+
+/** Use the same collision-aware names in the confirmation as in the menus. */
+internal fun assignmentConfirmationText(request: GraphPositionAction.Assign, names: Map<String,String>, nodeTitle: String): String {
+    val labels=assignmentMenuChoices(names.toList()).associate { it.id to it.label }
+    val source=(request.expected.memberships[request.node] as? LayoutMembership.Group)?.id
+    return "$nodeTitle: ${labels[source] ?: source} → ${labels[request.target] ?: request.target}"
+}

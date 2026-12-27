@@ -310,6 +310,10 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val regions=projectGroupRegions(groups,graphPositions.positions,graphPositions.groupBounds)
         val boundaryProblem=nodeDrag?.let { drag -> graphPositions.positions[drag.id]?.let { nodeDropProblem(drag,it) } }
         val density=LocalDensity.current.density
+        val confirmationText=graphPositions.assignmentConfirmation?.let { request ->
+            assignmentConfirmationText(request,declaredGroups.map { it.id to it.title }.toMap()+request.expected.titles,
+                preview.nodes.firstOrNull { it.id==request.node }?.title ?: request.node)
+        }
         proof?.observe(layoutReady && !initialFitPending, (context?.target as? GraphTarget.Node)?.id,
             selected.takeIf { detail }, positions["owner"]?.let { owner ->
                 val topLeft = owner * (density * zoom) + pan
@@ -325,7 +329,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     androidx.compose.ui.geometry.Size(region.width*density*zoom,region.height*density*zoom))
             }, acceptedLayout = GraphLayout("ui004-synthetic-process-v1", graphPositions.positions,
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
-            groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density)
+            groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText)
         fun fitBounds(bounds: GraphBounds) {
             zoom=min(viewport.width/(bounds.width*density),viewport.height/(bounds.height*density)).coerceIn(.05f,1.3f)
             pan=Offset(-bounds.x*zoom*density,-bounds.y*zoom*density)
@@ -676,6 +680,26 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                             .offset { IntOffset(labelX.roundToInt(),labelY.roundToInt()) }
                             .background(card.accentSurface,RoundedCornerShape(4.dp)).padding(4.dp))
                     }
+                    graphPositions.assignmentConfirmation?.let { request ->
+                        Popup(alignment=Alignment.Center, onDismissRequest={
+                            dispatchPosition(GraphPositionAction.CancelAssignment(request.requestId));focusRequester.requestFocus()
+                        }, properties=PopupProperties(focusable=true)) {
+                            Column(Modifier.widthIn(max=(viewport.width/density-16f).coerceAtLeast(1f).dp)
+                                .heightIn(max=(viewport.height/density-16f).coerceAtLeast(1f).dp)
+                                .verticalScroll(rememberScrollState()).background(card.surface,RoundedCornerShape(8.dp))
+                                .border(1.dp,card.border,RoundedCornerShape(8.dp)).padding(12.dp)
+                                .then(proof?.measured("confirmation:move") ?: Modifier), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                DraftText(requireNotNull(confirmationText),
+                                    card.text,14,true,Modifier.then(proof?.measured("confirmation:names") ?: Modifier))
+                                DraftAction("Verschieben",card.text,card.surface,proof?.measured("confirmation:accept") ?: Modifier) {
+                                    dispatchPosition(GraphPositionAction.ConfirmAssignment(request.requestId));focusRequester.requestFocus()
+                                }
+                                DraftAction("Abbrechen",card.text,card.surface,proof?.measured("confirmation:cancel") ?: Modifier) {
+                                    dispatchPosition(GraphPositionAction.CancelAssignment(request.requestId));focusRequester.requestFocus()
+                                }
+                            }
+                        }
+                    }
                     context?.let { menu ->
                         Popup(popupPositionProvider=object : PopupPositionProvider {
                             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
@@ -693,7 +717,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         is GraphTarget.Node -> {
                                             DraftText("Gruppe auswählen",card.secondary,12,true,Modifier.padding(8.dp))
                                             val names=(declaredGroups.map { it.id to it.title }.toMap()+graphPositions.groupTitles)
-                                                .filterKeys { it in graphPositions.groupBounds }.toList()
+                                                .filterKeys { it in graphPositions.groupBounds && graphPositions.memberships[target.id] != LayoutMembership.Group(it) }.toList()
                                             val choices=assignmentMenuChoices(names)
                                             choices.forEach { choice ->
                                                 DraftAction(choice.label,card.text,card.surface,
@@ -706,7 +730,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         is GraphTarget.Group -> {
                                             DraftText("Knoten auswählen",card.secondary,12,true,Modifier.padding(8.dp))
                                             val choices=assignmentMenuChoices(preview.nodes
-                                                .filter { graphPositions.memberships[it.id]==LayoutMembership.Free }
+                                                .filter { graphPositions.memberships[it.id] != LayoutMembership.Group(target.id) }
                                                 .map { it.id to it.title })
                                             choices.forEach { choice ->
                                                 DraftAction(choice.label,card.text,card.surface,
@@ -714,7 +738,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                                     submitAssignment(choice.id,target.id)
                                                 }
                                             }
-                                            if(choices.isEmpty()) DraftText("Keine freien Knoten verfügbar",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                            if(choices.isEmpty()) DraftText("Keine anderen Knoten verfügbar",card.secondary,13,modifier=Modifier.padding(12.dp))
                                         }
                                         else -> Unit
                                     }
@@ -726,7 +750,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         DraftAction("Details öffnen",card.text,card.surface, proof?.measured("action:details") ?: Modifier) {
                                             selected=target.id;context=null;detail=true
                                         }
-                                        if (graphPositions.memberships[target.id]==LayoutMembership.Free && layoutReady && !closing &&
+                                        if (layoutReady && !closing &&
                                             graphPositions.pendingDetaches.isEmpty() && graphPositions.pendingGroupCreation==null && !assignmentBusy) {
                                             DraftAction("Einer Gruppe zuordnen ${if(assignmentChoices) "▾" else "▸"}",card.text,
                                                 if(assignmentChoices) card.accentSurface else card.surface,
@@ -851,12 +875,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         else "Zum Herausbewegen zuerst aus der Gruppe lösen."
                     NodeDropProblem.GROUP_UNAVAILABLE -> "Gruppe nicht verfügbar · Knoten zuerst aus der Gruppe lösen."
                     null -> graphPositions.assignmentProblem?.let { when(it) {
-                        AssignmentProblem.NO_ROOM -> "Kein freier Platz in dieser Gruppe."
+                        AssignmentProblem.NO_ROOM -> "Kein freier Platz in dieser Gruppe. Layout bleibt unverändert."
                         AssignmentProblem.STORAGE_FAILURE -> "Zuordnung nicht gespeichert. Bitte erneut versuchen."
                         AssignmentProblem.BUSY -> "Bitte laufende Speicherung abwarten."
                         else -> "Zuordnung nicht möglich. Bitte Menü erneut öffnen."
                     } } ?: layoutMessage
-                }, if(problem==null)card.secondary else errorInk, 12)
+                }, if(problem==null)card.secondary else errorInk, 12, modifier=Modifier.then(proof?.measured("assignment:feedback") ?: Modifier))
                 DraftText(layoutStore.path.toString(), card.secondary, 11)
             }
         }
