@@ -57,6 +57,33 @@ internal fun currentMeasuredTarget(observation: GraphHostObservation, id: String
         it.right - expected.right, it.bottom - expected.bottom).all { d -> d.isFinite() && kotlin.math.abs(d) <= 1f } }
 }
 
+/** Measured text/control bounds reject the compact letter-column regression. */
+internal fun assignmentHeaderVisible(observation: GraphHostObservation): Boolean {
+    val header = observation.bounds["header"] ?: return false
+    val title = observation.bounds["header:title"] ?: return false
+    val status = observation.bounds["header:status"] ?: return false
+    val controls = observation.bounds["toolbar:controls"] ?: return false
+    val selection = observation.bounds["toolbar:status"] ?: return false
+    val viewport = observation.bounds["viewport"] ?: return false
+    val density = observation.density
+    fun insideHeader(rect: Rect) = rect.left >= header.left && rect.right <= header.right &&
+        rect.top >= header.top && rect.bottom <= header.bottom
+    return density.isFinite() && density > 0f && insideHeader(title) && insideHeader(status) &&
+        title.width >= 240f*density && title.height in 1f..(80f*density) &&
+        status.width >= 150f*density && status.height in 1f..(21f*density) &&
+        controls.height in 1f..(42f*density) && selection.height in 1f..(38f*density) &&
+        listOf(header, controls, selection).all { it.left >= viewport.left-1f && it.right <= viewport.right+1f }
+}
+
+/** The fixture's header hit area scales with the measured frame, never with screen pixels. */
+internal fun assignmentEntryClickBounds(rect: Rect, scenario: AssignmentScenario): Rect {
+    if (scenario.route == AssignmentRoute.A) return rect
+    val frame = assignmentFixture().groupBounds.getValue(scenario.target)
+    val sx = rect.width/frame.width
+    val sy = rect.height/frame.height
+    return Rect(rect.left+12f*sx, rect.top+8f*sy, rect.left+140f*sx, rect.top+30f*sy)
+}
+
 /** Actual rendered controls must coexist inside the same popup, with separate hit areas. */
 internal fun assignmentMenuVisible(observation: GraphHostObservation, scenario: AssignmentScenario): Boolean {
     val popup = observation.bounds["popup:context"] ?: return false
@@ -89,6 +116,10 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
                 "Expected one correlated assignment/write/receipt; observed=$trace"
             }
         }
+        check(assignmentHeaderVisible(observed)) { "Unusable measured header/toolbar: $observed" }
+        check(observed.expectedTargets.keys.all { currentMeasuredTarget(observed, it) != null }) {
+            "World geometry differs from current transform: $observed"
+        }
         verifyAssignment(requireNotNull(observed.acceptedLayout), scenario)
         verifyAssignment(decodeGraphLayout(Files.readString(proof.layoutPath), assignmentFixture().viewId), scenario)
         val node = requireNotNull(currentMeasuredTarget(observed, "node:${scenario.node}"))
@@ -108,11 +139,12 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
             }
             if (System.nanoTime() >= nextAction) when (step) {
                 "await-ready" -> currentMeasuredTarget(observed, scenario.entryId)?.let { rect ->
-                    if (window.isFocused) {
+                    if (window.isFocused && assignmentHeaderVisible(observed) &&
+                        observed.expectedTargets.keys.all { currentMeasuredTarget(observed, it) != null }) {
                         check(observed.acceptedLayout == assignmentFixture())
                         check(Files.readString(proof.layoutPath) == encodeGraphLayout(assignmentFixture()))
                         // Group header avoids node/edge hit targets inside the frame.
-                        val click = if (scenario.route == AssignmentRoute.B) Rect(rect.left + 12f, rect.top + 8f, rect.left + 140f, rect.top + 30f) else rect
+                        val click = assignmentEntryClickBounds(rect, scenario)
                         pointerClick(window, click, MouseEvent.BUTTON3)
                         advance("await-popup")
                     }

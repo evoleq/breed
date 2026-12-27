@@ -35,6 +35,13 @@ internal fun graphHostProofPath(directory: String?, layout: String?): Path {
     return path
 }
 
+/** Width override belongs only to the isolated proof; ordinary previews remain 1320dp. */
+internal fun graphHostWidthDp(value: String?): Int = when (value) {
+    null -> 1320
+    "500" -> 500
+    else -> error("BREED_GRAPH_HOST_WIDTH_DP supports only explicit 500; unset for 1320")
+}
+
 /** Operator-only entry, also reachable through MissionPreviewKt --graph-host-proof. */
 internal fun runGraphHostProof() {
     val path = graphHostProofPath(System.getenv("BREED_GRAPH_HOST_PROOF_DIR"), System.getenv("BREED_GRAPH_LAYOUT_PATH"))
@@ -43,19 +50,20 @@ internal fun runGraphHostProof() {
     val manual = System.getenv("BREED_ASSIGNMENT_MANUAL") == "1"
     require(!manual || route != null) { "Manual assignment requires route A or B" }
     val pacing = System.getenv("BREED_ASSIGNMENT_PACING_MS")?.toLong()?.also { require(it in 0..30_000) } ?: 0L
+    val widthDp = graphHostWidthDp(System.getenv("BREED_GRAPH_HOST_WIDTH_DP"))
     val positions = syntheticGeometry.keys.sorted().mapIndexed { index, id ->
         id to LayoutPoint(40f + index % 4 * 240f, 40f + index / 4 * 130f)
     }.toMap()
     val fixture = encodeGraphLayout(if (route != null) assignmentFixture() else GraphLayout("ui004-synthetic-process-v1", positions,
         positions.keys.associateWith { LayoutMembership.Free }))
     Files.writeString(path, fixture, CREATE_NEW)
-    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it) }, manual, pacing)
+    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it) }, manual, pacing, widthDp = widthDp)
     try {
         graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), proof)
         if (!manual) {
             check(proof.passed) { "Graph host proof failed or was closed before PASS" }
             if (route != null) {
-                val reopened = GraphHostProof(path, fixture, AssignmentScenario(route), pacingMs = pacing, reload = true)
+                val reopened = GraphHostProof(path, fixture, AssignmentScenario(route), pacingMs = pacing, reload = true, widthDp = widthDp)
                 graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), reopened)
                 check(reopened.passed) { "Assignment reload verification failed" }
             }
@@ -83,6 +91,7 @@ internal data class GraphHostObservation(
     val acceptedLayout: GraphLayout? = null,
     val groupCounts: Map<String, Int> = emptyMap(),
     val assignmentTrace: AssignmentTrace = AssignmentTrace(),
+    val density: Float = 1f,
 )
 
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
@@ -99,7 +108,7 @@ internal fun currentMeasuredOwnerBounds(observation: GraphHostObservation): Rect
 /** Read-only rendering observations; this object cannot dispatch graph actions or write layout. */
 internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: String,
     val scenario: AssignmentScenario? = null, val manual: Boolean = false,
-    val pacingMs: Long = 0, val reload: Boolean = false) {
+    val pacingMs: Long = 0, val reload: Boolean = false, val widthDp: Int = 1320) {
     private val measuredBounds = mutableStateMapOf<String, Rect>()
     private val coordinates = mutableMapOf<String, LayoutCoordinates>()
     var graphHasFocus by mutableStateOf(false)
@@ -114,10 +123,10 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     @Composable
     fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null,
         contextGroup: String? = null, expectedTargets: Map<String, Rect> = emptyMap(),
-        acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace()) {
+        acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace(), density: Float = 1f) {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density)
         SideEffect { observation = captured }
     }
 

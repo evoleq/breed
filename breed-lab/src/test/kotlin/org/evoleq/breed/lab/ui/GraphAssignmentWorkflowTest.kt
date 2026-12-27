@@ -8,6 +8,41 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GraphAssignmentWorkflowTest {
+    @Test fun compactHeaderRequiresMeasuredLegibleTextAndControls() {
+        val bounds = mapOf("viewport" to Rect(20f, 200f, 480f, 900f),
+            "header" to Rect(20f, 20f, 480f, 110f),
+            "header:title" to Rect(20f, 20f, 480f, 86f),
+            "header:status" to Rect(20f, 90f, 200f, 107f),
+            "toolbar:controls" to Rect(20f, 122f, 240f, 160f),
+            "toolbar:status" to Rect(20f, 166f, 480f, 183f))
+        val observed = GraphHostObservation(bounds=bounds)
+        assertTrue(assignmentHeaderVisible(observed))
+        assertTrue(!assignmentHeaderVisible(observed.copy(bounds=bounds - "header:status")))
+        assertTrue(!assignmentHeaderVisible(observed.copy(bounds=bounds +
+            ("header:status" to Rect(460f, 20f, 480f, 400f)))))
+        assertTrue(!assignmentHeaderVisible(observed.copy(bounds=bounds +
+            ("toolbar:status" to Rect(460f, 166f, 480f, 800f)))))
+    }
+
+    @Test fun compactGroupHitScalesInsideHeaderAndRejectsConstrainedGeometry() {
+        val zoom = .36977f
+        val viewport = Rect(20f, 200f, 480f, 900f)
+        val logical = Rect(620f*zoom+12f*zoom, 12f*zoom, 1232f*zoom, 412f*zoom)
+        val frame = logical.translate(viewport.topLeft)
+        val observed = GraphHostObservation(ready=true,
+            bounds=mapOf("viewport" to viewport, "group:SERVICES" to frame),
+            expectedTargets=mapOf("group:SERVICES" to logical))
+        assertEquals(frame, currentMeasuredTarget(observed, "group:SERVICES"))
+        assertNull(currentMeasuredTarget(observed.copy(bounds=observed.bounds +
+            ("group:SERVICES" to Rect(frame.left, frame.top, 423.8f, frame.bottom))), "group:SERVICES"))
+        val click = assignmentEntryClickBounds(frame, AssignmentScenario(AssignmentRoute.B))
+        assertTrue(click.left >= frame.left && click.right <= frame.right)
+        assertTrue(click.top >= frame.top && click.bottom < frame.top+52f*zoom)
+        assertEquals(1320, graphHostWidthDp(null))
+        assertEquals(500, graphHostWidthDp("500"))
+        assertFailsWith<IllegalStateException> { graphHostWidthDp("460") }
+    }
+
     @Test fun choiceNamesOnlyExposeIdsForVisibleConflictsAndDeduplicateIdentity() {
         val choices = listOf("b" to "Shared", "a" to "Shared", "c" to "Unique", "a" to "Shared")
         val expected = listOf(AssignmentMenuChoice("a", "Shared · a"),

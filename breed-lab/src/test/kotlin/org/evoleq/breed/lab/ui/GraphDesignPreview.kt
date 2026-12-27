@@ -22,6 +22,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -296,7 +297,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         }
     },
         title="Breed Graph Design · Synthetic preview",
-        state=rememberWindowState(size=DpSize(1320.dp,940.dp))) {
+        state=rememberWindowState(size=DpSize((proof?.widthDp ?: 1320).dp,940.dp))) {
         DisposableEffect(proof, window) {
             val stop = proof?.start(window) {
                 closing=true
@@ -324,7 +325,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     androidx.compose.ui.geometry.Size(region.width*density*zoom,region.height*density*zoom))
             }, acceptedLayout = GraphLayout("ui004-synthetic-process-v1", graphPositions.positions,
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
-            groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace)
+            groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density)
         fun fitBounds(bounds: GraphBounds) {
             zoom=min(viewport.width/(bounds.width*density),viewport.height/(bounds.height*density)).coerceIn(.05f,1.3f)
             pan=Offset(-bounds.x*zoom*density,-bounds.y*zoom*density)
@@ -502,12 +503,24 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 true
             } else false
         }.focusable().background(palette.background).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    DraftText("Mission · Prozessgraph",card.text,24,true)
-                    DraftText("Synthetischer Entwurf · 12 Knoten · Rollen, MCPs, Services und Ressourcen",card.secondary,13)
+            BoxWithConstraints(Modifier.fillMaxWidth().then(proof?.measured("header") ?: Modifier)) {
+                val heading: @Composable () -> Unit = {
+                    Column(Modifier.then(proof?.measured("header:title") ?: Modifier), verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        DraftText("Mission · Prozessgraph",card.text,24,true)
+                        DraftText("Synthetischer Entwurf · 12 Knoten · Rollen, MCPs, Services und Ressourcen",card.secondary,13)
+                    }
                 }
-                DraftText("INITIAL_GATE · Revision 1",card.secondary,13)
+                val status: @Composable () -> Unit = {
+                    DraftText("INITIAL_GATE · Revision 1",card.secondary,13,
+                        modifier=Modifier.then(proof?.measured("header:status") ?: Modifier))
+                }
+                if (maxWidth < 640.dp) Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    heading()
+                    status()
+                } else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                    heading()
+                    status()
+                }
             }
             if(detail && selected != null) {
                 DraftAction("← Zurück zum Graphen",card.text,card.surface) { detail=false }
@@ -519,11 +532,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                             "ID ${node.id}\nTyp ${node.kind.label}\nStatus ${node.status}"),card)
                 }
             } else {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    DraftAction("−",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom/1.2f).coerceAtLeast(.05f) }
-                    DraftAction("+",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom*1.2f).coerceAtMost(2f) }
-                    DraftAction("Einpassen",card.text,card.surface,enabled=!assignmentBusy && !closing) { fit() }
-                    Spacer(Modifier.weight(1f))
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val compactToolbar = maxWidth < 640.dp
                     val edge=edgeSelection?.let { id -> preview.edges.first { it.id==id } }
                     val membership = graphPositions.memberships[selected]
                     val groupLabel = when (membership) {
@@ -531,11 +541,25 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         is LayoutMembership.Group -> groups.firstOrNull { it.id == membership.id }?.title ?: "Gruppe nicht verfügbar"
                         null -> "Gruppenzuordnung fehlt"
                     }
+                    val selection: @Composable RowScope.() -> Unit = {
                     DraftText(edge?.let { "${it.from} → ${it.to} · ${it.label}" }
                         ?: selected?.let { "${preview.nodes.first { node -> node.id == it }.title} · $groupLabel" }
                         ?: groupSelection?.let { id -> "${groups.first { it.id==id }.title} · Gruppe" }
-                        ?: "Zeichenfläche", card.secondary, 13)
-
+                        ?: "Zeichenfläche", card.secondary, 13, modifier=(if (compactToolbar) Modifier.weight(1f) else Modifier).then(proof?.measured("toolbar:status") ?: Modifier))
+                    }
+                    val controls: @Composable RowScope.() -> Unit = {
+                        DraftAction("−",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom/1.2f).coerceAtLeast(.05f) }
+                        DraftAction("+",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom*1.2f).coerceAtMost(2f) }
+                        DraftAction("Einpassen",card.text,card.surface,enabled=!assignmentBusy && !closing) { fit() }
+                    }
+                    if (compactToolbar) Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.then(proof?.measured("toolbar:controls") ?: Modifier), horizontalArrangement=Arrangement.spacedBy(8.dp), content=controls)
+                        Row(Modifier.fillMaxWidth(), content=selection)
+                    } else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.then(proof?.measured("toolbar:controls") ?: Modifier), horizontalArrangement=Arrangement.spacedBy(8.dp), content=controls)
+                        Spacer(Modifier.weight(1f))
+                        selection()
+                    }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .then(proof?.measured("viewport") ?: Modifier)
@@ -553,7 +577,10 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     if (!layoutReady) {
                         DraftText("Ausgangslayout wird berechnet …", card.secondary, 14,
                             modifier = Modifier.padding(20.dp))
-                    } else Box(Modifier.size(boardWidth.dp,boardHeight.dp).graphicsLayer {
+                    } // Measure logical world geometry independently of the viewport, then transform.
+                    // Top-start placement keeps pan/hit coordinates stable; the viewport owns clipping.
+                    else Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded=true)
+                        .size(boardWidth.dp,boardHeight.dp).graphicsLayer {
                         scaleX=zoom;scaleY=zoom;translationX=pan.x+boardOrigin.x*density*zoom;translationY=pan.y+boardOrigin.y*density*zoom;transformOrigin=TransformOrigin(0f,0f)
                     }) {
                         regions.forEach { region ->
