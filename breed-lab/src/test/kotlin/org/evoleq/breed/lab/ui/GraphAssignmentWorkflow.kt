@@ -55,9 +55,10 @@ internal fun verifyAssignment(layout: GraphLayout, scenario: AssignmentScenario)
     if(scenario.case == AssignmentCase.CREATE) {
         val id=(layout.memberships[scenario.node] as? LayoutMembership.Group)?.id
         check(id!=null && id !in initial.groupBounds && layout.groupTitles[id]==nextGroupName(initial.groupTitles.values))
-        val region=graphGroupRegions(listOf(LayoutGroupSpec(id,layout.groupTitles.getValue(id),listOf(scenario.node))),initial.positions).single()
-        check(layout==initial.copy(memberships=initial.memberships+(scenario.node to LayoutMembership.Group(id)),
-            groupBounds=initial.groupBounds+(id to GraphBounds(region.x,region.y,region.width,region.height)),
+        // Independent real-fixture oracle: 400..560 gap minus 142 frame leaves 18 dp,
+        // balanced at y=409; owner keeps its 52 dp frame inset at y=461.
+        check(layout==initial.copy(positions=initial.positions+(scenario.node to LayoutPoint(24f,461f)),memberships=initial.memberships+(scenario.node to LayoutMembership.Group(id)),
+            groupBounds=initial.groupBounds+(id to GraphBounds(0f,409f,228f,142f)),
             groupTitles=initial.groupTitles+(id to layout.groupTitles.getValue(id)))) { "Creation changed unrelated layout: $layout" }
         return
     }

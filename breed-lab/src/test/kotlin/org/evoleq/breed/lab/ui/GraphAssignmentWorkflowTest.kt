@@ -17,11 +17,12 @@ class GraphAssignmentWorkflowTest {
         val initial=assignmentFixture()
         val scenario=AssignmentScenario(AssignmentRoute.A, AssignmentCase.CREATE)
         assertFailsWith<IllegalStateException> { verifyAssignment(initial,scenario) }
-        val point=initial.positions.getValue("owner")
-        val bounds=GraphBounds(point.x-24f,point.y-52f,228f,142f)
-        val created=initial.copy(memberships=initial.memberships+("owner" to LayoutMembership.Group("fresh")),
+        val bounds=GraphBounds(0f,409f,228f,142f)
+        val created=initial.copy(positions=initial.positions+("owner" to LayoutPoint(24f,461f)),memberships=initial.memberships+("owner" to LayoutMembership.Group("fresh")),
             groupBounds=initial.groupBounds+("fresh" to bounds),groupTitles=mapOf("fresh" to "Gruppe 1"))
         verifyAssignment(created,scenario)
+        assertFailsWith<IllegalStateException> { verifyAssignment(created.copy(positions=initial.positions,
+            groupBounds=initial.groupBounds+("fresh" to GraphBounds(0f,398f,228f,142f))),scenario) }
         verifyAssignment(initial,AssignmentScenario(AssignmentRoute.A,AssignmentCase.CREATE_CANCEL))
         assertFailsWith<IllegalStateException> { verifyAssignment(created.copy(positions=created.positions+
             ("owner" to LayoutPoint(0f,0f))),scenario) }

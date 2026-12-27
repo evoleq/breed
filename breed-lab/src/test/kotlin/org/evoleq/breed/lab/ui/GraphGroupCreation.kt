@@ -3,7 +3,7 @@ package org.evoleq.breed.lab.ui
 import evoleq.toolkit.evolution.Evolve
 import evoleq.toolkit.evolution.Flow
 
-internal enum class GroupCreationProblem { EMPTY_SELECTION, UNKNOWN_NODE, INVALID_NAME, ID_CONFLICT, BUSY, STORAGE_FAILURE }
+internal enum class GroupCreationProblem { EMPTY_SELECTION, UNKNOWN_NODE, INVALID_NAME, ID_CONFLICT, BUSY, STORAGE_FAILURE, NO_LOCAL_SPACE, INVALID_GEOMETRY }
 internal data class PendingGroupCreation(
     val id: String,val title: String,val nodeIds: Set<String>,val requestId: String,
     val positions: Map<String,LayoutPoint>,val groupBounds: Map<String,GraphBounds>,
@@ -28,8 +28,21 @@ internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,G
         else {
             val group=LayoutGroupSpec(action.id,action.title.trim(),action.nodeIds.sorted())
             val region=graphGroupRegions(listOf(group),state.positions).single()
+            val frame=GraphBounds(region.x,region.y,region.width,region.height)
+            val obstacles=state.groupBounds.values.toList()+state.positions.filterKeys { it !in action.nodeIds }
+                .values.map { GraphBounds(it.x,it.y,180f,66f) }
+            if (!frame.finiteGeometry() || obstacles.any { !it.finiteGeometry() })
+                return@on Evolve(state.copy(groupCreationProblem=GroupCreationProblem.INVALID_GEOMETRY))
+            val translation=localGroupCreationTranslation(frame,obstacles)
+                ?: return@on Evolve(state.copy(groupCreationProblem=GroupCreationProblem.NO_LOCAL_SPACE))
+            val positions=if(translation==LayoutPoint(0f,0f)) state.positions.toMap() else state.positions+
+                action.nodeIds.associateWith { id -> state.positions.getValue(id).let {
+                    LayoutPoint(it.x+translation.x,it.y+translation.y)
+                } }
+            val placed=if(translation==LayoutPoint(0f,0f)) frame else
+                frame.copy(x=frame.x+translation.x,y=frame.y+translation.y)
             val creation=PendingGroupCreation(action.id,group.title,action.nodeIds.toSet(),action.requestId,
-                state.positions.toMap(),state.groupBounds+(action.id to GraphBounds(region.x,region.y,region.width,region.height)))
+                positions,state.groupBounds+(action.id to placed))
             Evolve(state.copy(pendingGroupCreation=creation,groupCreationProblem=null,dropProblem=null),
                 GraphPositionCommand.PersistGroupCreation(creation))
         }
@@ -38,6 +51,7 @@ internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,G
         val pending=state.pendingGroupCreation
         if(pending==null || pending.requestId!=action.requestId) Evolve(state)
         else Evolve(state.copy(
+            positions=state.positions+pending.positions.filterKeys { it in pending.nodeIds },
             memberships=state.memberships+pending.nodeIds.associateWith { LayoutMembership.Group(pending.id) },
             groupBounds=state.groupBounds+(pending.id to pending.groupBounds.getValue(pending.id)),
             groupTitles=state.groupTitles+(pending.id to pending.title),

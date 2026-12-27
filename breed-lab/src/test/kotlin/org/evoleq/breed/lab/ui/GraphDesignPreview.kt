@@ -755,6 +755,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         GroupCreationProblem.INVALID_NAME -> "Bitte einen Namen eingeben."
                                         GroupCreationProblem.ID_CONFLICT -> "Gruppe bereits vorhanden. Bitte erneut versuchen."
                                         GroupCreationProblem.BUSY -> "Bitte laufende Speicherung abwarten."
+                                        GroupCreationProblem.NO_LOCAL_SPACE -> "Kein freier Platz in der Nähe. Auswahl verschieben und erneut versuchen."
+                                        GroupCreationProblem.INVALID_GEOMETRY -> "Ungültige Geometrie. Auswahl erneut laden."
                                         GroupCreationProblem.STORAGE_FAILURE -> "Gruppe nicht gespeichert. Bitte erneut versuchen."
                                     },errorInk,12,modifier=Modifier.padding(10.dp))
                                     if(pending) DraftText("Wird gespeichert …",card.secondary,13,modifier=Modifier.padding(12.dp))
