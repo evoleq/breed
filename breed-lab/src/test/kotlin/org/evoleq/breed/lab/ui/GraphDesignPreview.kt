@@ -313,10 +313,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val groups = activeLayoutGroups(declaredGroups,graphPositions.memberships,graphPositions.groupTitles)
         val regions=projectGroupRegions(groups,graphPositions.positions,graphPositions.groupBounds)
         val boundaryProblem=nodeDrag?.let { drag -> graphPositions.positions[drag.id]?.let { nodeDropProblem(drag,it) } }
+        val feedbackText=graphFeedbackText(graphPositions,boundaryProblem,layoutMessage)
+        val nodeLabels=assignmentMenuChoices(preview.nodes.map { it.id to it.title }).associate { it.id to it.label }
         val density=LocalDensity.current.density
         val confirmationText=graphPositions.assignmentConfirmation?.let { request ->
             assignmentConfirmationText(request,declaredGroups.map { it.id to it.title }.toMap()+request.expected.titles,
-                preview.nodes.firstOrNull { it.id==request.node }?.title ?: request.node)
+                nodeLabels[request.node] ?: request.node)
         }
         proof?.observe(layoutReady && !initialFitPending, (context?.target as? GraphTarget.Node)?.id,
             selected.takeIf { detail }, positions["owner"]?.let { owner ->
@@ -333,9 +335,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     androidx.compose.ui.geometry.Size(region.width*density*zoom,region.height*density*zoom))
             }, acceptedLayout = GraphLayout("ui004-synthetic-process-v1", graphPositions.positions,
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
-            groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText,
+            groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText, feedbackText=feedbackText,
             creationName=groupName.takeIf { groupEditor },creationIntent=if(groupEditor) (context?.target as? GraphTarget.Node)?.let { target ->
-                nodeCreationIntent(preview.nodes.first { it.id==target.id }.title,
+                nodeCreationIntent(nodeLabels.getValue(target.id),
                     (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,
                     declaredGroups.associate { it.id to it.title }+graphPositions.groupTitles)
             } else null)
@@ -377,16 +379,17 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         }
         fun worldPoint(point: Offset): LayoutPoint = ((point-pan)/(density*zoom)).let { LayoutPoint(it.x,it.y) }
         val assignmentBusy=graphPositions.pendingAssignment!=null
+        val creationBusy=graphPositions.pendingGroupCreation!=null
         fun submitAssignment(node: String, target: String) {
             val expected=assignmentExpected ?: return
-            if (!layoutReady || closing || assignmentBusy) return
+            if (!layoutReady || closing || assignmentBusy || creationBusy) return
             dispatchPosition(GraphPositionAction.Assign(node,target,java.util.UUID.randomUUID().toString(),expected))
             dismissContext()
             focusRequester.requestFocus()
         }
         val areaNodes=areaNodeIds(areaSelection,scene.nodes)
         val startGesture by rememberUpdatedState<(Offset,Boolean)->Boolean>(start@{ point,secondary ->
-            if (assignmentBusy || closing || !layoutReady) return@start false
+            if (assignmentBusy || creationBusy || closing || !layoutReady) return@start false
             dismissContext()
             focusRequester.requestFocus()
             val target=hit(point)
@@ -414,7 +417,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         })
         val moveGesture by rememberUpdatedState<(Offset)->Unit>(move@{ delta ->
-            if (assignmentBusy || closing || !layoutReady) return@move
+            if (assignmentBusy || creationBusy || closing || !layoutReady) return@move
             val selection=areaSelection
             if(areaGesture) {
                 if(selection is AreaSelection.Dragging) dispatchArea(AreaAction.Extend(
@@ -427,7 +430,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         })
         val commitGesture by rememberUpdatedState<()->Unit>(commit@{
-            if (assignmentBusy || closing || !layoutReady) return@commit
+            if (assignmentBusy || creationBusy || closing || !layoutReady) return@commit
             if(areaGesture) {
                 val end=(areaSelection as? AreaSelection.Dragging)?.current
                 dispatchArea(AreaAction.Finish(scene.nodes))
@@ -461,7 +464,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             nodeDrag=null
         })
         val clickGesture by rememberUpdatedState<(Offset,Boolean)->Unit>(click@{ point,secondary ->
-            if (assignmentBusy || closing || !layoutReady) return@click
+            if (assignmentBusy || creationBusy || closing || !layoutReady) return@click
             dismissContext()
             focusRequester.requestFocus()
             val target=hit(point)
@@ -493,7 +496,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         }
         Column(Modifier.fillMaxSize().focusRequester(focusRequester).onFocusChanged { proof?.graphHasFocus = it.hasFocus }.onPreviewKeyEvent {
-            if (assignmentBusy || closing || !layoutReady) true
+            if (assignmentBusy || creationBusy || closing || !layoutReady) true
             else if(it.type==KeyEventType.KeyDown && it.key==Key.Escape) {
                 dismissContext()
                 gestureEpoch++
@@ -777,7 +780,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                             DraftText("Gruppe auswählen",card.secondary,12,true,Modifier.padding(8.dp))
                                             val names=(declaredGroups.map { it.id to it.title }.toMap()+graphPositions.groupTitles)
                                                 .filterKeys { it in graphPositions.groupBounds && graphPositions.memberships[target.id] != LayoutMembership.Group(it) }.toList()
-                                            val choices=assignmentMenuChoices(names)
+                                            val choices=assignmentMenuChoices(names,setOf("+ Neue Gruppe"))
                                             choices.forEach { choice ->
                                                 DraftAction(choice.label,card.text,card.surface,
                                                     Modifier.fillMaxWidth().then(proof?.measured("choice:group:${choice.id}") ?: Modifier)) {
@@ -794,9 +797,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         }
                                         is GraphTarget.Group -> {
                                             DraftText("Knoten auswählen",card.secondary,12,true,Modifier.padding(8.dp))
-                                            val choices=assignmentMenuChoices(preview.nodes
-                                                .filter { graphPositions.memberships[it.id] != LayoutMembership.Group(target.id) }
-                                                .map { it.id to it.title })
+                                            val choices=nodeLabels.toSortedMap().filterKeys {
+                                                graphPositions.memberships[it] != LayoutMembership.Group(target.id)
+                                            }.map { (id,label) -> AssignmentMenuChoice(id,label) }
                                             choices.forEach { choice ->
                                                 DraftAction(choice.label,card.text,card.surface,
                                                     Modifier.fillMaxWidth().then(proof?.measured("choice:node:${choice.id}") ?: Modifier)) {
@@ -813,7 +816,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         val node=preview.nodes.first { it.id==target.id }
                                         if(groupEditor) {
                                             val names=declaredGroups.associate { it.id to it.title }+graphPositions.groupTitles
-                                            GroupNameEditor(setOf(target.id),nodeCreationIntent(node.title,
+                                            GroupNameEditor(setOf(target.id),nodeCreationIntent(nodeLabels.getValue(node.id),
                                                 (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,names)) {
                                                 dismissContext();focusRequester.requestFocus()
                                             }
@@ -834,7 +837,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                             when {
                                                 target.id in graphPositions.pendingDetaches -> DraftText("Wird gelöst …",card.secondary,13,modifier=Modifier.padding(12.dp))
                                                 graphPositions.memberships[target.id]==LayoutMembership.Free -> DraftText("Ohne Gruppe",card.secondary,13,modifier=Modifier.padding(12.dp))
-                                                layoutReady && !closing -> DraftAction("Aus Gruppe lösen",card.text,card.surface) {
+                                                layoutReady && !closing && !assignmentBusy && !creationBusy -> DraftAction("Aus Gruppe lösen",card.text,card.surface,
+                                                    proof?.measured("action:detach") ?: Modifier) {
                                                     context=null
                                                     dispatchPosition(GraphPositionAction.Detach(target.id,java.util.UUID.randomUUID().toString()))
                                                 }
@@ -902,18 +906,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 }
                 DraftText("Durchgezogen · eingereicht     Gestrichelt · ausstehend     Rechtsklick · Aktionen     Rechts ziehen · Auswahl     Links ziehen · Verschieben",card.secondary,12)
                 val problem=boundaryProblem ?: graphPositions.dropProblem
-                DraftText(when(problem) {
-                    NodeDropProblem.OUTSIDE_GROUP -> if(boundaryProblem!=null)
-                        "Außerhalb der Gruppe · Loslassen setzt den Knoten zurück."
-                        else "Zum Herausbewegen zuerst aus der Gruppe lösen."
-                    NodeDropProblem.GROUP_UNAVAILABLE -> "Gruppe nicht verfügbar · Knoten zuerst aus der Gruppe lösen."
-                    null -> graphPositions.assignmentProblem?.let { when(it) {
-                        AssignmentProblem.NO_ROOM -> "Kein freier Platz in dieser Gruppe. Layout bleibt unverändert."
-                        AssignmentProblem.STORAGE_FAILURE -> "Zuordnung nicht gespeichert. Bitte erneut versuchen."
-                        AssignmentProblem.BUSY -> "Bitte laufende Speicherung abwarten."
-                        else -> "Zuordnung nicht möglich. Bitte Menü erneut öffnen."
-                    } } ?: layoutMessage
-                }, if(problem==null)card.secondary else errorInk, 12, modifier=Modifier.then(proof?.measured("assignment:feedback") ?: Modifier))
+                DraftText(feedbackText, if(problem==null)card.secondary else errorInk, 12,
+                    modifier=Modifier.then(proof?.measured("assignment:feedback") ?: Modifier))
                 DraftText(layoutStore.path.toString(), card.secondary, 11)
             }
         }

@@ -20,7 +20,7 @@ internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,G
             action.nodeIds.any { it !in state.positions } -> GroupCreationProblem.UNKNOWN_NODE
             action.title.isBlank() || action.id.isBlank() || action.requestId.isBlank() -> GroupCreationProblem.INVALID_NAME
             action.id in state.groupBounds || action.id in state.groupTitles -> GroupCreationProblem.ID_CONFLICT
-            action.nodeIds.any { it in state.pendingDetaches } -> GroupCreationProblem.BUSY
+            state.pendingDetaches.isNotEmpty() -> GroupCreationProblem.BUSY
             else -> null
         }
         if(state.pendingGroupCreation!=null) Evolve(state)
@@ -43,7 +43,7 @@ internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,G
                 frame.copy(x=frame.x+translation.x,y=frame.y+translation.y)
             val creation=PendingGroupCreation(action.id,group.title,action.nodeIds.toSet(),action.requestId,
                 positions,state.groupBounds+(action.id to placed))
-            Evolve(state.copy(pendingGroupCreation=creation,groupCreationProblem=null,dropProblem=null),
+            Evolve(state.copy(pendingGroupCreation=creation,groupCreationProblem=null,dropProblem=null,assignmentProblem=null),
                 GraphPositionCommand.PersistGroupCreation(creation))
         }
     }
@@ -55,7 +55,7 @@ internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,G
             memberships=state.memberships+pending.nodeIds.associateWith { LayoutMembership.Group(pending.id) },
             groupBounds=state.groupBounds+(pending.id to pending.groupBounds.getValue(pending.id)),
             groupTitles=state.groupTitles+(pending.id to pending.title),
-            pendingGroupCreation=null,groupCreationProblem=null,dropProblem=null,
+            pendingGroupCreation=null,groupCreationProblem=null,dropProblem=null,assignmentProblem=null,
         ))
     }
     on<GraphPositionAction.GroupCreationFailed> { state,action ->

@@ -100,6 +100,7 @@ internal data class GraphHostObservation(
     val confirmationText: String? = null,
     val creationName: String? = null,
     val creationIntent: String? = null,
+    val feedbackText: String = "",
 )
 
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
@@ -132,10 +133,10 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null,
         contextGroup: String? = null, expectedTargets: Map<String, Rect> = emptyMap(),
         acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace(), density: Float = 1f,
-        confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null, creationName: String? = null, creationIntent: String? = null) {
+        confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null, creationName: String? = null, creationIntent: String? = null, feedbackText: String = "") {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText)
         SideEffect { observation = captured }
     }
 

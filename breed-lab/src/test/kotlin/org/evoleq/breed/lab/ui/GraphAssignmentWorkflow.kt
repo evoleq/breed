@@ -259,7 +259,7 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
                 }
                 "await-cancelled", "await-no-room" -> if (observed.confirmation == null && observed.graphHasFocus &&
                     observed.contextNode == null && observed.contextGroup == null &&
-                    (step != "await-no-room" || (observed.assignmentProblem == AssignmentProblem.NO_ROOM && "assignment:feedback" in observed.bounds))) {
+                    (step != "await-no-room" || (observed.assignmentProblem == AssignmentProblem.NO_ROOM && observed.feedbackText == "Kein freier Platz in dieser Gruppe. Layout bleibt unverändert." && "assignment:feedback" in observed.bounds))) {
                     verifyNoSubmission(observed,proof,scenario)
                     check(window.isFocused)
                     check(observed.expectedTargets.keys.all { currentMeasuredTarget(observed,it) != null })
@@ -276,7 +276,7 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
                 "finish-unchanged" -> {
                     verifyNoSubmission(observed,proof,scenario)
                     proof.markPassed()
-                    println("ASSIGNMENT PASS route=${scenario.route} case=${scenario.case} unchanged=true no-submission=true feedback=${observed.assignmentProblem}")
+                    println("ASSIGNMENT PASS route=${scenario.route} case=${scenario.case} unchanged=true no-submission=true feedback=${observed.feedbackText}")
                     stopped=true;timer.stop();close()
                 }
                 "await-outcome", "await-reload", "verify-reload" -> if (observed.ready &&

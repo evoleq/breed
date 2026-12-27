@@ -69,7 +69,7 @@ internal fun assignmentTransition(state: GraphPositionState, action: GraphPositi
 internal fun assignmentFlow() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Assign> { state, action ->
         if (state.assignmentConfirmation != null) Evolve(state)
-        else assignmentTransition(state, action).let { transition ->
+        else assignmentTransition(state.copy(dropProblem=null), action).let { transition ->
             val command=transition.command
             if (command == null) Evolve(transition.state) else Evolve(transition.state, command)
         }
@@ -77,7 +77,7 @@ internal fun assignmentFlow() = Flow<GraphPositionState, GraphPositionAction, Gr
     on<GraphPositionAction.ConfirmAssignment> { state, action ->
         val request = state.assignmentConfirmation
         if (request?.requestId != action.requestId) Evolve(state)
-        else assignmentTransition(state, request, confirmed = true).let { transition ->
+        else assignmentTransition(state.copy(dropProblem=null), request, confirmed = true).let { transition ->
             val command=transition.command
             if (command == null) Evolve(transition.state) else Evolve(transition.state, command)
         }

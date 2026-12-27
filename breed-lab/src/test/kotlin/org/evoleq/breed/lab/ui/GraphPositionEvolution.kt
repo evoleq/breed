@@ -59,7 +59,7 @@ private fun LayoutPoint.finite() = x.isFinite() && y.isFinite()
 
 private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Install> { state, action ->
-        if (state.pendingAssignment != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         require(action.positions.values.all { it.finite() })
         require(action.memberships.keys.all { it in action.positions })
         require(action.groupBounds.values.all { it.finiteGeometry() })
@@ -68,22 +68,22 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
             groupBounds=action.groupBounds.toMap(),groupTitles=action.groupTitles.toMap(), assignmentReady=true))
     }
     on<GraphPositionAction.Translate> { state, action ->
-        if (state.pendingAssignment != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val translated = action.origins.mapValues { (_, p) -> LayoutPoint(p.x+action.delta.x,p.y+action.delta.y) }
         val boundaries=action.groupOrigins.mapValues { (_,b) -> b.copy(x=b.x+action.delta.x,y=b.y+action.delta.y) }
         Evolve(if (translated.isNotEmpty() && translated.keys.all { it in state.positions } &&
             translated.values.all { it.finite() } && boundaries.keys.all { it in state.groupBounds } &&
             boundaries.values.all { it.finiteGeometry() }) state.copy(
-                positions=state.positions+translated,groupBounds=state.groupBounds+boundaries,dropProblem=null) else state)
+                positions=state.positions+translated,groupBounds=state.groupBounds+boundaries,dropProblem=null,assignmentProblem=null) else state)
     }
     on<GraphPositionAction.Move> { state, action ->
-        if (state.pendingAssignment != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val origin = state.positions[action.id]
         val destination = origin?.let { LayoutPoint(it.x + action.delta.x, it.y + action.delta.y) }
-        Evolve(if (destination?.finite() == true) state.copy(positions = state.positions + (action.id to destination)) else state)
+        Evolve(if (destination?.finite() == true) state.copy(positions = state.positions + (action.id to destination), dropProblem=null, assignmentProblem=null) else state)
     }
     on<GraphPositionAction.Cancel> { state, action ->
-        if (state.pendingAssignment != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         Evolve(if (action.id in state.positions && action.origin.finite())
             state.copy(positions = state.positions + (action.id to action.origin)) else state)
     }
@@ -91,29 +91,29 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
 
 private fun positionPersistence() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.DropSet> { state, action ->
-        if (state.pendingAssignment != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         if (action.ids.isEmpty() || action.ids.any { it !in state.positions }) Evolve(state)
-        else Evolve(state, GraphPositionCommand.PersistNodes(
+        else Evolve(state.copy(dropProblem=null,assignmentProblem=null), GraphPositionCommand.PersistNodes(
             if(state.groupBounds.isEmpty()) state.positions.filterKeys { it in action.ids } else state.positions,
             state.groupBounds))
     }
     on<GraphPositionAction.Drop> { state, action ->
-        if (state.pendingAssignment != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val point = state.positions[action.id]
         if (point == null) Evolve(state)
-        else Evolve(state, GraphPositionCommand.PersistNode(action.id, point))
+        else Evolve(state.copy(dropProblem=null,assignmentProblem=null), GraphPositionCommand.PersistNode(action.id, point))
     }
 }
 
 private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Detach> { state, action ->
-        if (state.pendingAssignment != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val point = state.positions[action.id]
         val membership = state.memberships[action.id]
         if (point == null || membership !is LayoutMembership.Group ||
             action.id in state.pendingDetaches || action.requestId.isBlank()) Evolve(state)
         else Evolve(
-            state.copy(pendingDetaches = state.pendingDetaches + (action.id to PendingDetach(action.requestId, membership)),dropProblem=null),
+            state.copy(pendingDetaches = state.pendingDetaches + (action.id to PendingDetach(action.requestId, membership)),dropProblem=null,assignmentProblem=null),
             GraphPositionCommand.PersistDetach(action.id, point, action.requestId,
                 if(state.groupBounds.isEmpty()) emptyMap() else state.positions,state.groupBounds),
         )
@@ -135,13 +135,13 @@ private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, 
 
 private fun constrainedNodeDrops() = Flow<GraphPositionState,GraphPositionAction,GraphPositionCommand> {
     on<GraphPositionAction.FinishNode> { state,action ->
-        if (state.pendingAssignment != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val point=state.positions[action.drag.id]
         if(point==null) Evolve(state)
         else {
             val problem=nodeDropProblem(action.drag,point)
-            if(problem==null) Evolve(state.copy(dropProblem=null),GraphPositionCommand.PersistNodes(state.positions,state.groupBounds))
-            else Evolve(state.copy(positions=state.positions+(action.drag.id to LayoutPoint(action.drag.origin.x,action.drag.origin.y)),dropProblem=problem))
+            if(problem==null) Evolve(state.copy(dropProblem=null,assignmentProblem=null),GraphPositionCommand.PersistNodes(state.positions,state.groupBounds))
+            else Evolve(state.copy(positions=state.positions+(action.drag.id to LayoutPoint(action.drag.origin.x,action.drag.origin.y)),dropProblem=problem,assignmentProblem=null))
         }
     }
 }
