@@ -144,7 +144,8 @@ changeReason=Small documentation change
 - Names must match exactly. An alias and a full model name are different entries.
 - The execution file named by `BREED_PILOT_EXECUTION_CONFIG` cannot set or change limits. Keep the mission file outside every workspace and writable only by the owner.
 - `status` shows the choice and the limit of both roles, or why they are refused. `status`, `stop` and the other commands that start no agent keep working in that case.
-- A role without a limit is not restricted. There is no approval above the limit yet. The owner has to change the mission file.
+- A role without a limit is not restricted.
+- To exceed a limit once, the owner runs `run-once-above-limit ROLE REVISION PROVIDER:MODEL:EFFORT REASON`, for example `run-once-above-limit implementor 4 claude:opus:high "Difficult migration"`. It starts exactly one turn, only if that role is next at that revision. The model must be listed. No approval is stored, so the next `run` uses the configured choice again. The command is not available with signed decisions. Like the other operator commands it must be out of reach for agents.
 - `role-settings.log` in `runtimeDirectory` records time, role, mission revision, old and new choice and `changeReason` when a turn starts with a different choice than the role's previous turn. If the log cannot be written, no agent starts and the turn waits for `release-for-retry`. It shows what Breed requested. A provider or a wrapper around its CLI can still use something else.
 
 The host supplies the saved CLI authentication. The implementation branch must already exist and be available for a worktree.

@@ -26,13 +26,13 @@ fun main(args: Array<String>) {
 private val roles = listOf("reviewer", "implementor")
 
 /** Only these commands can start an agent. All others also work while the agent settings are refused. */
-private val startingCommands = setOf("run", "run-read-only", "resume-due", "use-credits-once")
+private val startingCommands = setOf("run", "run-read-only", "resume-due", "use-credits-once", "run-once-above-limit")
 
 /** Local operator interface. The deploying project owns access to the config and mission directory. */
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|run-once-above-limit|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
     }
     val executionFile = hostEnvironment["BREED_PILOT_EXECUTION_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
     val config = PilotConfiguration.load(Path.of(args.first()), executionFile)
@@ -60,12 +60,22 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val workspaces by lazy {
         GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
     }
-    val agents = if (args[1] in startingCommands) roles.associateWith(config::agent) else emptyMap()
+    val configured = if (args[1] in startingCommands) roles.associateWith(config::agent) else emptyMap()
+    // ROLE REVISION PROVIDER:MODEL:EFFORT REASON
+    val exception = if (args[1] != "run-once-above-limit") null else {
+        expect(4)
+        require(authority == null) { "run-once-above-limit is not available with signed decisions" }
+        require(request[0] in roles) { "Expected reviewer or implementor" }
+        require(request[3].isNotBlank()) { "A reason is required" }
+        request[0] to config.exception(request[0], request[2])
+    }
+    val agents = configured + listOfNotNull(exception)
     val reviewerAgent by lazy { agents.getValue("reviewer") }
     val implementorAgent by lazy { agents.getValue("implementor") }
+    val reason = if (exception == null) config.optional("changeReason") else "one turn above the limit: ${request[3]}"
     // Called inside a claimed turn, so a request that lost the race leaves no record.
     fun record(role: String, revision: Long) = try {
-        recordChoice(config.runtimeDirectory, role, revision, agents.getValue(role), config.optional("changeReason"), clock.instant())
+        recordChoice(config.runtimeDirectory, role, revision, agents.getValue(role), reason, clock.instant())
     } catch (e: IOException) {
         throw ProcessFailed(detail = "No agent was started, role-settings.log failed: $e")
     }
@@ -133,6 +143,9 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         "wake-at" -> { expect(0); runner.status().quotaWait?.let { print(it.retryAt.toString()) } }
         "resume-due" -> { expect(0); runner.resumeDueQuota()?.let { print(it.render()) } }
         "use-credits-once" -> { expect(1); print(runner.resumeImplementationOnce(owner, request.single()).render()) }
+        "run-once-above-limit" -> {
+            print(runner.runOnce(owner, Role.valueOf(request[0].uppercase()), request[1].toLong()).render())
+        }
         "release-for-retry" -> {
             expect(1)
             check(runner.releaseForRetry(owner, request[0])) { "No matching dispatch eligible for retry" }

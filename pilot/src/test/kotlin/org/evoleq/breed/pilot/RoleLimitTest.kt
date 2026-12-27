@@ -80,7 +80,7 @@ fun main() {
         refused("is not listed", low, "claudeModels=haiku\nreviewerLimit=claude:opus:low")
         refused("is not listed", low, "claudeModels=haiku\nreviewerLimit=claude:low")
         refused("Expected provider:model:effort", low, "claudeModels=haiku\nreviewerLimit=claude:haiku")
-        refused("Unknown provider", low, "claudeModels=haiku\nreviewerLimit=other:haiku:low")
+        refused("Expected provider:model:effort", low, "claudeModels=haiku\nreviewerLimit=other:haiku:low")
         refused("Repeated provider", low, "claudeModels=haiku\nreviewerLimit=claude:haiku:low,claude:haiku:max")
         refused("Empty role setting: reviewerLimit", low, "reviewerLimit=")
         for (key in listOf("reviewerLimits", "implmentorLimit", "limit", "claudeModel")) {
