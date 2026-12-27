@@ -4,7 +4,7 @@ A small, provider-independent library for project-owned human–AI cooperation. 
 
 Contributors and agents must follow the [Breed CSA policy](docs/csa-policy.md) during planning, implementation and independent review.
 
-See the [interactive UI mission template](docs/interactive-ui-mission.md) for a reusable, owner-guided preview and refinement process.
+See the [interactive UI mission template](docs/interactive-ui-mission.md) for owner-guided refinement and [live Showcases from workflow tests](docs/interactive-ui-mission.md#workflow-tests-and-showcases).
 
 ## First vertical slice
 
