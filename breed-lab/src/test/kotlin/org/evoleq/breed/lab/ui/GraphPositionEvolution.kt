@@ -14,8 +14,16 @@ internal data class GraphPositionState(
     val groupTitles: Map<String,String> = emptyMap(),
     val pendingGroupCreation: PendingGroupCreation? = null,
     val groupCreationProblem: GroupCreationProblem? = null,
+    val assignmentReady: Boolean = false,
+    val assignmentRequests: Set<String> = emptySet(),
+    val pendingAssignment: PendingAssignment? = null,
+    val assignmentProblem: AssignmentProblem? = null,
 )
 internal sealed interface GraphPositionAction {
+    data class Assign(val node: String, val target: String, val requestId: String,
+        val expected: AssignmentContext) : GraphPositionAction
+    data class AssignmentWritten(val requestId: String) : GraphPositionAction
+    data class AssignmentFailed(val requestId: String) : GraphPositionAction
     data class Install(
         val positions: Map<String, LayoutPoint>,
         val memberships: Map<String, LayoutMembership> = emptyMap(),
@@ -36,6 +44,7 @@ internal sealed interface GraphPositionAction {
     data class DetachFailed(val id: String, val requestId: String) : GraphPositionAction
 }
 internal sealed interface GraphPositionCommand {
+    data class PersistAssignment(val assignment: PendingAssignment) : GraphPositionCommand
     data class PersistGroupCreation(val creation: PendingGroupCreation) : GraphPositionCommand
     data class PersistNodes(val positions: Map<String, LayoutPoint>, val groupBounds: Map<String, GraphBounds> = emptyMap()) : GraphPositionCommand
     data class PersistNode(val id: String, val point: LayoutPoint) : GraphPositionCommand
@@ -46,15 +55,17 @@ internal sealed interface GraphPositionCommand {
 private fun LayoutPoint.finite() = x.isFinite() && y.isFinite()
 
 private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
-    on<GraphPositionAction.Install> { _, action ->
+    on<GraphPositionAction.Install> { state, action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         require(action.positions.values.all { it.finite() })
         require(action.memberships.keys.all { it in action.positions })
         require(action.groupBounds.values.all { it.finiteGeometry() })
         require(action.groupTitles.all { (id,title) -> id.isNotBlank() && title.isNotBlank() && id in action.groupBounds })
         Evolve(GraphPositionState(action.positions.toMap(), action.memberships.toMap(),
-            groupBounds=action.groupBounds.toMap(),groupTitles=action.groupTitles.toMap()))
+            groupBounds=action.groupBounds.toMap(),groupTitles=action.groupTitles.toMap(), assignmentReady=true))
     }
     on<GraphPositionAction.Translate> { state, action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         val translated = action.origins.mapValues { (_, p) -> LayoutPoint(p.x+action.delta.x,p.y+action.delta.y) }
         val boundaries=action.groupOrigins.mapValues { (_,b) -> b.copy(x=b.x+action.delta.x,y=b.y+action.delta.y) }
         Evolve(if (translated.isNotEmpty() && translated.keys.all { it in state.positions } &&
@@ -63,11 +74,13 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
                 positions=state.positions+translated,groupBounds=state.groupBounds+boundaries,dropProblem=null) else state)
     }
     on<GraphPositionAction.Move> { state, action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         val origin = state.positions[action.id]
         val destination = origin?.let { LayoutPoint(it.x + action.delta.x, it.y + action.delta.y) }
         Evolve(if (destination?.finite() == true) state.copy(positions = state.positions + (action.id to destination)) else state)
     }
     on<GraphPositionAction.Cancel> { state, action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         Evolve(if (action.id in state.positions && action.origin.finite())
             state.copy(positions = state.positions + (action.id to action.origin)) else state)
     }
@@ -75,12 +88,14 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
 
 private fun positionPersistence() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.DropSet> { state, action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         if (action.ids.isEmpty() || action.ids.any { it !in state.positions }) Evolve(state)
         else Evolve(state, GraphPositionCommand.PersistNodes(
             if(state.groupBounds.isEmpty()) state.positions.filterKeys { it in action.ids } else state.positions,
             state.groupBounds))
     }
     on<GraphPositionAction.Drop> { state, action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         val point = state.positions[action.id]
         if (point == null) Evolve(state)
         else Evolve(state, GraphPositionCommand.PersistNode(action.id, point))
@@ -89,6 +104,7 @@ private fun positionPersistence() = Flow<GraphPositionState, GraphPositionAction
 
 private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Detach> { state, action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         val point = state.positions[action.id]
         val membership = state.memberships[action.id]
         if (point == null || membership !is LayoutMembership.Group ||
@@ -116,6 +132,7 @@ private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, 
 
 private fun constrainedNodeDrops() = Flow<GraphPositionState,GraphPositionAction,GraphPositionCommand> {
     on<GraphPositionAction.FinishNode> { state,action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         val point=state.positions[action.drag.id]
         if(point==null) Evolve(state)
         else {
@@ -133,5 +150,6 @@ internal fun graphPositionFlow() = Flow<GraphPositionState, GraphPositionAction,
     include(constrainedNodeDrops())
     include(membershipChanges())
     include(groupCreationFlow())
+    include(assignmentFlow())
     otherwise(IdTransition())
 }

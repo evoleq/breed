@@ -39,16 +39,27 @@ internal fun graphHostProofPath(directory: String?, layout: String?): Path {
 internal fun runGraphHostProof() {
     val path = graphHostProofPath(System.getenv("BREED_GRAPH_HOST_PROOF_DIR"), System.getenv("BREED_GRAPH_LAYOUT_PATH"))
     require(System.getenv("BREED_GRAPH_THEME") != "dark") { "First checkpoint requires light theme" }
+    val route = System.getenv("BREED_ASSIGNMENT_ROUTE")?.let { AssignmentRoute.valueOf(it) }
+    val manual = System.getenv("BREED_ASSIGNMENT_MANUAL") == "1"
+    require(!manual || route != null) { "Manual assignment requires route A or B" }
+    val pacing = System.getenv("BREED_ASSIGNMENT_PACING_MS")?.toLong()?.also { require(it in 0..30_000) } ?: 0L
     val positions = syntheticGeometry.keys.sorted().mapIndexed { index, id ->
         id to LayoutPoint(40f + index % 4 * 240f, 40f + index / 4 * 130f)
     }.toMap()
-    val fixture = encodeGraphLayout(GraphLayout("ui004-synthetic-process-v1", positions,
+    val fixture = encodeGraphLayout(if (route != null) assignmentFixture() else GraphLayout("ui004-synthetic-process-v1", positions,
         positions.keys.associateWith { LayoutMembership.Free }))
     Files.writeString(path, fixture, CREATE_NEW)
-    val proof = GraphHostProof(path, fixture)
+    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it) }, manual, pacing)
     try {
         graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), proof)
-        check(proof.passed) { "Graph host proof failed or was closed before PASS" }
+        if (!manual) {
+            check(proof.passed) { "Graph host proof failed or was closed before PASS" }
+            if (route != null) {
+                val reopened = GraphHostProof(path, fixture, AssignmentScenario(route), pacingMs = pacing, reload = true)
+                graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), reopened)
+                check(reopened.passed) { "Assignment reload verification failed" }
+            }
+        }
     } finally {
         // Never remove modified material or recursively delete caller-owned directories.
         if (Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.readString(path) == fixture) Files.delete(path)
@@ -57,6 +68,9 @@ internal fun runGraphHostProof() {
     }
 }
 
+internal data class AssignmentTrace(val requestId: String? = null, val intents: Int = 0,
+    val writes: Int = 0, val receiptId: String? = null, val saved: Boolean = false)
+
 internal data class GraphHostObservation(
     val ready: Boolean = false,
     val contextNode: String? = null,
@@ -64,6 +78,11 @@ internal data class GraphHostObservation(
     val graphHasFocus: Boolean = false,
     val bounds: Map<String, Rect> = emptyMap(),
     val expectedOwnerBounds: Rect? = null,
+    val contextGroup: String? = null,
+    val expectedTargets: Map<String, Rect> = emptyMap(),
+    val acceptedLayout: GraphLayout? = null,
+    val groupCounts: Map<String, Int> = emptyMap(),
+    val assignmentTrace: AssignmentTrace = AssignmentTrace(),
 )
 
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
@@ -78,7 +97,9 @@ internal fun currentMeasuredOwnerBounds(observation: GraphHostObservation): Rect
 }
 
 /** Read-only rendering observations; this object cannot dispatch graph actions or write layout. */
-internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: String) {
+internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: String,
+    val scenario: AssignmentScenario? = null, val manual: Boolean = false,
+    val pacingMs: Long = 0, val reload: Boolean = false) {
     private val measuredBounds = mutableStateMapOf<String, Rect>()
     private val coordinates = mutableMapOf<String, LayoutCoordinates>()
     var graphHasFocus by mutableStateOf(false)
@@ -91,10 +112,12 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
         private set
 
     @Composable
-    fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null) {
+    fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null,
+        contextGroup: String? = null, expectedTargets: Map<String, Rect> = emptyMap(),
+        acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace()) {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace)
         SideEffect { observation = captured }
     }
 
@@ -108,9 +131,21 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
         }
     }
 
+    fun markPassed() { passed = true }
+
+    fun sampleCoordinates() {
+        observation = observation.copy(bounds = coordinates.filterValues { it.isAttached }
+            .mapValues { (_, coordinate) -> coordinate.boundsInWindow() })
+    }
+
     /** One bounded trajectory: ready → real secondary click → actual popup → real Details click → render. */
     fun start(window: Window, close: () -> Unit): () -> Unit {
         check(SwingUtilities.isEventDispatchThread())
+        if (manual) {
+            println("ASSIGNMENT MANUAL route=${scenario?.route} fixture=$layoutPath; no automatic input or verification")
+            return {}
+        }
+        if (scenario != null) return startAssignmentWorkflow(this, window, close)
         val deadline = System.nanoTime() + 15_000_000_000L
         var step = "await-ready"
         var stopped = false
@@ -167,7 +202,7 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
 }
 
 /** Local dispatch only: no Robot, OS pointer, global listener, or application handler invocation. */
-private fun pointerClick(window: Window, bounds: Rect, button: Int) {
+internal fun pointerClick(window: Window, bounds: Rect, button: Int) {
     check(SwingUtilities.isEventDispatchThread() && window.isDisplayable && window.isFocused)
     val point = java.awt.Point(bounds.center.x.roundToInt(), bounds.center.y.roundToInt())
     val target: Component = requireNotNull(SwingUtilities.getDeepestComponentAt(window as Container, point.x, point.y))

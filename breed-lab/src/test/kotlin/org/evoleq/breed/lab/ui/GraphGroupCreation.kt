@@ -13,6 +13,7 @@ internal fun nextGroupName(titles: Collection<String>): String =
 
 internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,GraphPositionCommand> {
     on<GraphPositionAction.CreateGroup> { state,action ->
+        if (state.pendingAssignment != null) return@on Evolve(state)
         val problem=when {
             state.pendingGroupCreation!=null -> GroupCreationProblem.BUSY
             action.nodeIds.isEmpty() -> GroupCreationProblem.EMPTY_SELECTION
