@@ -11,6 +11,20 @@ class CreateGraphGroupTest {
     )
     private val flow=graphPositionFlow()
     private fun request()=GraphPositionAction.CreateGroup("new"," Architektur ",setOf("a","b"),"r")
+    @Test fun singletonCreationPreservesGeometryAndOldFrameUntilMatchingReceipt() {
+        for (node in listOf("a","b")) {
+            val result=flow.evolve(initial,request().copy(nodeIds=setOf(node)))
+            assertEquals(initial.memberships,result.state.memberships)
+            assertEquals(initial.positions,result.state.positions)
+            assertEquals(setOf(node),(result.commands.single() as GraphPositionCommand.PersistGroupCreation).creation.nodeIds)
+            val done=flow.evolve(result.state,GraphPositionAction.GroupCreationWritten("r")).state
+            assertEquals(initial.positions,done.positions)
+            assertEquals(initial.groupBounds.getValue("roles"),done.groupBounds["roles"])
+            assertEquals(initial.memberships-node,done.memberships-node)
+            assertEquals(LayoutMembership.Group("new"),done.memberships[node])
+        }
+    }
+
     @Test fun creationCommitsOnlyAfterAtomicWriteWithoutMovingNodesOrTakingUnselectedMembers() {
         val pending=flow.evolve(initial,request())
         assertEquals(initial.memberships,pending.state.memberships)

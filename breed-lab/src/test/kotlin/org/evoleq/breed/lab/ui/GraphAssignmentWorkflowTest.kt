@@ -8,9 +8,41 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GraphAssignmentWorkflowTest {
+    @Test fun creationUsesFreeFixtureAndActualNewGroupChoice() {
+        for (case in listOf(AssignmentCase.CREATE, AssignmentCase.CREATE_CANCEL)) {
+            assertEquals(case, assignmentCase(case.name))
+            assertEquals(assignmentFixture(), assignmentFixture(case))
+            assertEquals("choice:group:new", AssignmentScenario(AssignmentRoute.A, case).choiceId)
+        }
+        val initial=assignmentFixture()
+        val scenario=AssignmentScenario(AssignmentRoute.A, AssignmentCase.CREATE)
+        assertFailsWith<IllegalStateException> { verifyAssignment(initial,scenario) }
+        val point=initial.positions.getValue("owner")
+        val bounds=GraphBounds(point.x-24f,point.y-52f,228f,142f)
+        val created=initial.copy(memberships=initial.memberships+("owner" to LayoutMembership.Group("fresh")),
+            groupBounds=initial.groupBounds+("fresh" to bounds),groupTitles=mapOf("fresh" to "Gruppe 1"))
+        verifyAssignment(created,scenario)
+        verifyAssignment(initial,AssignmentScenario(AssignmentRoute.A,AssignmentCase.CREATE_CANCEL))
+        assertFailsWith<IllegalStateException> { verifyAssignment(created.copy(positions=created.positions+
+            ("owner" to LayoutPoint(0f,0f))),scenario) }
+    }
+
+    @Test fun creationEditorRequiresNameIntentAndSeparateButtonsInsidePopup() {
+        val bounds=mapOf("editor:create" to Rect(20f,20f,470f,300f),
+            "editor:name" to Rect(30f,40f,460f,80f),"editor:intent" to Rect(30f,90f,460f,150f),
+            "editor:accept" to Rect(30f,160f,190f,200f),"editor:cancel" to Rect(30f,210f,190f,250f))
+        assertTrue(creationEditorVisible(GraphHostObservation(bounds=bounds)))
+        bounds.keys.forEach { missing -> assertTrue(!creationEditorVisible(GraphHostObservation(bounds=bounds-missing))) }
+        assertTrue(!creationEditorVisible(GraphHostObservation(bounds=bounds+
+            ("editor:cancel" to bounds.getValue("editor:accept")))))
+        assertEquals("Mission Owner: Rollen & Human Gates → neue Gruppe",nodeCreationIntent("Mission Owner","ROLES",
+            mapOf("ROLES" to "Rollen & Human Gates")))
+        assertEquals("Mission Owner: Ohne Gruppe → neue Gruppe",nodeCreationIntent("Mission Owner",null,emptyMap()))
+    }
+
     @Test fun transferCasesShareGroupedFixtureAndKeepFreeDefault() {
         assertEquals(AssignmentCase.FREE, assignmentCase(null))
-        AssignmentCase.entries.filter { it != AssignmentCase.FREE }.forEach { case ->
+        listOf(AssignmentCase.MOVE, AssignmentCase.CANCEL, AssignmentCase.FULL).forEach { case ->
             val fixture=assignmentFixture(case)
             assertEquals(LayoutPoint(248f,272f),fixture.positions["owner"])
             assertEquals(LayoutMembership.Group("ROLES"),fixture.memberships["owner"])

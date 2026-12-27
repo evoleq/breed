@@ -49,3 +49,9 @@ internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,G
             state.copy(pendingGroupCreation=null,groupCreationProblem=GroupCreationProblem.STORAGE_FAILURE) else state)
     }
 }
+
+/** Presentation only; CreateGroup remains the decision and effect boundary. */
+internal fun nodeCreationIntent(nodeTitle: String, source: String?, names: Map<String,String>): String {
+    val sourceName=source?.let { id -> assignmentMenuChoices(names.toList()).firstOrNull { it.id==id }?.label ?: id } ?: "Ohne Gruppe"
+    return "$nodeTitle: $sourceName → neue Gruppe"
+}

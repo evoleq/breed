@@ -7,7 +7,7 @@ import java.nio.file.Files
 import javax.swing.Timer
 
 internal enum class AssignmentRoute { A, B }
-internal enum class AssignmentCase { FREE, MOVE, CANCEL, FULL }
+internal enum class AssignmentCase { FREE, MOVE, CANCEL, FULL, CREATE, CREATE_CANCEL }
 internal fun assignmentCase(value: String?) = value?.let { AssignmentCase.valueOf(it) } ?: AssignmentCase.FREE
 
 /** One owner-approved comparison; direction changes input only, never fixture or outcome. */
@@ -18,9 +18,10 @@ internal data class AssignmentScenario(
     val target: String = "SERVICES",
     val expectedPoint: LayoutPoint = LayoutPoint(644f, 52f),
 ) {
+    val createsGroup get() = case == AssignmentCase.CREATE || case == AssignmentCase.CREATE_CANCEL
     val entryId get() = if (route == AssignmentRoute.A) "node:$node" else "group:$target"
     val actionId get() = if (route == AssignmentRoute.A) "action:assign-group" else "action:add-node"
-    val choiceId get() = if (route == AssignmentRoute.A) "choice:group:$target" else "choice:node:$node"
+    val choiceId get() = if (createsGroup) "choice:group:new" else if (route == AssignmentRoute.A) "choice:group:$target" else "choice:node:$node"
 }
 
 /** Fully pinned schema 4. SERVICES has a 180x66 slot at (644,52), below its header. */
@@ -40,7 +41,7 @@ internal fun assignmentFixture(case: AssignmentCase = AssignmentCase.FREE): Grap
         mapOf("ROLES" to GraphBounds(0f, 0f, 600f, 400f),
             "SERVICES" to GraphBounds(620f, 0f, 600f, 400f),
             "RESOURCES" to GraphBounds(0f, 560f, 620f, 220f)))
-    if (case == AssignmentCase.FREE) return free
+    if (case in listOf(AssignmentCase.FREE,AssignmentCase.CREATE,AssignmentCase.CREATE_CANCEL)) return free
     val grouped = free.copy(positions=free.positions+("owner" to LayoutPoint(248f,272f)),
         memberships=free.memberships+("owner" to LayoutMembership.Group("ROLES")))
     return if (case != AssignmentCase.FULL) grouped else grouped.copy(
@@ -51,7 +52,16 @@ internal fun assignmentFixture(case: AssignmentCase = AssignmentCase.FREE): Grap
 /** Verification reads accepted host state AND independently decoded durable JSON. No action dispatch. */
 internal fun verifyAssignment(layout: GraphLayout, scenario: AssignmentScenario) {
     val initial = assignmentFixture(scenario.case)
-    val expected = if (scenario.case in listOf(AssignmentCase.CANCEL, AssignmentCase.FULL)) initial else initial.copy(
+    if(scenario.case == AssignmentCase.CREATE) {
+        val id=(layout.memberships[scenario.node] as? LayoutMembership.Group)?.id
+        check(id!=null && id !in initial.groupBounds && layout.groupTitles[id]==nextGroupName(initial.groupTitles.values))
+        val region=graphGroupRegions(listOf(LayoutGroupSpec(id,layout.groupTitles.getValue(id),listOf(scenario.node))),initial.positions).single()
+        check(layout==initial.copy(memberships=initial.memberships+(scenario.node to LayoutMembership.Group(id)),
+            groupBounds=initial.groupBounds+(id to GraphBounds(region.x,region.y,region.width,region.height)),
+            groupTitles=initial.groupTitles+(id to layout.groupTitles.getValue(id)))) { "Creation changed unrelated layout: $layout" }
+        return
+    }
+    val expected = if (scenario.case in listOf(AssignmentCase.CANCEL, AssignmentCase.FULL,AssignmentCase.CREATE_CANCEL)) initial else initial.copy(
         positions = initial.positions + (scenario.node to scenario.expectedPoint),
         memberships = initial.memberships + (scenario.node to LayoutMembership.Group(scenario.target)))
     check(layout == expected) {
@@ -114,6 +124,16 @@ internal fun assignmentConfirmationVisible(observed: GraphHostObservation): Bool
         it.right<=popup.right && it.top>=popup.top && it.bottom<=popup.bottom } && !accept.overlaps(cancel)
 }
 
+/** Editor observations include the actual input, source/intent and both rendered buttons. */
+internal fun creationEditorVisible(observed: GraphHostObservation): Boolean {
+    val popup=observed.bounds["editor:create"] ?: return false
+    val controls=listOf("editor:name","editor:intent","editor:accept","editor:cancel").map {
+        observed.bounds[it] ?: return false
+    }
+    return controls.all { it.width>1f && it.height>1f && it.left>=popup.left && it.right<=popup.right &&
+        it.top>=popup.top && it.bottom<=popup.bottom } && !controls[2].overlaps(controls[3])
+}
+
 private fun verifyNoSubmission(observed: GraphHostObservation, proof: GraphHostProof, scenario: AssignmentScenario) {
     check(observed.assignmentTrace == AssignmentTrace())
     check(observed.acceptedLayout == assignmentFixture(scenario.case))
@@ -147,13 +167,17 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
         check(observed.expectedTargets.keys.all { currentMeasuredTarget(observed, it) != null }) {
             "World geometry differs from current transform: $observed"
         }
-        verifyAssignment(requireNotNull(observed.acceptedLayout), scenario)
-        verifyAssignment(decodeGraphLayout(Files.readString(proof.layoutPath), assignmentFixture(scenario.case).viewId), scenario)
+        val accepted=requireNotNull(observed.acceptedLayout)
+        val durable=decodeGraphLayout(Files.readString(proof.layoutPath), assignmentFixture(scenario.case).viewId)
+        verifyAssignment(accepted, scenario)
+        verifyAssignment(durable, scenario)
+        check(accepted==durable) { "Accepted and durable creation/assignment differ" }
         val node = requireNotNull(currentMeasuredTarget(observed, "node:${scenario.node}"))
-        val group = requireNotNull(currentMeasuredTarget(observed, "group:${scenario.target}"))
+        val target=if(scenario.createsGroup) (observed.acceptedLayout?.memberships?.get(scenario.node) as? LayoutMembership.Group)?.id else scenario.target
+        val group = requireNotNull(currentMeasuredTarget(observed, "group:$target"))
         check(node.left >= group.left && node.right <= group.right && node.top >= group.top && node.bottom <= group.bottom)
         check("free:${scenario.node}" !in observed.bounds)
-        check(observed.groupCounts[scenario.target] == 4)
+        check(observed.groupCounts[target] == if(scenario.createsGroup) 1 else 4)
         check(observed.contextNode == null && observed.contextGroup == null)
         check(observed.graphHasFocus && window.isFocused)
     }
@@ -161,6 +185,8 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
         try {
             proof.sampleCoordinates()
             val observed = proof.observation
+            val outcomeTarget=if(scenario.createsGroup)
+                (observed.acceptedLayout?.memberships?.get(scenario.node) as? LayoutMembership.Group)?.id else scenario.target
             check(System.nanoTime() < deadline) {
                 "step=$step expected=${scenario.actionId}/${scenario.choiceId} observed=$observed fixture=${proof.layoutPath}"
             }
@@ -187,7 +213,7 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
                 "await-choices" -> if (assignmentMenuVisible(observed, scenario)) {
                     // Collapse and reopen via the real retained parent. A stale transient measurement
                     // cannot satisfy this full trajectory; no submission occurs during either toggle.
-                    if (scenario.case == AssignmentCase.FREE) {
+                    if (scenario.case == AssignmentCase.FREE || scenario.createsGroup) {
                         pointerClick(window, observed.bounds.getValue(scenario.actionId), MouseEvent.BUTTON1)
                         advance("await-collapsed")
                     } else advance("choose-item")
@@ -203,8 +229,19 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
                 "choose-item" -> observed.bounds[scenario.choiceId]?.let {
                     check(assignmentMenuVisible(observed, scenario))
                     pointerClick(window, it, MouseEvent.BUTTON1)
-                    advance(if (scenario.case in listOf(AssignmentCase.MOVE, AssignmentCase.CANCEL)) "await-confirmation"
+                    advance(if(scenario.createsGroup) "await-editor" else if (scenario.case in listOf(AssignmentCase.MOVE, AssignmentCase.CANCEL)) "await-confirmation"
                         else if (scenario.case == AssignmentCase.FULL) "await-no-room" else "await-outcome")
+                }
+                "await-editor" -> if(creationEditorVisible(observed)) {
+                    verifyNoSubmission(observed,proof,scenario)
+                    check(observed.creationName==nextGroupName(assignmentFixture(scenario.case).groupTitles.values))
+                    check(observed.creationIntent=="Mission Owner: Ohne Gruppe → neue Gruppe")
+                    advance("choose-editor")
+                }
+                "choose-editor" -> if(creationEditorVisible(observed)) {
+                    pointerClick(window,observed.bounds.getValue(if(scenario.case==AssignmentCase.CREATE_CANCEL)
+                        "editor:cancel" else "editor:accept"),MouseEvent.BUTTON1)
+                    advance(if(scenario.case==AssignmentCase.CREATE_CANCEL) "await-cancelled" else "await-outcome")
                 }
                 "await-confirmation" -> if (observed.confirmation != null && assignmentConfirmationVisible(observed)) {
                     check(observed.confirmation.node == scenario.node && observed.confirmation.target == scenario.target)
@@ -241,8 +278,12 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
                     println("ASSIGNMENT PASS route=${scenario.route} case=${scenario.case} unchanged=true no-submission=true feedback=${observed.assignmentProblem}")
                     stopped=true;timer.stop();close()
                 }
-                "await-outcome", "await-reload", "verify-reload" -> if (observed.ready && observed.acceptedLayout?.memberships?.get(scenario.node) == LayoutMembership.Group(scenario.target) &&
-                    currentMeasuredTarget(observed, "node:${scenario.node}") != null && currentMeasuredTarget(observed, "group:${scenario.target}") != null && observed.graphHasFocus && window.isFocused &&
+                "await-outcome", "await-reload", "verify-reload" -> if (observed.ready &&
+                    (if(scenario.createsGroup) (observed.acceptedLayout?.memberships?.get(scenario.node) as? LayoutMembership.Group)?.id?.let { it !in assignmentFixture(scenario.case).groupBounds } == true
+                        else observed.acceptedLayout?.memberships?.get(scenario.node) == LayoutMembership.Group(scenario.target)) &&
+                    currentMeasuredTarget(observed, "node:${scenario.node}") != null &&
+                    currentMeasuredTarget(observed,"group:$outcomeTarget") != null &&
+                    observed.expectedTargets.keys.all { currentMeasuredTarget(observed,it) != null } && observed.graphHasFocus && window.isFocused &&
                     "free:${scenario.node}" !in observed.bounds && observed.contextNode == null && observed.contextGroup == null) {
                     if (step == "await-reload") advance("verify-reload")
                     else {
@@ -257,7 +298,7 @@ internal fun startAssignmentWorkflow(proof: GraphHostProof, window: Window, clos
             }
         } catch (failure: Exception) {
             if (step in listOf("await-ready", "await-popup", "choose-action", "await-choices",
-                    "await-collapsed", "await-reopened-choices", "choose-item")) {
+                    "await-collapsed", "await-reopened-choices", "choose-item", "await-editor", "choose-editor")) {
                 println("ASSIGNMENT pre-submit unchanged=${Files.readString(proof.layoutPath) == encodeGraphLayout(assignmentFixture(scenario.case))} " +
                     "no-write-lock=${Files.notExists(proof.layoutPath.resolveSibling("layout.json.lock"))}")
             }

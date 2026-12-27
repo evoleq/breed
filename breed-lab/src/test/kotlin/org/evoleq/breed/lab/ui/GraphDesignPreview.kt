@@ -179,9 +179,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 is GraphPositionCommand.PersistGroupCreation -> "Gruppe wird gespeichert …"
             }
             val queued = pendingDrops.trySend(command).isSuccess
-            if (command is GraphPositionCommand.PersistAssignment) {
-                assignmentTrace = assignmentTrace.copy(requestId=command.assignment.requestId, intents=assignmentTrace.intents+1)
+            val requestId=when(command) {
+                is GraphPositionCommand.PersistAssignment -> command.assignment.requestId
+                is GraphPositionCommand.PersistGroupCreation -> command.creation.requestId
+                else -> null
             }
+            if(requestId!=null) assignmentTrace=assignmentTrace.copy(requestId=requestId,intents=assignmentTrace.intents+1)
             if (!queued) {
                 graphPositions = positionFlow.evolve(graphPositions, when(command) {
                     is GraphPositionCommand.PersistAssignment -> GraphPositionAction.AssignmentFailed(command.assignment.requestId)
@@ -211,7 +214,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         }
         layoutReady = true
         for (command in pendingDrops) {
-            if (command is GraphPositionCommand.PersistAssignment) {
+            if (command is GraphPositionCommand.PersistAssignment || command is GraphPositionCommand.PersistGroupCreation) {
                 assignmentTrace = assignmentTrace.copy(writes=assignmentTrace.writes+1)
             }
             val result = withContext(Dispatchers.IO) {
@@ -241,6 +244,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 })
             }
             if(command is GraphPositionCommand.PersistGroupCreation) {
+                assignmentTrace=assignmentTrace.copy(receiptId=command.creation.requestId,saved=result==LayoutWrite.Saved)
                 dispatchPosition(when(result) {
                     LayoutWrite.Saved -> GraphPositionAction.GroupCreationWritten(command.creation.requestId)
                     is LayoutWrite.Failed -> GraphPositionAction.GroupCreationFailed(command.creation.requestId)
@@ -329,7 +333,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     androidx.compose.ui.geometry.Size(region.width*density*zoom,region.height*density*zoom))
             }, acceptedLayout = GraphLayout("ui004-synthetic-process-v1", graphPositions.positions,
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
-            groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText)
+            groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText,
+            creationName=groupName.takeIf { groupEditor },creationIntent=if(groupEditor) (context?.target as? GraphTarget.Node)?.let { target ->
+                nodeCreationIntent(preview.nodes.first { it.id==target.id }.title,
+                    (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,
+                    declaredGroups.associate { it.id to it.title }+graphPositions.groupTitles)
+            } else null)
         fun fitBounds(bounds: GraphBounds) {
             zoom=min(viewport.width/(bounds.width*density),viewport.height/(bounds.height*density)).coerceIn(.05f,1.3f)
             pan=Offset(-bounds.x*zoom*density,-bounds.y*zoom*density)
@@ -466,6 +475,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 if(id in graphPositions.groupTitles) {
                     select(GraphTarget.Group(id))
                     dismissContext()
+                    focusRequester.requestFocus()
                 }
                 awaitingGroupId=null
             }
@@ -708,7 +718,54 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                 (anchorBounds.top+menu.position.y).coerceIn(0,max(0,windowSize.height-popupContentSize.height)),
                             )
                         }, onDismissRequest={ dismissContext();focusRequester.requestFocus() },properties=PopupProperties(focusable=true)) {
-                            DraftContextPanes(assignmentChoices,
+                            @Composable fun GroupNameEditor(nodeIds: Set<String>, intent: String?, onCancel: () -> Unit) {
+                                Column(Modifier.fillMaxWidth().then(proof?.measured("editor:create") ?: Modifier)) {
+                                    val nameFocus=remember { FocusRequester() }
+                                    val pending=graphPositions.pendingGroupCreation!=null
+                                    val previousGroups=nodeIds.mapNotNull {
+                                        (graphPositions.memberships[it] as? LayoutMembership.Group)?.id
+                                    }.distinct().size
+                                    fun create() {
+                                        if(groupName.isNotBlank() && !pending && !closing) {
+                                            val id="group-"+java.util.UUID.randomUUID().toString()
+                                            awaitingGroupId=id
+                                            dispatchPosition(GraphPositionAction.CreateGroup(id,groupName,nodeIds,
+                                                java.util.UUID.randomUUID().toString()))
+                                        }
+                                    }
+                                    DraftText("Neue Gruppe",card.secondary,12,true,Modifier.padding(10.dp))
+                                    if (intent != null) DraftText(intent,card.text,12,true,
+                                        Modifier.padding(10.dp).then(proof?.measured("editor:intent") ?: Modifier))
+                                    DraftText("Name",card.secondary,12,modifier=Modifier.padding(horizontal=10.dp))
+                                    BasicTextField(groupName,{ groupName=it },Modifier.fillMaxWidth().padding(8.dp)
+                                        .then(proof?.measured("editor:name") ?: Modifier).focusRequester(nameFocus).semantics { contentDescription="Gruppenname" }
+                                        .onPreviewKeyEvent {
+                                            if(it.type==KeyEventType.KeyDown && it.key==Key.Enter) { create();true } else false
+                                        }.border(1.dp,card.border,RoundedCornerShape(6.dp)).padding(8.dp),
+                                        enabled=!pending,singleLine=true,textStyle=TextStyle(color=card.text,fontSize=14.sp))
+                                    LaunchedEffect(Unit) { nameFocus.requestFocus() }
+                                    DraftText("${nodeIds.size} Knoten · $previousGroups bisherige Gruppen",card.secondary,12,
+                                        modifier=Modifier.padding(horizontal=10.dp,vertical=4.dp))
+                                    if(previousGroups>0) DraftText("Ausgewählte Knoten wechseln in die neue Gruppe.",card.text,12,
+                                        modifier=Modifier.padding(horizontal=10.dp,vertical=4.dp))
+                                    val problem=graphPositions.groupCreationProblem
+                                    if(problem!=null) DraftText(when(problem) {
+                                        GroupCreationProblem.EMPTY_SELECTION -> "Keine Knoten ausgewählt."
+                                        GroupCreationProblem.UNKNOWN_NODE -> "Auswahl nicht mehr verfügbar."
+                                        GroupCreationProblem.INVALID_NAME -> "Bitte einen Namen eingeben."
+                                        GroupCreationProblem.ID_CONFLICT -> "Gruppe bereits vorhanden. Bitte erneut versuchen."
+                                        GroupCreationProblem.BUSY -> "Bitte laufende Speicherung abwarten."
+                                        GroupCreationProblem.STORAGE_FAILURE -> "Gruppe nicht gespeichert. Bitte erneut versuchen."
+                                    },errorInk,12,modifier=Modifier.padding(10.dp))
+                                    if(pending) DraftText("Wird gespeichert …",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                    else {
+                                        if(groupName.isNotBlank() && !closing) DraftAction("Hinzufügen",card.text,card.surface,proof?.measured("editor:accept") ?: Modifier) { create() }
+                                        else DraftText("Hinzufügen",card.secondary,14,modifier=Modifier.padding(12.dp))
+                                        DraftAction("Abbrechen",card.text,card.surface,proof?.measured("editor:cancel") ?: Modifier) { onCancel() }
+                                    }
+                                }
+                            }
+                            DraftContextPanes(assignmentChoices && !groupEditor,
                                 (viewport.width/density-16f).coerceAtLeast(1f).dp,
                                 (viewport.height/density-16f).coerceAtLeast(1f).dp,
                                 card.surface,card.border,proof?.measured("popup:context") ?: Modifier,
@@ -724,6 +781,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                                     Modifier.fillMaxWidth().then(proof?.measured("choice:group:${choice.id}") ?: Modifier)) {
                                                     submitAssignment(target.id,choice.id)
                                                 }
+                                            }
+                                            DraftAction("+ Neue Gruppe",card.text,card.surface,
+                                                Modifier.fillMaxWidth().then(proof?.measured("choice:group:new") ?: Modifier)) {
+                                                groupName=nextGroupName(graphPositions.groupTitles.values)
+                                                assignmentChoices=false
+                                                groupEditor=true
                                             }
                                             if(choices.isEmpty()) DraftText("Keine bestehende Gruppe verfügbar",card.secondary,13,modifier=Modifier.padding(12.dp))
                                         }
@@ -746,25 +809,33 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                 when(val target=menu.target) {
                                     is GraphTarget.Node -> {
                                         val node=preview.nodes.first { it.id==target.id }
-                                        DraftText(node.title,card.secondary,12,true,Modifier.padding(10.dp))
-                                        DraftAction("Details öffnen",card.text,card.surface, proof?.measured("action:details") ?: Modifier) {
-                                            selected=target.id;context=null;detail=true
-                                        }
-                                        if (layoutReady && !closing &&
-                                            graphPositions.pendingDetaches.isEmpty() && graphPositions.pendingGroupCreation==null && !assignmentBusy) {
-                                            DraftAction("Einer Gruppe zuordnen ${if(assignmentChoices) "▾" else "▸"}",card.text,
-                                                if(assignmentChoices) card.accentSurface else card.surface,
-                                                Modifier.fillMaxWidth().then(proof?.measured("action:assign-group") ?: Modifier)) {
-                                                if(!assignmentChoices) assignmentExpected=graphPositions.assignmentContext()
-                                                assignmentChoices=!assignmentChoices
+                                        if(groupEditor) {
+                                            val names=declaredGroups.associate { it.id to it.title }+graphPositions.groupTitles
+                                            GroupNameEditor(setOf(target.id),nodeCreationIntent(node.title,
+                                                (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,names)) {
+                                                dismissContext();focusRequester.requestFocus()
                                             }
-                                        }
-                                        when {
-                                            target.id in graphPositions.pendingDetaches -> DraftText("Wird gelöst …",card.secondary,13,modifier=Modifier.padding(12.dp))
-                                            graphPositions.memberships[target.id]==LayoutMembership.Free -> DraftText("Ohne Gruppe",card.secondary,13,modifier=Modifier.padding(12.dp))
-                                            layoutReady && !closing -> DraftAction("Aus Gruppe lösen",card.text,card.surface) {
-                                                context=null
-                                                dispatchPosition(GraphPositionAction.Detach(target.id,java.util.UUID.randomUUID().toString()))
+                                        } else {
+                                            DraftText(node.title,card.secondary,12,true,Modifier.padding(10.dp))
+                                            DraftAction("Details öffnen",card.text,card.surface, proof?.measured("action:details") ?: Modifier) {
+                                                selected=target.id;context=null;detail=true
+                                            }
+                                            if (layoutReady && !closing &&
+                                                graphPositions.pendingDetaches.isEmpty() && graphPositions.pendingGroupCreation==null && !assignmentBusy) {
+                                                DraftAction("Einer Gruppe zuordnen ${if(assignmentChoices) "▾" else "▸"}",card.text,
+                                                    if(assignmentChoices) card.accentSurface else card.surface,
+                                                    Modifier.fillMaxWidth().then(proof?.measured("action:assign-group") ?: Modifier)) {
+                                                    if(!assignmentChoices) assignmentExpected=graphPositions.assignmentContext()
+                                                    assignmentChoices=!assignmentChoices
+                                                }
+                                            }
+                                            when {
+                                                target.id in graphPositions.pendingDetaches -> DraftText("Wird gelöst …",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                                graphPositions.memberships[target.id]==LayoutMembership.Free -> DraftText("Ohne Gruppe",card.secondary,13,modifier=Modifier.padding(12.dp))
+                                                layoutReady && !closing -> DraftAction("Aus Gruppe lösen",card.text,card.surface) {
+                                                    context=null
+                                                    dispatchPosition(GraphPositionAction.Detach(target.id,java.util.UUID.randomUUID().toString()))
+                                                }
                                             }
                                         }
                                     }
@@ -799,47 +870,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         val selection=areaSelection as? AreaSelection.Ready
                                         if(selection!=null) {
                                             if(groupEditor) {
-                                                val nameFocus=remember { FocusRequester() }
-                                                val pending=graphPositions.pendingGroupCreation!=null
-                                                val previousGroups=selection.nodeIds.mapNotNull {
-                                                    (graphPositions.memberships[it] as? LayoutMembership.Group)?.id
-                                                }.distinct().size
-                                                fun create() {
-                                                    if(groupName.isNotBlank() && !pending && !closing) {
-                                                        val id="group-"+java.util.UUID.randomUUID().toString()
-                                                        awaitingGroupId=id
-                                                        dispatchPosition(GraphPositionAction.CreateGroup(id,groupName,selection.nodeIds,
-                                                            java.util.UUID.randomUUID().toString()))
-                                                    }
-                                                }
-                                                DraftText("Neue Gruppe",card.secondary,12,true,Modifier.padding(10.dp))
-                                                DraftText("Name",card.secondary,12,modifier=Modifier.padding(horizontal=10.dp))
-                                                BasicTextField(groupName,{ groupName=it },Modifier.fillMaxWidth().padding(8.dp)
-                                                    .focusRequester(nameFocus).semantics { contentDescription="Gruppenname" }
-                                                    .onPreviewKeyEvent {
-                                                        if(it.type==KeyEventType.KeyDown && it.key==Key.Enter) { create();true } else false
-                                                    }.border(1.dp,card.border,RoundedCornerShape(6.dp)).padding(8.dp),
-                                                    enabled=!pending,singleLine=true,textStyle=TextStyle(color=card.text,fontSize=14.sp))
-                                                LaunchedEffect(Unit) { nameFocus.requestFocus() }
-                                                DraftText("${selection.nodeIds.size} Knoten · $previousGroups bisherige Gruppen",card.secondary,12,
-                                                    modifier=Modifier.padding(horizontal=10.dp,vertical=4.dp))
-                                                if(previousGroups>0) DraftText("Ausgewählte Knoten wechseln in die neue Gruppe.",card.text,12,
-                                                    modifier=Modifier.padding(horizontal=10.dp,vertical=4.dp))
-                                                val problem=graphPositions.groupCreationProblem
-                                                if(problem!=null) DraftText(when(problem) {
-                                                    GroupCreationProblem.EMPTY_SELECTION -> "Keine Knoten ausgewählt."
-                                                    GroupCreationProblem.UNKNOWN_NODE -> "Auswahl nicht mehr verfügbar."
-                                                    GroupCreationProblem.INVALID_NAME -> "Bitte einen Namen eingeben."
-                                                    GroupCreationProblem.ID_CONFLICT -> "Gruppe bereits vorhanden. Bitte erneut versuchen."
-                                                    GroupCreationProblem.BUSY -> "Bitte laufende Speicherung abwarten."
-                                                    GroupCreationProblem.STORAGE_FAILURE -> "Gruppe nicht gespeichert. Bitte erneut versuchen."
-                                                },errorInk,12,modifier=Modifier.padding(10.dp))
-                                                if(pending) DraftText("Wird gespeichert …",card.secondary,13,modifier=Modifier.padding(12.dp))
-                                                else {
-                                                    if(groupName.isNotBlank() && !closing) DraftAction("Hinzufügen",card.text,card.surface) { create() }
-                                                    else DraftText("Hinzufügen",card.secondary,14,modifier=Modifier.padding(12.dp))
-                                                    DraftAction("Abbrechen",card.text,card.surface) { groupEditor=false }
-                                                }
+                                                GroupNameEditor(selection.nodeIds,null) { groupEditor=false }
                                             } else {
                                                 DraftText("Auswahl · ${selection.nodeIds.size} Knoten",card.secondary,12,true,Modifier.padding(10.dp))
                                                 if(selection.nodeIds.isNotEmpty()) DraftAction("Gruppe hinzufügen",card.text,card.surface) {

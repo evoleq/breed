@@ -49,6 +49,7 @@ internal fun runGraphHostProof() {
     val route = System.getenv("BREED_ASSIGNMENT_ROUTE")?.let { AssignmentRoute.valueOf(it) }
     val case = assignmentCase(System.getenv("BREED_ASSIGNMENT_CASE"))
     require(case == AssignmentCase.FREE || route != null) { "Transfer case requires route A or B" }
+    require(case !in listOf(AssignmentCase.CREATE,AssignmentCase.CREATE_CANCEL) || route==AssignmentRoute.A) { "Creation case requires route A" }
     val manual = System.getenv("BREED_ASSIGNMENT_MANUAL") == "1"
     require(!manual || route != null) { "Manual assignment requires route A or B" }
     val pacing = System.getenv("BREED_ASSIGNMENT_PACING_MS")?.toLong()?.also { require(it in 0..30_000) } ?: 0L
@@ -64,7 +65,7 @@ internal fun runGraphHostProof() {
         graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), proof)
         if (!manual) {
             check(proof.passed) { "Graph host proof failed or was closed before PASS" }
-            if (route != null && case in listOf(AssignmentCase.FREE, AssignmentCase.MOVE)) {
+            if (route != null && case in listOf(AssignmentCase.FREE, AssignmentCase.MOVE, AssignmentCase.CREATE)) {
                 val reopened = GraphHostProof(path, fixture, AssignmentScenario(route,case=case), pacingMs = pacing, reload = true, widthDp = widthDp)
                 graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), reopened)
                 check(reopened.passed) { "Assignment reload verification failed" }
@@ -97,6 +98,8 @@ internal data class GraphHostObservation(
     val confirmation: GraphPositionAction.Assign? = null,
     val assignmentProblem: AssignmentProblem? = null,
     val confirmationText: String? = null,
+    val creationName: String? = null,
+    val creationIntent: String? = null,
 )
 
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
@@ -129,10 +132,10 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null,
         contextGroup: String? = null, expectedTargets: Map<String, Rect> = emptyMap(),
         acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace(), density: Float = 1f,
-        confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null) {
+        confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null, creationName: String? = null, creationIntent: String? = null) {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent)
         SideEffect { observation = captured }
     }
 
