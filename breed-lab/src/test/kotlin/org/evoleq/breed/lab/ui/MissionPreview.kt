@@ -48,6 +48,12 @@ import org.evoleq.breed.lab.LocalMission
 import java.nio.file.Path
 
 fun main(args: Array<String>) {
+    if ("--graph-host-proof" in args) {
+        require(System.getenv("BREED_GRAPH_DESIGN") != null) { "Host proof requires BREED_GRAPH_DESIGN" }
+        require(args.toList() == listOf("--graph-host-proof")) { "Host proof accepts no other launch flags" }
+        runGraphHostProof()
+        return
+    }
     if (System.getenv("BREED_GRAPH_DESIGN") != null) {
         if ("--xvfb" in args) runXvfbPreview(false) else graphDesignPreview()
         return

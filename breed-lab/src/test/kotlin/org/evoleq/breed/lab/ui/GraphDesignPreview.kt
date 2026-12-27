@@ -87,8 +87,8 @@ private fun DraftText(value: String, color: Color, size: Int = 14, bold: Boolean
     BasicText(value,modifier,style=TextStyle(color=color,fontSize=size.sp,lineHeight=(size+4).sp,fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal))
 }
 @Composable
-private fun DraftAction(value: String, ink: Color, surface: Color, action: () -> Unit) {
-    DraftText(value,ink,14,true,Modifier.background(surface,RoundedCornerShape(8.dp)).clickable(role=Role.Button,onClick=action).padding(horizontal=14.dp,vertical=9.dp))
+private fun DraftAction(value: String, ink: Color, surface: Color, modifier: Modifier = Modifier, action: () -> Unit) {
+    DraftText(value,ink,14,true,modifier.background(surface,RoundedCornerShape(8.dp)).clickable(role=Role.Button,onClick=action).padding(horizontal=14.dp,vertical=9.dp))
 }
 private fun previewLayoutPath(): FilePath {
     val override = System.getenv("BREED_GRAPH_LAYOUT_PATH")?.takeIf { it.isNotBlank() }
@@ -103,7 +103,7 @@ internal fun graphDesignPreview() = graphDesignPreview(
 )
 
 /** Injectable observable synthetic facts; the default entry and layout schema remain unchanged. */
-internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
+internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHostProof? = null) = application(exitProcessOnExit = proof == null) {
     val publication by rememberPreviewPublication(source)
     val preview = publication.scene
     if (preview == null) {
@@ -132,7 +132,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
         preview.nodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) },
         declaredMemberships(declaredGroups),
     )) }
-    val layoutStore = remember { JsonGraphLayoutStore(previewLayoutPath(), "ui004-synthetic-process-v1") }
+    val layoutStore = remember { JsonGraphLayoutStore(proof?.layoutPath ?: previewLayoutPath(), "ui004-synthetic-process-v1") }
     val pendingDrops = remember { Channel<GraphPositionCommand>(Channel.UNLIMITED) }
     var layoutReady by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
@@ -235,11 +235,21 @@ internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
     },
         title="Breed Graph Design · Synthetic preview",
         state=rememberWindowState(size=DpSize(1320.dp,940.dp))) {
+        DisposableEffect(proof, window) {
+            val stop = proof?.start(window) { exitApplication() }
+            onDispose { stop?.invoke() }
+        }
         val positions = graphPositions.positions.mapValues { (_, point) -> Offset(point.x, point.y) }
         val groups = activeLayoutGroups(declaredGroups,graphPositions.memberships,graphPositions.groupTitles)
         val regions=projectGroupRegions(groups,graphPositions.positions,graphPositions.groupBounds)
         val boundaryProblem=nodeDrag?.let { drag -> graphPositions.positions[drag.id]?.let { nodeDropProblem(drag,it) } }
         val density=LocalDensity.current.density
+        proof?.observe(layoutReady && !initialFitPending, (context?.target as? GraphTarget.Node)?.id,
+            selected.takeIf { detail }, positions["owner"]?.let { owner ->
+                val topLeft = owner * (density * zoom) + pan
+                androidx.compose.ui.geometry.Rect(topLeft,
+                    androidx.compose.ui.geometry.Size(180f * density * zoom, 66f * density * zoom))
+            })
         fun fitBounds(bounds: GraphBounds) {
             zoom=min(viewport.width/(bounds.width*density),viewport.height/(bounds.height*density)).coerceIn(.05f,1.3f)
             pan=Offset(-bounds.x*zoom*density,-bounds.y*zoom*density)
@@ -377,7 +387,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
                 initialFitPending = false
             }
         }
-        Column(Modifier.fillMaxSize().focusRequester(focusRequester).onPreviewKeyEvent {
+        Column(Modifier.fillMaxSize().focusRequester(focusRequester).onFocusChanged { proof?.graphHasFocus = it.hasFocus }.onPreviewKeyEvent {
             if(it.type==KeyEventType.KeyDown && it.key==Key.Escape) {
                 dismissContext()
                 gestureEpoch++
@@ -410,7 +420,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
             if(detail && selected != null) {
                 DraftAction("← Zurück zum Graphen",card.text,card.surface) { detail=false }
                 val node=preview.nodes.first { it.id==selected }
-                Box(Modifier.widthIn(max=680.dp)) {
+                Box(Modifier.widthIn(max=680.dp).then(proof?.measured("detail:$selected") ?: Modifier)) {
                     MissionStatusCard(LocalMission("UI preview",FilePath.of("synthetic"),Phase.INITIAL_GATE,1,""),
                         MissionStatusCard(node.title,node.status,card.text,card.accentSurface,node.kind.label,
                             "Komponente der synthetischen Prozessprojektion.","Details",
@@ -436,6 +446,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
 
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
+                    .then(proof?.measured("viewport") ?: Modifier)
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
                     .pointerInput(gestureEpoch,layoutReady,closing,graphPositions.pendingGroupCreation!=null) {
                         if(layoutReady && !closing && graphPositions.pendingGroupCreation==null) detectGraphGestures(
@@ -503,7 +514,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
                                     else -> palette.background
                                 }
                                 val invalid=boundaryProblem!=null && nodeDrag?.id==node.id
-                                Column(Modifier.graphFocus(GraphTarget.Node(node.id),"${node.title} · ${node.kind.label} · ${node.status}").offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp).background(fill,RoundedCornerShape(10.dp))
+                                Column(Modifier.graphFocus(GraphTarget.Node(node.id),"${node.title} · ${node.kind.label} · ${node.status}").offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp)
+                                    .then(proof?.measured("node:${node.id}") ?: Modifier).background(fill,RoundedCornerShape(10.dp))
                                     .border(if(invalid || selected==node.id || node.id in areaNodes)2.dp else 1.dp,when {
                                         invalid -> errorInk
                                         selected==node.id || node.id in areaNodes -> Color(0xFF3C78B8)
@@ -557,7 +569,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>) = application {
                                     is GraphTarget.Node -> {
                                         val node=preview.nodes.first { it.id==target.id }
                                         DraftText(node.title,card.secondary,12,true,Modifier.padding(10.dp))
-                                        DraftAction("Details öffnen",card.text,card.surface) {
+                                        DraftAction("Details öffnen",card.text,card.surface, proof?.measured("action:details") ?: Modifier) {
                                             selected=target.id;context=null;detail=true
                                         }
                                         when {
