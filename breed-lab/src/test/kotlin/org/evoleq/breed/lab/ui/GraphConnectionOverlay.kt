@@ -133,17 +133,63 @@ internal fun draftCaptionGeometry(caption: ConnectionCaption, route: Pair<Layout
     // Reserve the arrow tip and tail, including the mask's extent along the shaft.
     val extent=abs(ux)*w/2+abs(uy)*h/2
     val travel=(distance/2-extent-10f/zoom).coerceAtLeast(0f)
-    fun candidate(offset: Float)=GraphBounds(middle.x+ux*offset-w/2,middle.y+uy*offset-h/2,w,h)
+    fun candidate(offset: Double)=GraphBounds(
+        (middle.x.toDouble()+ux.toDouble()*offset-w/2).toFloat(),
+        (middle.y.toDouble()+uy.toDouble()*offset-h/2).toFloat(),w,h)
+    val label=nearestClearCaption(middle,ux,uy,w,h,travel,blocked,::candidate)
+        ?: candidate(0.0)
+    return DraftCaptionGeometry(null,label)
+}
+
+/** An obstacle forbids an open interval: contact at either end remains legal. */
+private data class CaptionBand(val start: Double, val end: Double)
+
+private fun captionAxisBand(origin: Float, direction: Float, halfSize: Float,
+    low: Float, high: Float): CaptionBand? {
+    val lower=low.toDouble()-halfSize
+    val upper=high.toDouble()+halfSize
+    if(direction==0f) return if(origin>lower && origin<upper)
+        CaptionBand(Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY) else null
+    val a=(lower-origin)/direction
+    val b=(upper-origin)/direction
+    return CaptionBand(min(a,b),max(a,b))
+}
+
+/** Pure gallery placement: midpoint, then the closest clear interval boundary.
+ * Positive shaft offsets win equal distances, preserving the previous tie rule.
+ * Float painting/picking bounds are checked after conversion; neighbouring Float
+ * coordinates supply boundary candidates when rounding would turn contact into overlap.
+ * No feasible painted rectangle retains the caller's deterministic midpoint fallback. */
+private fun nearestClearCaption(middle: LayoutPoint, ux: Float, uy: Float,
+    width: Float, height: Float, travel: Float, blocked: List<GraphBounds>,
+    candidate: (Double)->GraphBounds): GraphBounds? {
     fun overlaps(a: GraphBounds,b: GraphBounds)=a.x<b.x+b.width && a.x+a.width>b.x &&
         a.y<b.y+b.height && a.y+a.height>b.y
-    // Bounded gallery search, only along this shaft. Never silently discard a caption.
-    val offsets=sequenceOf(0f)+(1..40).asSequence().flatMap {
-        val offset=travel*it/40f
-        sequenceOf(offset,-offset)
+    val bands=blocked.mapNotNull { b ->
+        val x=captionAxisBand(middle.x,ux,width/2,b.x,b.x+b.width) ?: return@mapNotNull null
+        val y=captionAxisBand(middle.y,uy,height/2,b.y,b.y+b.height) ?: return@mapNotNull null
+        CaptionBand(max(x.start,y.start),min(x.end,y.end)).takeIf { it.start<it.end }
     }
-    val label=offsets.map(::candidate).firstOrNull { c -> blocked.none { overlaps(c,it) } }
-        ?: candidate(0f)
-    return DraftCaptionGeometry(null,label)
+    val limit=travel.toDouble()
+    fun feasible(offset: Double)=offset>=-limit && offset<=limit &&
+        bands.none { offset>it.start && offset<it.end }
+    // Every non-midpoint optimum is a boundary of the closed feasible set.
+    val boundaries=(listOf(0.0,-limit,limit)+bands.flatMap { listOf(it.start,it.end) })
+        .filter { it.isFinite() && feasible(it) }.distinct()
+    fun roundingNeighbours(offset: Double): List<Double> {
+        val bounds=candidate(offset)
+        fun axis(origin: Float,direction: Float,half: Float,coordinate: Float): List<Double> {
+            if(direction==0f) return emptyList()
+            return listOf(Math.nextDown(coordinate),Math.nextUp(coordinate)).map {
+                (it.toDouble()+half-origin)/direction
+            }
+        }
+        return axis(middle.x,ux,width/2,bounds.x)+axis(middle.y,uy,height/2,bounds.y)
+    }
+    return boundaries.flatMap { listOf(it)+roundingNeighbours(it) }
+        .filter { it>=-limit && it<=limit }.distinct()
+        .sortedWith(compareBy<Double> { abs(it) }.thenByDescending { it })
+        .map(candidate).firstOrNull { c -> blocked.none { overlaps(c,it) } }
 }
 
 /** Transient preview decorations are absent from GraphHitScene. Both cues share this renderer. */

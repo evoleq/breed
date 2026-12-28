@@ -101,6 +101,82 @@ class GraphConnectionCaptionTest {
         }
     }
 
+    @Test fun narrowFeasibleIntervalWinsInBothDirectionsAndAfterBlockersReturn() {
+        val route=LayoutPoint(0f,0f) to LayoutPoint(600f,0f)
+        val blockers=listOf(5f,235f,419f).map { GraphBounds(it,-30f,180f,66f) }
+        for(r in listOf(route,route.second to route.first)) {
+            fun label(obstacles: List<GraphBounds>)=assertNotNull(draftCaptionGeometry(
+                ConnectionCaption.Text("own"),r,40f,16f,obstacles,1f).label)
+            val placed=label(blockers)
+            assertEquals(46f,placed.width)
+            assertEquals(212f,placed.x+placed.width/2,.0001f,"nearest feasible centre in [208,212]")
+            assertEquals(0f,placed.y+placed.height/2)
+            assertCaptionClear(placed,blockers)
+            assertEquals(300f,label(blockers.map { it.copy(y=100f) }).let { it.x+it.width/2 })
+            assertEquals(placed,label(blockers),"returning blockers restores derived placement")
+            val id="connection:own"
+            val scene=GraphHitScene(blockers.mapIndexed { i,b -> "node:$i" to b }.toMap(),
+                mapOf("under" to GraphBounds(-100f,-100f,800f,200f)),
+                mapOf(id to listOf(r.first,r.second)),mapOf(id to placed))
+            for(point in listOf(LayoutPoint(placed.x+1f,0f),LayoutPoint(placed.x+placed.width-1f,0f),
+                LayoutPoint(212f,placed.y+1f),LayoutPoint(212f,placed.y+placed.height-1f))) {
+                assertEquals(GraphHit.Label(id,id),graphHitsAt(scene,point,0f).first())
+                assertEquals(GraphTarget.Edge(id),graphTargetAt(scene,point,0f))
+                assertNull(connectionTarget("gallery",graphHitsAt(scene,point,0f).first()))
+            }
+        }
+    }
+
+    @Test fun exactPlacementHandlesVerticalDiagonalTangencyAndFullObstruction() {
+        val routes=listOf(LayoutPoint(0f,0f) to LayoutPoint(0f,600f),
+            LayoutPoint(0f,0f) to LayoutPoint(600f,600f))
+        for(route in routes) for(r in listOf(route,route.second to route.first)) {
+            val vertical=route.second.x==0f
+            val blocker=if(vertical) GraphBounds(-30f,250f,60f,100f)
+                else GraphBounds(250f,250f,100f,100f)
+            val label=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f,16f,listOf(blocker),1f).label)
+            assertCaptionClear(label,listOf(blocker))
+            val cx=label.x+label.width/2; val cy=label.y+label.height/2
+            if(vertical) { assertEquals(0f,cx); assertEquals(60f,kotlin.math.abs(cy-300f),.001f) }
+            else { assertEquals(cx,cy,.001f); assertEquals(60f,kotlin.math.abs(cy-300f),.001f) }
+            val obstruction=GraphBounds(-1000f,-1000f,3000f,3000f)
+            val fallback=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f,16f,listOf(obstruction),1f).label)
+            assertEquals(if(vertical) 0f else 300f,fallback.x+fallback.width/2)
+            assertEquals(300f,fallback.y+fallback.height/2)
+        }
+        val horizontal=LayoutPoint(0f,0f) to LayoutPoint(600f,0f)
+        // Both horizontal contacts and a parallel vertical contact are permitted.
+        val tangent=listOf(GraphBounds(200f,-10f,77f,20f),GraphBounds(323f,-10f,77f,20f),
+            GraphBounds(280f,10f,40f,30f))
+        val label=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),horizontal,
+            40f,16f,tangent,1f).label)
+        assertEquals(300f,label.x+label.width/2)
+        assertCaptionClear(label,tangent)
+    }
+
+    @Test fun fractionalBoundaryPlacementChecksActualFloatPaddingAndZeroLengthFallback() {
+        val route=LayoutPoint(.1f,.1f) to LayoutPoint(600.1f,.1f)
+        val blockers=listOf(5.1f,235.1f,419.1f).map { GraphBounds(it,-29.9f,180f,66f) }
+        for(r in listOf(route,route.second to route.first)) {
+            val label=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f,16f,blockers,1f).label)
+            assertCaptionClear(label,blockers)
+            assertEquals(212.1f,label.x+label.width/2,.0001f)
+        }
+        val point=LayoutPoint(20f,30f)
+        val label=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),point to point,
+            40f,16f,listOf(GraphBounds(0f,0f,100f,100f)),1f).label)
+        assertEquals(20f,label.x+label.width/2)
+        assertEquals(30f,label.y+label.height/2)
+    }
+
+    private fun assertCaptionClear(label: GraphBounds, blockers: List<GraphBounds>) {
+        assertTrue(blockers.none { label.x<it.x+it.width && label.x+label.width>it.x &&
+            label.y<it.y+it.height && label.y+label.height>it.y },"real padded bounds must be clear")
+    }
+
     @Test fun nestedShortLabelsRemainInlineAfterMovementWithOwnIdentity() {
         val group=GraphBounds(20f,20f,300f,220f)
         for(node in listOf(GraphBounds(60f,90f,180f,66f),GraphBounds(80f,97f,180f,66f))) {
