@@ -311,7 +311,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
 
     // Admission precedes launching IO. Only the matching terminal receipt may install/reset.
     fun finishReload(id: Long, completion: GraphReloadCompletion) {
-        completeTitleReload(reloadState, id, completion, titleOwner.value, titleScope) { receipt, titles, layout ->
+        completeTitleReload(reloadState, id, completion, titleOwner.value, titleScope, reloadFlow) { receipt, titles, layout ->
             // Prepare all immutable values before publishing the matching receipt.
             val positions = layout?.let {
                 positionFlow.evolve(graphPositions, GraphPositionAction.Install(
@@ -718,8 +718,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     DraftText("Titel bearbeiten",card.text,18,true)
                     DraftText("Titel",card.secondary,12)
                     BasicTextField(titleBuffer,{ text ->
-                        syncTitleSource()
-                        updateTitleField(titleOwner, token, titleAdmission()) { titleBuffer=text; titleError=null }
+                        titleFieldCallback(titleOwner, token, ::syncTitleSource, ::titleAdmission) { titleBuffer=text; titleError=null }
                     },
                         Modifier.fillMaxWidth().border(1.dp,card.secondary,RoundedCornerShape(6.dp)).padding(10.dp)
                             .then(proof?.measured("title:field") ?: Modifier).focusRequester(fieldFocus)
@@ -1140,9 +1139,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                             val menuTitleGeneration = titleOwner.value.generation
                                             if (titleEnabled) DraftAction("Titel bearbeiten…",card.text,card.surface,
                                                 proof?.measured("title:open") ?: Modifier, enabled=titleAdmission()) {
-                                                syncTitleSource()
-                                                openTitleFromMenu(titleOwner, PreviewKey(titleScope,PreviewKind.Node,target.id),
-                                                    titleAdmission(), context === menu && titleOwner.value.generation == menuTitleGeneration) { title ->
+                                                titleOpenCallback(titleOwner, PreviewKey(titleScope,PreviewKind.Node,target.id),
+                                                    ::syncTitleSource, ::titleAdmission,
+                                                    { context === menu && titleOwner.value.generation == menuTitleGeneration }) { title ->
                                                     titleBuffer = title
                                                     titleError = null
                                                     dismissContext()

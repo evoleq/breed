@@ -8,6 +8,8 @@ internal data class TitleOwner(
     val base: PreviewRevision? = null,
     val current: PreviewRevision? = null,
     val publication: PreviewPublication = PreviewPublication(),
+    // External availability survives local restoration attempts; local failures do not poison it.
+    val sourceFailure: PreviewPublicationFailure? = null,
     val sourceIdentity: Any? = null,
     val observed: PreviewRevision? = null,
     val generation: Long = 0,
@@ -21,7 +23,7 @@ internal fun observeTitleSource(owner: TitleOwner, identity: Any, revision: Prev
     val publication = previewPublicationFlow(scope).evolve(owner.publication, revision).state
     val accepted = publication.failure == null
     return owner.copy(base = if (accepted) revision else owner.base,
-        current = if (accepted) revision else owner.current, publication = publication,
+        current = if (accepted) revision else owner.current, publication = publication, sourceFailure = publication.failure,
         sourceIdentity = identity, observed = revision, generation = owner.generation + 1, active = null)
 }
 
@@ -61,7 +63,7 @@ internal fun resetTitles(owner: TitleOwner, scope: String): TitleOwner {
     if (restored.failure != null) return owner.copy(publication = restored,
         generation = owner.generation + 1, active = null)
     // A rejected external source remains unavailable until a valid external recovery.
-    return owner.copy(current = base, publication = restored.copy(failure = owner.publication.failure),
+    return owner.copy(current = base, publication = restored.copy(failure = owner.sourceFailure),
         generation = owner.generation + 1, active = null)
 }
 
@@ -92,4 +94,18 @@ internal fun maintainTitleAdmission(owner: androidx.compose.runtime.MutableState
     androidx.compose.runtime.DisposableEffect(owner) {
         onDispose { owner.value = cancelTitle(owner.value) }
     }
+}
+
+/** Host callbacks authorize before observation, then revalidate after source synchronization. */
+internal fun titleFieldCallback(owner: androidx.compose.runtime.MutableState<TitleOwner>, token: TitleToken,
+    syncSource: () -> Unit, available: () -> Boolean, update: () -> Unit) {
+    if (owner.value.active != token || owner.value.generation != token.generation) return
+    syncSource()
+    updateTitleField(owner, token, available(), update)
+}
+internal fun titleOpenCallback(owner: androidx.compose.runtime.MutableState<TitleOwner>, key: PreviewKey,
+    syncSource: () -> Unit, available: () -> Boolean, currentMenu: () -> Boolean, initialize: (String) -> Unit) {
+    if (!currentMenu() || owner.value.active != null) return
+    syncSource()
+    openTitleFromMenu(owner, key, available(), currentMenu(), initialize)
 }

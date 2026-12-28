@@ -55,13 +55,16 @@ internal fun validReloadLayout(layout: GraphLayout, scope: String, nodes: Set<St
  */
 internal fun completeTitleReload(state: GraphReloadState, id: Long, completion: GraphReloadCompletion,
     titles: TitleOwner, scope: String,
+    flow: Flow<GraphReloadState, GraphReloadAction, GraphReloadCommand> = graphReloadFlow(),
     commit: (GraphReloadState, TitleOwner, GraphLayout?) -> Unit) {
     if (state.pending != id) return
-    val flow = graphReloadFlow()
     fun terminal(result: GraphReloadCompletion) {
         commit(flow.evolve(state, GraphReloadAction.Finished(id, result)).state, titles, null)
     }
     if (completion !is GraphReloadCompletion.Success) { terminal(completion); return }
+    val result = flow.evolve(state, GraphReloadAction.Finished(id, completion))
+    val install = result.commands.filterIsInstance<GraphReloadCommand.Install>().singleOrNull { it.id == id }
+    if (install == null) { commit(result.state, titles, null); return }
     val restored = try {
         resetTitles(titles, scope)
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -72,6 +75,5 @@ internal fun completeTitleReload(state: GraphReloadState, id: Long, completion: 
         throw failure
     }
     if (restored.publication.failure != null) { terminal(GraphReloadCompletion.Failure); return }
-    val result = flow.evolve(state, GraphReloadAction.Finished(id, completion))
-    commit(result.state, restored, completion.layout)
+    commit(result.state, restored, install.layout)
 }
