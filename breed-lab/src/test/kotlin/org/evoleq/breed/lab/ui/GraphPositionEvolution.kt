@@ -59,7 +59,7 @@ private fun LayoutPoint.finite() = x.isFinite() && y.isFinite()
 
 private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Install> { state, action ->
-        if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
+        if (state.pendingAssignment != null || state.pendingGroupCreation != null || state.pendingDetaches.isNotEmpty()) return@on Evolve(state)
         require(action.positions.values.all { it.finite() })
         require(action.memberships.keys.all { it in action.positions })
         require(action.groupBounds.values.all { it.finiteGeometry() })

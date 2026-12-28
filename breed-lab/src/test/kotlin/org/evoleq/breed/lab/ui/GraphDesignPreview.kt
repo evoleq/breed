@@ -145,9 +145,13 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     val positionFlow = remember { graphPositionFlow() }
     val connectionFlow=remember { graphConnectionFlow() }
     var connections by remember { mutableStateOf(ConnectionSession()) }
-    var connectionReloadRequest by remember { mutableStateOf(0) }
+    val reloadFlow = remember { graphReloadFlow() }
+    var reloadState by remember { mutableStateOf(GraphReloadState()) }
+    var reloadSerial by remember { mutableStateOf(0L) }
+    var connectionReloadRequest by remember { mutableStateOf<Long?>(null) }
+    var pointerPressed by remember { mutableStateOf(false) }
+    var pendingLayoutWrites by remember { mutableStateOf(0) }
     var connectionReloads by remember { mutableStateOf(0) }
-    var connectionReloadProblem by remember { mutableStateOf<String?>(null) }
     var connectionSerial by remember { mutableStateOf(0L) }
     var connectionToken by remember { mutableStateOf<Long?>(null) }
     var pressedTarget by remember { mutableStateOf<GraphTarget>(GraphTarget.Background) }
@@ -186,6 +190,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         if (closing && action !is GraphPositionAction.AssignmentWritten && action !is GraphPositionAction.AssignmentFailed &&
             action !is GraphPositionAction.DetachWritten && action !is GraphPositionAction.DetachFailed &&
             action !is GraphPositionAction.GroupCreationWritten && action !is GraphPositionAction.GroupCreationFailed) return
+        if(!graphEditingAllowed(reloadState)) return
         val evolved = positionFlow.evolve(graphPositions, action)
         graphPositions = evolved.state
         evolved.commands.forEach { command ->
@@ -197,7 +202,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 is GraphPositionCommand.PersistDetach -> "Gruppenzuordnung wird gespeichert …"
                 is GraphPositionCommand.PersistGroupCreation -> "Gruppe wird gespeichert …"
             }
+            pendingLayoutWrites++
             val queued = pendingDrops.trySend(command).isSuccess
+            if(!queued) pendingLayoutWrites--
             val requestId=when(command) {
                 is GraphPositionCommand.PersistAssignment -> command.assignment.requestId
                 is GraphPositionCommand.PersistGroupCreation -> command.creation.requestId
@@ -236,7 +243,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             if (command is GraphPositionCommand.PersistAssignment || command is GraphPositionCommand.PersistGroupCreation) {
                 assignmentTrace = assignmentTrace.copy(writes=assignmentTrace.writes+1)
             }
-            val result = withContext(Dispatchers.IO) {
+            val result = try { withContext(Dispatchers.IO) {
                 when (command) {
                     // Authorized isolated single-writer fixture: preserve all pinned geometry with
                     // the existing merge operation. This does not claim multi-writer conflict safety.
@@ -249,6 +256,13 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     is GraphPositionCommand.PersistDetach -> layoutStore.saveMembership(command.id, command.point, LayoutMembership.Free,command.positions,command.groupBounds)
                     is GraphPositionCommand.PersistGroupCreation -> layoutStore.saveCreatedGroup(command.creation)
                 }
+            }
+            } catch(cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch(failure: Exception) {
+                LayoutWrite.Failed(failure.message ?: "Speicherung fehlgeschlagen")
+            } finally {
+                pendingLayoutWrites--
             }
             if (command is GraphPositionCommand.PersistAssignment) {
                 assignmentTrace = assignmentTrace.copy(receiptId=command.assignment.requestId,saved=result==LayoutWrite.Saved)
@@ -283,27 +297,36 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         exitApplication()
     }
 
-    // Explicit Reload reads only the already isolated fixture. Failure retains drafts and layout.
-    LaunchedEffect(connectionReloadRequest) {
-        if(connectionReloadRequest>0 && proof?.connectionMode!=null) {
-            try {
-                val loaded=withContext(Dispatchers.IO) {
-                    proof.verifyConnectionFixture()
-                    layoutStore.read()
-                }
-                check(loaded is LayoutRead.Loaded) { "Disposable fixture could not be reloaded: $loaded" }
-                val current=GraphLayout(layoutStore.viewId,graphPositions.positions,graphPositions.memberships,
-                    graphPositions.groupBounds,graphPositions.groupTitles)
-                check(loaded.layout==current) { "Reload fixture differs from current geometry/membership" }
-                dispatchPosition(GraphPositionAction.Install(loaded.layout.positions,loaded.layout.memberships,
-                    loaded.layout.groupBounds,loaded.layout.groupTitles))
+    // Admission precedes launching IO. Only the matching terminal receipt may install/reset.
+    fun finishReload(id: Long, completion: GraphReloadCompletion) {
+        val result=reloadFlow.evolve(reloadState,GraphReloadAction.Finished(id,completion))
+        reloadState=result.state
+        result.commands.forEach { command ->
+            if(command is GraphReloadCommand.Install) {
+                graphPositions=positionFlow.evolve(graphPositions,GraphPositionAction.Install(
+                    command.layout.positions,command.layout.memberships,command.layout.groupBounds,command.layout.groupTitles)).state
                 dispatchConnection(ConnectionAction.Reset)
                 connectionReloads++
-            } catch(cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch(failure: Exception) {
-                connectionReloadProblem=failure.message ?: "Reload fehlgeschlagen"
             }
+        }
+    }
+    LaunchedEffect(connectionReloadRequest) {
+        val id=connectionReloadRequest ?: return@LaunchedEffect
+        try {
+            val loaded=withContext(Dispatchers.IO) {
+                proof?.verifyConnectionFixture()
+                layoutStore.read()
+            }
+            val completion = if (loaded is LayoutRead.Loaded &&
+                validReloadLayout(loaded.layout,layoutStore.viewId,preview.nodes.map { it.id }.toSet(),
+                    declaredGroups.map { it.id }.toSet())) GraphReloadCompletion.Success(loaded.layout)
+                else GraphReloadCompletion.Failure
+            finishReload(id,completion)
+        } catch(cancelled: kotlinx.coroutines.CancellationException) {
+            finishReload(id,GraphReloadCompletion.Cancelled)
+            throw cancelled
+        } catch(failure: Exception) {
+            finishReload(id,GraphReloadCompletion.Failure)
         }
     }
 
@@ -338,16 +361,27 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     var initialFitPending by remember { mutableStateOf(true) }
     Window(onCloseRequest = {
         if (!closing) {
+            reloadState.pending?.let { finishReload(it,GraphReloadCompletion.Cancelled) }
             dispatchConnection(ConnectionAction.Reset)
             closing = true
             layoutMessage = "Layout wird abgeschlossen …"
             pendingDrops.close()
         }
     },
+        // Window preview remains reachable when disabling controls removes child focus.
+        onPreviewKeyEvent = { event ->
+            val pending = reloadState.pending
+            if (pending != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                // Release synchronously; outstanding IO has no authority after this receipt.
+                finishReload(pending,GraphReloadCompletion.Cancelled)
+                true
+            } else false
+        },
         title="Breed Graph Design · Synthetic preview",
         state=rememberWindowState(size=DpSize((proof?.widthDp ?: 1320).dp,940.dp))) {
         DisposableEffect(proof, window) {
             val stop = proof?.start(window) {
+                reloadState.pending?.let { finishReload(it,GraphReloadCompletion.Cancelled) }
                 closing=true
                 pendingDrops.close()
             }
@@ -380,7 +414,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }, acceptedLayout = GraphLayout(layoutStore.viewId, graphPositions.positions,
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
             groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText, feedbackText=feedbackText,
-            connections=connections, connectionReloads=connectionReloads, connectionReloadProblem=connectionReloadProblem, layoutWriteAttempts=layoutWriteAttempts, graphClicks=graphClicks, contextOpen=context!=null,
+            connections=connections, connectionReloads=connectionReloads, connectionReloadProblem=reloadState.problem, layoutWriteAttempts=layoutWriteAttempts, graphClicks=graphClicks, contextOpen=context!=null,
             creationName=groupName.takeIf { groupEditor },creationIntent=if(groupEditor) (context?.target as? GraphTarget.Node)?.let { target ->
                 nodeCreationIntent(nodeLabels.getValue(target.id),
                     (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,
@@ -444,16 +478,17 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val creationBusy=graphPositions.pendingGroupCreation!=null
         fun submitAssignment(node: String, target: String) {
             val expected=assignmentExpected ?: return
-            if (!layoutReady || closing || assignmentBusy || creationBusy) return
+            if (!graphEditingAllowed(reloadState) || !layoutReady || closing || assignmentBusy || creationBusy) return
             dispatchPosition(GraphPositionAction.Assign(node,target,java.util.UUID.randomUUID().toString(),expected))
             dismissContext()
             focusRequester.requestFocus()
         }
         val connectionScope=layoutStore.viewId
         val connectionEnabled=connectionInputEnabled(proof?.connectionMode)
-        val connectionAvailable=layoutReady && !closing && !assignmentBusy && !creationBusy &&
+        val connectionAvailable=graphEditingAllowed(reloadState) && layoutReady && !closing && !assignmentBusy && !creationBusy &&
             graphPositions.pendingDetaches.isEmpty() && graphPositions.assignmentConfirmation==null
         val pressGesture by rememberUpdatedState<(Offset,Boolean)->Unit>({ point,secondary ->
+            pointerPressed=true
             pressedWorld=worldPoint(point)
             pressedTarget=hit(point)
             pressedEndpoint=if(connectionEnabled && secondary) connectionTarget(connectionScope,
@@ -461,7 +496,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         })
         val areaNodes=areaNodeIds(areaSelection,scene.nodes)
         val startGesture by rememberUpdatedState<(Offset,Boolean)->Boolean>(start@{ point,secondary ->
-            if (assignmentBusy || creationBusy || closing || !layoutReady) return@start false
+            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@start false
             dismissContext()
             focusRequester.requestFocus()
             val target=if(secondary && connectionEnabled) pressedTarget else hit(point)
@@ -507,7 +542,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     pressedWorld.x+delta.x/(density*zoom),pressedWorld.y+delta.y/(density*zoom))))
                 return@move
             }
-            if (assignmentBusy || creationBusy || closing || !layoutReady) return@move
+            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@move
             val selection=areaSelection
             if(areaGesture) {
                 if(selection is AreaSelection.Dragging) dispatchArea(AreaAction.Extend(
@@ -528,7 +563,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 connectionToken=null
                 return@commit
             }
-            if (assignmentBusy || creationBusy || closing || !layoutReady) return@commit
+            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@commit
             if(areaGesture) {
                 val end=(areaSelection as? AreaSelection.Dragging)?.current
                 dispatchArea(AreaAction.Finish(scene.nodes))
@@ -568,7 +603,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         })
         val clickGesture by rememberUpdatedState<(Offset,Boolean)->Unit>(click@{ point,secondary ->
             graphClicks++
-            if (assignmentBusy || creationBusy || closing || !layoutReady) return@click
+            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@click
             dismissContext()
             focusRequester.requestFocus()
             val target=hit(point)
@@ -607,7 +642,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         }
         Column(Modifier.fillMaxSize().focusRequester(focusRequester).onFocusChanged { proof?.graphHasFocus = it.hasFocus }.onPreviewKeyEvent {
-            if (assignmentBusy || creationBusy || closing || !layoutReady) true
+            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) true
             else if(it.type==KeyEventType.KeyDown && it.key==Key.Escape) {
                 connections.gesture?.let { dispatchConnection(ConnectionAction.Cancel(it.id)) }
                 dismissContext()
@@ -678,19 +713,37 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     }
                     val controls: @Composable RowScope.() -> Unit = {
                         if(connectionEnabled) {
-                        DraftAction("Reset",card.text,card.surface,Modifier.then(proof?.measured("connection:reset") ?: Modifier)) {
+                        DraftAction("Reset",card.text,card.surface,Modifier.then(proof?.measured("connection:reset") ?: Modifier),enabled=graphEditingAllowed(reloadState)) {
+                            if(!graphEditingAllowed(reloadState)) return@DraftAction
                             dispatchConnection(ConnectionAction.Reset)
                             gestureEpoch++
                         }
                         DraftAction("Reload",card.text,card.surface,Modifier.then(proof?.measured("connection:reload") ?: Modifier),enabled=connectionAvailable) {
-                            connectionReloadProblem=null
-                            connectionReloadRequest++
-                            gestureEpoch++
+                            val admission = when {
+                                !layoutReady -> GraphReloadAdmission.NotReady
+                                closing -> GraphReloadAdmission.Closing
+                                assignmentBusy -> GraphReloadAdmission.Assignment
+                                graphPositions.pendingDetaches.isNotEmpty() -> GraphReloadAdmission.PendingDetach
+                                graphPositions.assignmentConfirmation!=null -> GraphReloadAdmission.AssignmentConfirmation
+                                creationBusy -> GraphReloadAdmission.GroupCreation
+                                pointerPressed || connections.gesture!=null || areaGesture || origins.isNotEmpty() -> GraphReloadAdmission.Gesture
+                                context!=null || groupEditor -> GraphReloadAdmission.Context
+                                pendingLayoutWrites>0 -> GraphReloadAdmission.LayoutSave
+                                else -> GraphReloadAdmission.Ready
+                            }
+                            val admitted=reloadFlow.evolve(reloadState,GraphReloadAction.Request(++reloadSerial,admission))
+                            reloadState=admitted.state
+                            admitted.commands.forEach { command ->
+                                if(command is GraphReloadCommand.Read) {
+                                    connectionReloadRequest=command.id
+                                    gestureEpoch++
+                                }
+                            }
                         }
                     }
-                        DraftAction("−",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom/1.2f).coerceAtLeast(.05f) }
-                        DraftAction("+",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom*1.2f).coerceAtMost(2f) }
-                        DraftAction("Einpassen",card.text,card.surface,enabled=!assignmentBusy && !closing) { fit() }
+                        DraftAction("−",card.text,card.surface,enabled=graphEditingAllowed(reloadState) && !assignmentBusy && !closing) { zoom=(zoom/1.2f).coerceAtLeast(.05f) }
+                        DraftAction("+",card.text,card.surface,enabled=graphEditingAllowed(reloadState) && !assignmentBusy && !closing) { zoom=(zoom*1.2f).coerceAtMost(2f) }
+                        DraftAction("Einpassen",card.text,card.surface,enabled=graphEditingAllowed(reloadState) && !assignmentBusy && !closing) { fit() }
                     }
                     if (compactToolbar) Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.then(proof?.measured("toolbar:controls") ?: Modifier), horizontalArrangement=Arrangement.spacedBy(8.dp), content=controls)
@@ -702,17 +755,19 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     }
                 }
                 if(connectionEnabled) Column(Modifier.fillMaxWidth().height(88.dp)) {
-                    DraftText(proof?.connectionGuidance.orEmpty(),card.text,13)
+                    DraftText(reloadState.problem ?: proof?.connectionGuidance.orEmpty(),
+                        if(reloadState.problem!=null) errorInk else card.text,13)
                     DraftText("◇ Entwurf: ${connections.drafts.size} · Schreibversuche $layoutWriteAttempts · Menüs $graphClicks · Reload $connectionReloads",card.secondary,12)
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .then(proof?.measured("viewport") ?: Modifier)
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
-                    .pointerInput(gestureEpoch,layoutReady,closing,graphPositions.pendingGroupCreation!=null,assignmentBusy) {
-                        if(layoutReady && !closing && graphPositions.pendingGroupCreation==null && !assignmentBusy) detectGraphGestures(
+                    .pointerInput(gestureEpoch,reloadState.pending,layoutReady,closing,graphPositions.pendingGroupCreation!=null,assignmentBusy) {
+                        if(graphEditingAllowed(reloadState) && layoutReady && !closing && graphPositions.pendingGroupCreation==null && !assignmentBusy) detectGraphGestures(
                             { point, secondary -> startGesture(point,secondary) }, { moveGesture(it) }, { commitGesture() },
                             { cancelGesture() }, { point, secondary -> clickGesture(point,secondary) },
                             { point, secondary -> pressGesture(point,secondary) },
+                            { pointerPressed=false },
                         )
                     }) {
                     val boardOrigin = Offset(min(0f, positions.values.minOf { it.x } - 24f),
