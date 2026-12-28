@@ -82,6 +82,10 @@ refused WRONG_ROLE
 expect 0 'claude sends the report' claude report "$reference" "$commit" CHANGES_REQUESTED <<<'Ein Befund.'
 expect 0 'copilot receives the report' copilot result order-0001 </dev/null
 [[ $output == *'outcome: CHANGES_REQUESTED'*'Ein Befund.' ]]
+next=$(printf 'b%.0s' {1..40})
+expect 0 'copilot sends a follow-up' copilot follow-up order-0002 order-0001 "$next" <<<'Behoben.'
+expect 0 'the follow-up keeps the pull request' claude inbox </dev/null
+[[ $output == *" example/project#7 $next" && $output != *$'\n'* ]]
 
 "${compose[@]}" up -d stalled 2>/dev/null
 for _ in {1..20}; do "${compose[@]}" logs stalled | grep -q holding && break; sleep 0.5; done

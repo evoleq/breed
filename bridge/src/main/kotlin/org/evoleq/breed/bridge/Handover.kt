@@ -51,6 +51,17 @@ internal data class ReviewOrder(
     init { requireText(assignment, maximumAssignmentBytes) }
 }
 
+/** Continues the review of an earlier order. It names no pull request, so it cannot name a wrong one. */
+internal data class FollowUp(
+    val id: OrderId,
+    val previous: OrderId,
+    val commit: Commit,
+    val assignment: String,
+    val expiresAt: Instant
+) {
+    init { requireText(assignment, maximumAssignmentBytes) }
+}
+
 /** A reviewer's opinion about one commit, never an approval. */
 internal enum class ReviewOutcome { NO_BLOCKING_FINDINGS, CHANGES_REQUESTED, INCOMPLETE }
 
@@ -114,6 +125,16 @@ internal data class Mailbox(val handovers: List<Handover> = emptyList()) {
                 Accepted(Mailbox(current.handovers.map { if (it.sameReview(added)) it.copy(superseded = true) else it } + added))
             }
         }
+    }
+
+    /** Reviewer and pull request come from the sender's previous order. All rules of [submit] apply. */
+    fun followUp(
+        roster: Roster, participant: ClientId, next: FollowUp, reference: Reference, now: Instant
+    ): HandoverResult<Mailbox> {
+        roster.refuse(participant, HandoverRole.IMPLEMENTOR)?.let { return Rejected(it) }
+        val previous = without(expiredAt = now).sent(participant, next.previous)?.order ?: return Rejected(UNKNOWN_ORDER)
+        val order = ReviewOrder(next.id, previous.reviewer, previous.pullRequest, next.commit, next.assignment, next.expiresAt)
+        return submit(roster, participant, order, reference, now)
     }
 
     /** Reading does not consume. An order stays open until its report arrives or it expires. */

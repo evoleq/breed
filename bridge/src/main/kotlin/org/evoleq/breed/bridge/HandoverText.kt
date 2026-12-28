@@ -45,6 +45,15 @@ internal fun readOrder(bytes: ByteArray): ReviewOrder =
             Commit(value("commit")), text, instant(value("expires-at")))
     }
 
+internal fun FollowUp.toDocument() = Document(mapOf(
+    "order" to id.value, "previous" to previous.value, "commit" to commit.value, "expires-at" to expiresAt.toString()
+), assignment)
+
+internal fun readFollowUp(bytes: ByteArray): FollowUp =
+    with(Document.decode(bytes, "order", "previous", "commit", "expires-at")) {
+        FollowUp(OrderId(value("order")), OrderId(value("previous")), Commit(value("commit")), text, instant(value("expires-at")))
+    }
+
 /** What the reviewer sees: the order together with the reference its report must name. */
 internal fun OpenOrder.toDocument() = order.toDocument().let {
     Document(mapOf("reference" to reference.value) + it.fields, it.text)
