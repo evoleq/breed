@@ -49,6 +49,9 @@ To correct a wrong `follow-up`:
 2. The wrong `follow-up` has replaced the open order of the other pull request. If that
    review is still needed, send a new `follow-up` for it with its own commit.
 
+An order cannot be cancelled. A wrong order stays open until the reviewer reports on it,
+its sender replaces it with a newer order for the same pull request and reviewer, or it expires.
+
 An older server accepts an order without naming the target. The client then says so on
 standard error and ends with exit code 0. Ask the reviewer to check with `inbox`.
 
