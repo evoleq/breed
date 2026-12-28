@@ -79,6 +79,28 @@ class GraphConnectionCaptionTest {
         }
     }
 
+    @Test fun nodeOverMidpointSlidesInlineCaptionToClearShaftWithOwnedPaddingHits() {
+        val node=GraphBounds(260f,-30f,80f,60f)
+        val route=LayoutPoint(0f,0f) to LayoutPoint(600f,0f)
+        for(zoom in listOf(.5f,1f,2f)) for(r in listOf(route,route.second to route.first)) {
+            val label=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f/zoom,16f/zoom,listOf(node),zoom).label)
+            assertTrue(label.x+label.width<=node.x || label.x>=node.x+node.width)
+            assertEquals(0f,label.y+label.height/2,.001f,"caption stays inline")
+            val id="connection:own"
+            val scene=GraphHitScene(mapOf("blocker" to node),
+                mapOf("under" to GraphBounds(-100f,-100f,800f,200f)),
+                mapOf(id to listOf(r.first,r.second)),mapOf(id to label))
+            for(point in listOf(LayoutPoint(label.x+1f/zoom,0f),
+                LayoutPoint(label.x+label.width-1f/zoom,0f),
+                LayoutPoint(label.x+label.width/2,label.y+1f/zoom),
+                LayoutPoint(label.x+label.width/2,label.y+label.height-1f/zoom))) {
+                assertEquals(GraphHit.Label(id,id),graphHitsAt(scene,point,0f).first())
+                assertEquals(GraphTarget.Edge(id),graphTargetAt(scene,point,0f))
+            }
+        }
+    }
+
     @Test fun nestedShortLabelsRemainInlineAfterMovementWithOwnIdentity() {
         val group=GraphBounds(20f,20f,300f,220f)
         for(node in listOf(GraphBounds(60f,90f,180f,66f),GraphBounds(80f,97f,180f,66f))) {

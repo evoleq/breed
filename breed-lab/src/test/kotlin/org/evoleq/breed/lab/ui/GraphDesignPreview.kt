@@ -464,7 +464,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val draftRoutes=connections.drafts.mapNotNull { draft ->
             val a=endpointBounds(draft.source,baseScene)
             val b=endpointBounds(draft.target,baseScene)
-            if(a==null || b==null) null else "connection:${draft.id}" to draftConnectionRoute(a,b)
+            if(a==null || b==null) null else "connection:${draft.id}" to draftConnectionRoute(a,b,baseScene.nodes.values.toList())
         }.toMap()
         val draftLabels=linkedMapOf<String,GraphBounds>()
         val draftCaptions=linkedMapOf<String,DraftCaptionGeometry>()
@@ -474,7 +474,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             val text=(draft.caption as? ConnectionCaption.Text)?.value.orEmpty()
             val size=textMeasurer.measure(text,TextStyle(fontSize=(12f/zoom).sp)).size
             val geometry=draftCaptionGeometry(draft.caption,route,size.width/density,size.height/density,
-                baseScene.labels.values.toList()+draftLabels.values,zoom)
+                baseScene.nodes.values.toList()+baseScene.labels.values+draftLabels.values,zoom)
             draftCaptions[id]=geometry
             geometry.label?.let { draftLabels[id]=it }
             geometry.anchor?.let {
@@ -860,7 +860,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         if(connectionEnabled) ConnectionOverlay(connections,scene,connectionScope,connectionAvailable,
                             ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,card.secondary,drawingAccent=if(dark) Color(0xFFFF86DD) else Color(0xFF94006F),
                             tolerance=7f/(density*zoom), names=nodeLabels.mapKeys { "node:${it.key}" }+
-                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface,captions=draftCaptions,
+                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface,resolvedRoutes=draftRoutes,captions=draftCaptions,
                             captionVariant=labelVariant,hoveredCaption=hoveredDraftCaption(scene,connections.drafts,captionPointer?.let(::worldPoint)))
                         for(edge in preview.edges) {
                             val label=routes.getValue(edge.id).label-boardOrigin

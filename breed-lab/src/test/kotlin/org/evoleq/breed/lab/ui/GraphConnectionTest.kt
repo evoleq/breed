@@ -39,10 +39,10 @@ class GraphConnectionTest {
     }
 
     @Test fun draftLabelAvoidsObservedLabelAndNodeWithoutMovingObservedGeometry() {
-        val route=LayoutPoint(180f,40f) to LayoutPoint(400f,40f)
+        val route=LayoutPoint(0f,40f) to LayoutPoint(600f,40f)
         val blocked=listOf(GraphBounds(280f,40f,160f,40f))
         val before=blocked.toList()
-        val label=draftConnectionLabel(route,100f,20f,blocked,1f)
+        val label=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),route,100f,20f,blocked,1f).label)
         assertTrue(label.x+label.width<=280f || label.x>=440f || label.y+label.height<=40f || label.y>=80f)
         assertEquals(before,blocked)
     }

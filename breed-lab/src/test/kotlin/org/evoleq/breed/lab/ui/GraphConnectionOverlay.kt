@@ -38,11 +38,11 @@ internal fun hoveredDraftCaption(scene: GraphHitScene, drafts: List<ConnectionDr
     return hit.id.takeIf { id -> drafts.any { "connection:${it.id}"==id && it.caption is ConnectionCaption.Text } }
 }
 
-/** Gallery rule for a member inside its group: use the largest exposed side gap.
- * Ties prefer right, bottom, left, top. Reversing the ordered pair uses the other
- * lane on that same side, including when endpoint centres coincide.
- * This is deliberately not general shape intersection or route planning. */
-private fun nestedConnectionLane(source: GraphBounds, target: GraphBounds): Pair<LayoutPoint,LayoutPoint>? {
+/** Nested gallery lanes: largest clear exposed gap, ties right/bottom/left/top.
+ * Reverse pairs retain their offset on the chosen side. If every lane is blocked,
+ * retain the largest-gap lane deterministically; this is not general routing. */
+private fun nestedConnectionLane(source: GraphBounds, target: GraphBounds,
+    visibleNodes: List<GraphBounds>): Pair<LayoutPoint,LayoutPoint>? {
     fun encloses(a: GraphBounds,b: GraphBounds)=b.x>=a.x && b.y>=a.y &&
         b.x+b.width<=a.x+a.width && b.y+b.height<=a.y+a.height
     val sourceOutside=encloses(source,target)
@@ -52,24 +52,38 @@ private fun nestedConnectionLane(source: GraphBounds, target: GraphBounds): Pair
     val inner=if(sourceOutside) target else source
     val gaps=listOf(outer.x+outer.width-inner.x-inner.width,
         outer.y+outer.height-inner.y-inner.height,inner.x-outer.x,inner.y-outer.y)
-    val side=gaps.indices.maxByOrNull { gaps[it] }!!
-    val horizontal=side==1 || side==3
-    val tangent=if(horizontal) inner.width else inner.height
-    val lane=min(22f,tangent/4f)*(if(sourceOutside) 1f else -1f)
-    val x=inner.x+inner.width/2+if(horizontal) lane else 0f
-    val y=inner.y+inner.height/2+if(horizontal) 0f else lane
-    val ends=when(side) {
-        0 -> LayoutPoint(outer.x+outer.width,y) to LayoutPoint(inner.x+inner.width,y)
-        1 -> LayoutPoint(x,outer.y+outer.height) to LayoutPoint(x,inner.y+inner.height)
-        2 -> LayoutPoint(outer.x,y) to LayoutPoint(inner.x,y)
-        else -> LayoutPoint(x,outer.y) to LayoutPoint(x,inner.y)
+    fun lane(side: Int): Pair<LayoutPoint,LayoutPoint> {
+        val horizontal=side==1 || side==3
+        val tangent=if(horizontal) inner.width else inner.height
+        val offset=min(22f,tangent/4f)*(if(sourceOutside) 1f else -1f)
+        val x=inner.x+inner.width/2+if(horizontal) offset else 0f
+        val y=inner.y+inner.height/2+if(horizontal) 0f else offset
+        val ends=when(side) {
+            0 -> LayoutPoint(outer.x+outer.width,y) to LayoutPoint(inner.x+inner.width,y)
+            1 -> LayoutPoint(x,outer.y+outer.height) to LayoutPoint(x,inner.y+inner.height)
+            2 -> LayoutPoint(outer.x,y) to LayoutPoint(inner.x,y)
+            else -> LayoutPoint(x,outer.y) to LayoutPoint(x,inner.y)
+        }
+        return if(sourceOutside) ends else ends.second to ends.first
     }
-    return if(sourceOutside) ends else ends.second to ends.first
+    val blockers=visibleNodes.filter { it!=source && it!=target }
+    fun clear(route: Pair<LayoutPoint,LayoutPoint>): Boolean {
+        val (a,b)=route
+        // Include the arrow's transverse extent as well as the dashed shaft.
+        val left=min(a.x,b.x)-if(a.x==b.x) 5f else 0f
+        val right=max(a.x,b.x)+if(a.x==b.x) 5f else 0f
+        val top=min(a.y,b.y)-if(a.y==b.y) 5f else 0f
+        val bottom=max(a.y,b.y)+if(a.y==b.y) 5f else 0f
+        return blockers.none { it.x<right && it.x+it.width>left && it.y<bottom && it.y+it.height>top }
+    }
+    val ranked=gaps.indices.sortedWith(compareByDescending<Int> { gaps[it] }.thenBy { it })
+    return ranked.firstOrNull { gaps[it]>0f && clear(lane(it)) }?.let(::lane) ?: lane(ranked.first())
 }
 
 /** Current endpoint bounds are the only geometry authority; no stored pointer route. */
-internal fun connectionRoute(source: GraphBounds, target: GraphBounds): Pair<LayoutPoint,LayoutPoint> {
-    nestedConnectionLane(source,target)?.let { return it }
+internal fun connectionRoute(source: GraphBounds, target: GraphBounds,
+    visibleNodes: List<GraphBounds> = emptyList()): Pair<LayoutPoint,LayoutPoint> {
+    nestedConnectionLane(source,target,visibleNodes)?.let { return it }
     fun center(b: GraphBounds)=LayoutPoint(b.x+b.width/2,b.y+b.height/2)
     val a=center(source); val b=center(target)
     fun boundary(bounds: GraphBounds, from: LayoutPoint, to: LayoutPoint): LayoutPoint {
@@ -84,8 +98,9 @@ internal fun connectionRoute(source: GraphBounds, target: GraphBounds): Pair<Lay
 
 /** Separate lane keeps an observed route visible even for the same directed pair.
  * Intersect the shifted centre line with the actual endpoint rectangles. */
-internal fun draftConnectionRoute(source: GraphBounds, target: GraphBounds): Pair<LayoutPoint,LayoutPoint> {
-    nestedConnectionLane(source,target)?.let { return it }
+internal fun draftConnectionRoute(source: GraphBounds, target: GraphBounds,
+    visibleNodes: List<GraphBounds> = emptyList()): Pair<LayoutPoint,LayoutPoint> {
+    nestedConnectionLane(source,target,visibleNodes)?.let { return it }
     val dx=target.x+target.width/2-source.x-source.width/2
     val dy=target.y+target.height/2-source.y-source.height/2
     val distance=hypot(dx,dy)
@@ -100,18 +115,6 @@ internal fun draftConnectionRoute(source: GraphBounds, target: GraphBounds): Pai
         return LayoutPoint(x+vx*t,y+vy*t)
     }
     return end(source,dx,dy) to end(target,-dx,-dy)
-}
-
-/** Labels share exactly the same resolved bounds between paint and picking. */
-internal fun draftConnectionLabel(route: Pair<LayoutPoint,LayoutPoint>, width: Float, height: Float,
-    blocked: List<GraphBounds>, zoom: Float): GraphBounds {
-    val middle=LayoutPoint((route.first.x+route.second.x)/2,(route.first.y+route.second.y)/2)
-    fun candidate(row: Int)=GraphBounds(middle.x+3f/zoom,
-        middle.y+(6f+row*(height*zoom+8f))/zoom-2f/zoom,width+6f/zoom,height+4f/zoom)
-    fun overlaps(a: GraphBounds,b: GraphBounds)=a.x<b.x+b.width && a.x+a.width>b.x &&
-        a.y<b.y+b.height && a.y+a.height>b.y
-    return (0..20).asSequence().flatMap { if(it==0) sequenceOf(0) else sequenceOf(it,-it) }
-        .map(::candidate).firstOrNull { label -> blocked.none { overlaps(label,it) } } ?: candidate(0)
 }
 
 /** Derived only: Anchor has a circle, Text has only its padded mask, Hidden has neither. */
@@ -150,6 +153,7 @@ internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene,
     tolerance: Float = 7f/(density*zoom), names: Map<String,String> = emptyMap(),
     presentationZoom: Float = zoom, labelSurface: Color = Color.White,
     captions: Map<String,DraftCaptionGeometry> = emptyMap(),
+    resolvedRoutes: Map<String,Pair<LayoutPoint,LayoutPoint>>,
     captionVariant: CaptionVariant = CaptionVariant.B, hoveredCaption: String? = null) {
     val measurer=rememberTextMeasurer()
     val cueScale=1f/presentationZoom
@@ -175,8 +179,7 @@ internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene,
             drawPath(arrow,color)
         }
         session.drafts.forEach { draft ->
-            val a=endpointBounds(draft.source,scene);val b=endpointBounds(draft.target,scene)
-            if(a!=null && b!=null) draftConnectionRoute(a,b).let { (start,end) -> line(start,end) }
+            resolvedRoutes["connection:${draft.id}"]?.let { (start,end) -> line(start,end) }
         }
         // Opaque padded text replaces the shaft beneath it; only Anchor paints a circle.
         session.drafts.forEach { draft ->
@@ -205,15 +208,16 @@ internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene,
         }
         // Preserve exact arrowheads even when a short shaft cannot fit a full caption.
         session.drafts.forEach { draft ->
-            val a=endpointBounds(draft.source,scene); val b=endpointBounds(draft.target,scene)
-            if(a!=null && b!=null) draftConnectionRoute(a,b).let { (start,end) -> line(start,end,true) }
+            resolvedRoutes["connection:${draft.id}"]?.let { (start,end) -> line(start,end,true) }
         }
         if(gesture!=null) {
             val source=endpointBounds(gesture.source,scene)
             if(source!=null) {
                 val bounds=candidate?.let { endpointBounds(it,scene) }
                 val end=bounds ?: GraphBounds(gesture.current.x,gesture.current.y,0f,0f)
-                connectionRoute(source,end).let { (a,b) -> line(a,b,color=connectionInk(ink,drawingAccent,active=true)) }
+                val previewRoute=if(bounds!=null) draftConnectionRoute(source,bounds,scene.nodes.values.toList())
+                    else connectionRoute(source,end,scene.nodes.values.toList())
+                previewRoute.let { (a,b) -> line(a,b,color=connectionInk(ink,drawingAccent,active=true)) }
                 if(bounds!=null) {
                     val top=screen(LayoutPoint(bounds.x,bounds.y))
                     if(cue==ConnectionCue.OUTLINE) drawRect(drawingAccent,top,Size(bounds.width*density*zoom,bounds.height*density*zoom),style=Stroke(length(3f)))
