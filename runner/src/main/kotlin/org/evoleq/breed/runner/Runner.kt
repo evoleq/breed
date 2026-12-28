@@ -57,14 +57,24 @@ sealed interface Tick {
     data class Revoked(val state: Cooperation) : Tick
 }
 
+/** Keeps a finished reply that was not accepted, only for reading. Returns a sentence for the operator. */
+fun interface RejectedReplies { fun keep(claim: Claim, reply: AgentOutput, reason: String): String }
+
+/** Agent turns may change the workspace only here. Every other turn is read-only and safe to repeat. */
+internal val Phase.mayHaveEffects: Boolean get() = this == Phase.IMPLEMENT
+
 private sealed interface Dispatch {
     data class Ready(val claim: Claim, val task: Task, val runner: RunnerSpec) : Dispatch
     data class Idle(val tick: Tick) : Dispatch
 }
 
-/** One mission, one persisted claim at a time. Multiple projects need no shared service. */
+/**
+ * One mission, one persisted claim at a time. Multiple projects need no shared service.
+ * Without [rejectedReplies], the text of a rejected reply is lost.
+ */
 class Runner(private val store: MissionStore, private val herd: Herd,
-             private val clock: Clock = Clock.systemUTC()) {
+             private val clock: Clock = Clock.systemUTC(),
+             private val rejectedReplies: RejectedReplies? = null) {
     fun next(): Tick = next(expectedWait = null)
 
     /** One authenticated credit-funded implementation turn, bound to the exact deferred dispatch. */
@@ -138,6 +148,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                 }
             }
         }
+        catch (e: EvidenceRejected) { return evidenceRejected(claim, dispatch.task.phase, e) }
         catch (e: Exception) {
             if (e is InterruptedException) Thread.currentThread().interrupt()
             return store.transact { snapshot ->
@@ -148,7 +159,8 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                 Update(updated, Tick.Blocked("Execution outcome uncertain: $detail", claim))
             }
         }
-        return store.transact { snapshot ->
+        var rejection: String? = null
+        val tick = store.transact<Tick> { snapshot ->
             val state = snapshot.state
             when {
                 snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
@@ -156,12 +168,37 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                 else -> when (val result = evolve(state, Event(state.mission, claim.id,
                     state.revision, claim.participant, report.command, report.messages))) {
                     is Transition.Applied -> Update(snapshot.copy(state = result.state, claim = null).recordUsage(claim, DispatchOutcome.APPLIED, report.usage), Tick.Advanced(result.state))
-                    is Transition.Rejected -> Update(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, report.usage), Tick.Blocked(result.reason, claim))
+                    is Transition.Rejected -> {
+                        rejection = result.reason
+                        Update(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, report.usage), Tick.Blocked(result.reason, claim))
+                    }
                     is Transition.Duplicate -> Update(snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN, report.usage), Tick.Blocked("Unexpected duplicate completion", claim))
                 }
             }
         }
+        return rejection?.let { Tick.Blocked(keeping(claim, report, it, it), claim) } ?: tick
     }
+
+    /** The agent ended normally. Only a turn that may have changed something keeps an uncertain outcome. */
+    private fun evidenceRejected(claim: Claim, phase: Phase, failure: EvidenceRejected): Tick {
+        val reason = failure.message.orEmpty()
+        val (outcome, text) = if (phase.mayHaveEffects) DispatchOutcome.UNCERTAIN to "Execution outcome uncertain: $reason"
+            else DispatchOutcome.REJECTED to "Reply rejected: $reason"
+        val stopped = store.transact { snapshot ->
+            when {
+                snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
+                snapshot.state.phase == Phase.HALTED && !phase.mayHaveEffects -> Update(
+                    snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, failure.usage),
+                    Tick.Revoked(snapshot.state))
+                else -> Update<Tick?>(snapshot.recordUsage(claim, outcome, failure.usage), null)
+            }
+        }
+        return stopped ?: Tick.Blocked(keeping(claim, failure.reply, reason, text), claim)
+    }
+
+    /** Runs after the outcome is stored, so a failure to keep the text never changes the mission. */
+    private fun keeping(claim: Claim, reply: AgentOutput, reason: String, text: String): String =
+        listOfNotNull(text, rejectedReplies?.keep(claim, reply, reason)).joinToString(". ")
 
     /** Ordinary handoffs need no user input. Return at a gate or uncertain effect. */
     fun untilGate(): Tick {
@@ -184,7 +221,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         else snapshot, result)
     }
 
-    /** The operator has inspected an uncertain effect or a completed, rejected planning dialogue. */
+    /** The operator has inspected an uncertain effect or the rejected reply of a completed read-only turn. */
     fun releaseForRetry(operator: Participant, dispatchId: String): Boolean = store.transact { snapshot ->
         val claim = snapshot.claim
         val attempt = snapshot.usage.lastOrNull { it.dispatchId == dispatchId }
@@ -193,7 +230,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             attempt == null) {
             Update(snapshot, false)
         } else if (attempt.outcome == DispatchOutcome.REJECTED &&
-            snapshot.state.phase in setOf(Phase.REVIEWER_DIALOGUE, Phase.IMPLEMENTOR_DIALOGUE)) {
+            !snapshot.state.phase.mayHaveEffects) {
             // Preserve the rejection and its receipt. A new turn gets its own dispatch ID.
             Update(snapshot.copy(claim = null), true)
         } else if (attempt.outcome == DispatchOutcome.UNCERTAIN) {

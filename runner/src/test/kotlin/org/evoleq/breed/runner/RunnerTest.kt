@@ -76,6 +76,81 @@ private fun rejectedDialogue() = withStore { dir ->
     println("PASS rejectedDialogue")
 }
 
+private fun rejectedReadOnlyTurns() {
+    val contract = VerificationContract("breed", "verify-v1", "local-verifier", requireCodeReview = true)
+    val evidence = Evidence("a".repeat(40), listOf("test:demo"), CodeAspect.entries.map {
+        CodeExcerpt(CodeSelection("example.kt", 1, 1, it, "Example"), "val example = true") })
+    val usage = UsageReport(UsageCoverage.PARTIAL, listOf(RequestUsage("r1", "fixture", evidenceRef = "receipt:r1")))
+    val incomplete = AgentOutput(Command.Review(evidence.copy(code = evidence.code.drop(1)), true, "Looks good"), usage = usage)
+
+    /** Runs a mission up to [phase], whose first turn answers with [first]. Later turns answer correctly. */
+    fun mission(phase: Phase, first: (Path) -> AgentOutput, test: (Runner, List<String>) -> Unit) = withStore { dir ->
+        var failed = false
+        val kept = mutableListOf<String>()
+        lateinit var runner: Runner
+        val agent = reporting { task ->
+            if (task.phase == phase && !failed) { failed = true; first(dir) } else AgentOutput(when (task.phase) {
+                Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(task.proposal!!.id)
+                Phase.IMPLEMENT -> Command.Handover(evidence)
+                Phase.REVIEW -> Command.Review(evidence, true, "Checked again")
+                else -> Command.Propose("Plan")
+            })
+        }
+        val genesis = Cooperation.start("demo", listOf(human, reviewer, implementor), verificationContract = contract)
+        runner = Runner(FileMissionStore(dir, genesis),
+            Herd(RunnerSpec("review", reviewer, agent), RunnerSpec("implement", implementor, agent)),
+            rejectedReplies = { claim, reply, reason ->
+                check(runner.status().usage.last().outcome != DispatchOutcome.STARTED) { "The outcome must be stored first" }
+                kept += "${claim.id} $reason ${reply.command}"; "Kept as ${claim.id}"
+            })
+        while (runner.status().state.phase != phase) when (runner.status().state.phase) {
+            Phase.INITIAL_GATE -> runner.decide(Command.Approve(runner.status().state.reviewerPlan!!.id))
+            Phase.PLAN_GATE -> runner.decide(Command.Approve(runner.status().state.proposal!!.id))
+            Phase.VERIFICATION -> check(runner.verified(contract.verifier, "verified", VerificationReceipt(contract.repository,
+                contract.id, runner.status().state.handoverId!!, evidence.commit, true, "test", "report")) is Transition.Applied)
+            else -> runner.next()
+        }
+        test(runner, kept)
+    }
+    fun invalidEvidence(): Nothing = throw EvidenceRejected(incomplete, "Invalid source evidence: example.kt")
+
+    for (first in listOf<(Path) -> AgentOutput>({ incomplete }, { invalidEvidence() })) mission(Phase.REVIEW, first) { runner, kept ->
+        val before = runner.status().state
+        val blocked = runner.next() as Tick.Blocked
+        val id = blocked.claim!!.id
+        check("Kept as $id" in blocked.reason && kept.single().startsWith(id) && "Looks good" in kept.single())
+        check(runner.status().state == before && runner.status().usage.last().outcome == DispatchOutcome.REJECTED)
+        check(runner.status().usage.last().report == usage)
+        check("The owner can release" in runner.output().next.text && runner.next() is Tick.Pending && kept.size == 1)
+        check(!runner.releaseForRetry(reviewer, id) && !runner.releaseForRetry(human, "wrong"))
+        check(runner.releaseForRetry(human, id) && !runner.releaseForRetry(human, id))
+        check(runner.status().state == before)
+        check((runner.untilGate() as Tick.Gate).state.phase == Phase.FINAL_GATE)
+        check(runner.status().state.review!!.command.explanation == "Checked again")
+        check(runner.status().usage.single { it.dispatchId == id }.outcome == DispatchOutcome.REJECTED)
+    }
+    // An implementation turn may have changed something. Its rejected handover must not start the work again.
+    mission(Phase.IMPLEMENT, { AgentOutput(Command.Handover(evidence.copy(code = emptyList()))) }) { runner, kept ->
+        val id = (runner.next() as Tick.Blocked).claim!!.id
+        check(kept.size == 1 && runner.status().usage.last().outcome == DispatchOutcome.REJECTED)
+        check("cannot be released" in runner.output().next.text && !runner.releaseForRetry(human, id))
+    }
+    mission(Phase.IMPLEMENT, { invalidEvidence() }) { runner, kept ->
+        check("Execution outcome uncertain" in (runner.next() as Tick.Blocked).reason && kept.size == 1)
+        check(runner.status().usage.last().outcome == DispatchOutcome.UNCERTAIN)
+    }
+    // Stopped by the owner while the reviewer was working.
+    mission(Phase.REVIEW, { dir ->
+        Runner(FileMissionStore(dir, Cooperation.start("demo", listOf(human, reviewer, implementor),
+            verificationContract = contract)), Herd()).decide(Command.Stop("Withdraw"))
+        invalidEvidence()
+    }) { runner, kept ->
+        check(runner.next() is Tick.Revoked && kept.isEmpty())
+        check(runner.status().claim == null && runner.status().usage.last().outcome == DispatchOutcome.REVOKED)
+    }
+    println("PASS rejectedReadOnlyTurns")
+}
+
 private fun durableClaim() = withStore { dir ->
     val store = FileMissionStore(dir, initial())
     var executions = 0
@@ -196,7 +271,7 @@ private fun usageAccounting() = withStore { dir ->
     val rejected = Runner(FileMissionStore(dir, initial()), Herd(RunnerSpec("review", reviewer, bad))).runWithOutput()
     check(rejected.next.kind == OutputKind.BLOCKED)
     check(rejected.usage.last().outcome == DispatchOutcome.REJECTED)
-    check(!reopened.releaseForRetry(human, rejected.usage.last().dispatchId))
+    check(reopened.releaseForRetry(human, rejected.usage.last().dispatchId))
     check(rejected.usage.knownUsage().single { it.unit == "total_tokens" }.amount == "3000".toBigDecimal())
     check(rejected.usage.knownUsage().single { it.unit == "credits:fixture-credit" }.amount == "0.5".toBigDecimal())
     check(rejected.render().contains("credits=unknown"))
@@ -416,6 +491,7 @@ fun main(args: Array<String>) {
     verificationBindsContractAndCandidate()
     operatorReconcilesUncertainDispatch()
     rejectedDialogue()
+    rejectedReadOnlyTurns()
     singleFundedTurn()
-    println("All 14 runner scenarios passed.")
+    println("All 15 runner scenarios passed.")
 }

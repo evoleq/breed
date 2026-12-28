@@ -102,22 +102,18 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     }
     val herd = if (agents.isEmpty()) Herd() else Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->
         record("reviewer", task.revision)
-        keepingRejectedReply(config.runtimeDirectory, "reviewer", task.revision) {
-            managedWorktree(config.project, workspaces,
-                { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
-            ) { workspace -> environment(reviewerAgent, workspace, "reviewerInstructions") }.report(task)
-        }
+        managedWorktree(config.project, workspaces,
+            { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
+        ) { workspace -> environment(reviewerAgent, workspace, "reviewerInstructions") }.report(task)
     }), RunnerSpec("${implementorAgent.provider.id}-implement", implementor, reporting { task ->
         record("implementor", task.revision)
-        keepingRejectedReply(config.runtimeDirectory, "implementor", task.revision) {
-            managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
-            ) { workspace ->
-                environment(implementorAgent, workspace, "implementorInstructions",
-                    checkAccountQuota = args[1] != "use-credits-once", readOnly = args[1] == "run-read-only")
-            }.report(task)
-        }
+        managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
+        ) { workspace ->
+            environment(implementorAgent, workspace, "implementorInstructions",
+                checkAccountQuota = args[1] != "use-credits-once", readOnly = args[1] == "run-read-only")
+        }.report(task)
     }))
-    val runner = Runner(store, herd, clock)
+    val runner = Runner(store, herd, clock, RejectedReplyFiles(config.runtimeDirectory))
     fun render(result: Transition) {
         check(result !is Transition.Rejected) { (result as Transition.Rejected).reason }
         print(runner.output().render())
