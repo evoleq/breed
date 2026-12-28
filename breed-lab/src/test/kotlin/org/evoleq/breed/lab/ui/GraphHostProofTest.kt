@@ -8,9 +8,92 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import androidx.compose.ui.geometry.Rect
 
 class GraphHostProofTest {
+    @Test fun manualConnectionsAllowPriorSavePersistentLockAndNextGesture() {
+        val directory = Files.createTempDirectory("breed-ui004-host-")
+        val path = directory.resolve("layout.json")
+        val fixture = irrigationConnectionFixture()
+        val original = encodeGraphLayout(fixture.layout)
+        try {
+            Files.writeString(path, original)
+            val saved = LayoutPoint(225f, 400f)
+            assertEquals(LayoutWrite.Saved, JsonGraphLayoutStore(path, fixture.scope).saveNode("tank", saved))
+            assertTrue(Files.exists(path.resolveSibling("layout.json.lock")))
+            assertTrue(Files.readString(path) != original)
+            val proof = GraphHostProof(path, original, connectionMode = ConnectionShowcaseMode.MANUAL)
+            proof.recordConnectionState(ConnectionSession(), 1)
+            proof.verifyConnectionFixture()
+            val source = ConnectionEndpoint.Node(fixture.scope, "tank")
+            val target = ConnectionEndpoint.Group(fixture.scope, "PLANTS")
+            val flow = graphConnectionFlow()
+            val scene = connectionFixtureHitScene(fixture)
+            val begun = flow.evolve(ConnectionSession(), ConnectionAction.Begin(1, source,
+                saved, scene, fixture.scope, true)).state
+            proof.recordConnectionState(begun, 1)
+            val accepted = flow.evolve(begun, ConnectionAction.Release(1, "draft-1",
+                LayoutPoint(600f, 55f), scene, fixture.scope, true, 1f)).state
+            assertEquals(listOf(ConnectionDraft("draft-1", source, target)), accepted.drafts)
+            proof.recordConnectionState(accepted, 1)
+            proof.verifyConnectionFixture()
+            // A valid unrelated save between gestures establishes a new command baseline.
+            assertEquals(LayoutWrite.Saved, JsonGraphLayoutStore(path, fixture.scope).saveNode("tank", saved))
+            proof.recordConnectionState(accepted, 2)
+            val next = flow.evolve(accepted, ConnectionAction.Begin(2, source,
+                saved, scene, fixture.scope, true)).state
+            proof.recordConnectionState(next, 2)
+            val cancelled = flow.evolve(next, ConnectionAction.Cancel(2)).state
+            assertEquals(accepted, cancelled)
+            proof.recordConnectionState(cancelled, 2) // Escape, then Reset/close.
+            proof.recordConnectionState(flow.evolve(cancelled, ConnectionAction.Reset).state, 2)
+            proof.verifyConnectionFixture()
+            val loaded = JsonGraphLayoutStore(path, fixture.scope).read() as LayoutRead.Loaded
+            assertEquals(saved, loaded.layout.positions["tank"])
+        } finally {
+            Files.deleteIfExists(path)
+            Files.deleteIfExists(path.resolveSibling("layout.json.lock"))
+            Files.delete(directory)
+        }
+    }
+
+    @Test fun connectionWriteIsRejectedAtReleaseAndSameFrameCloseWithoutComposition() {
+        val source = ConnectionEndpoint.Node("test", "source")
+        val active = ConnectionSession(gesture = ConnectionGesture(1, source,
+            LayoutPoint(0f, 0f), LayoutPoint(10f, 10f)))
+        for (next in listOf(active, ConnectionSession())) {
+            val proof = GraphHostProof(Path.of("unused-layout.json"), "unused",
+                connectionMode = ConnectionShowcaseMode.MANUAL)
+            proof.recordConnectionState(ConnectionSession(), 3)
+            proof.recordConnectionState(active, 3)
+            assertFailsWith<IllegalStateException> { proof.recordConnectionState(next, 4) }
+            assertFailsWith<IllegalStateException> { proof.verifyConnectionFixture() }
+        }
+    }
+
+    @Test fun automatedConnectionProofStillRejectsChangedFixtureAndLock() {
+        val directory = Files.createTempDirectory("breed-ui004-host-")
+        val path = directory.resolve("layout.json")
+        val lock = path.resolveSibling("layout.json.lock")
+        try {
+            for (mode in listOf(ConnectionShowcaseMode.UNATTENDED, ConnectionShowcaseMode.GUIDED)) {
+                Files.writeString(path, "original")
+                val proof = GraphHostProof(path, "original", connectionMode = mode)
+                proof.verifyConnectionFixture()
+                Files.writeString(lock, "")
+                assertFailsWith<IllegalStateException> { proof.verifyConnectionFixture() }
+                Files.delete(lock)
+                Files.writeString(path, "changed")
+                assertFailsWith<IllegalStateException> { proof.verifyConnectionFixture() }
+            }
+        } finally {
+            Files.deleteIfExists(lock)
+            Files.deleteIfExists(path)
+            Files.delete(directory)
+        }
+    }
+
     @Test fun onlyMeasuredGeometryMatchingTheCurrentTransformCanSupplyTheClick() {
         val viewport = Rect(0f, 200f, 1200f, 900f)
         val beforeFit = Rect(552f, 318f, 732f, 384f)

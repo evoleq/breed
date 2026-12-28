@@ -46,6 +46,12 @@ internal fun graphHostWidthDp(value: String?): Int = when (value) {
 internal fun runGraphHostProof() {
     val path = graphHostProofPath(System.getenv("BREED_GRAPH_HOST_PROOF_DIR"), System.getenv("BREED_GRAPH_LAYOUT_PATH"))
     val connectionMode=connectionShowcaseMode(System.getenv("BREED_CONNECTION_MODE"))
+    val connectionFixture = when (System.getenv("BREED_CONNECTION_FIXTURE")) {
+        null, "mission" -> null
+        "irrigation" -> irrigationConnectionFixture()
+        else -> error("BREED_CONNECTION_FIXTURE must be mission or irrigation")
+    }
+    require(connectionFixture == null || connectionMode != null) { "Irrigation requires an explicit connection mode" }
     require(connectionMode!=null || System.getenv("BREED_GRAPH_THEME") != "dark") { "Assignment checkpoint requires light theme" }
     val route = System.getenv("BREED_ASSIGNMENT_ROUTE")?.let { AssignmentRoute.valueOf(it) }
     require(connectionMode==null || route==null) { "Connection comparison cannot run an assignment route" }
@@ -59,13 +65,17 @@ internal fun runGraphHostProof() {
     val positions = syntheticGeometry.keys.sorted().mapIndexed { index, id ->
         id to LayoutPoint(40f + index % 4 * 240f, 40f + index / 4 * 130f)
     }.toMap()
-    val fixture = encodeGraphLayout(if (route != null || connectionMode!=null) assignmentFixture(case) else GraphLayout("ui004-synthetic-process-v1", positions,
+    val fixture = encodeGraphLayout(connectionFixture?.layout ?: if (route != null || connectionMode!=null) assignmentFixture(case) else GraphLayout("ui004-synthetic-process-v1", positions,
         positions.keys.associateWith { LayoutMembership.Free }))
     Files.writeString(path, fixture, CREATE_NEW)
-    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it,case=case) }, manual, pacing, widthDp = widthDp, connectionMode=connectionMode)
+    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it,case=case) }, manual, pacing, widthDp = widthDp, connectionMode=connectionMode, connectionFixture=connectionFixture)
     try {
-        graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), proof)
-        if (!manual) {
+        graphDesignPreview(mutableStateOf(connectionFixture?.revision ?: PreviewRevision(syntheticRows(), syntheticGeometry)), proof)
+        if (connectionMode == ConnectionShowcaseMode.MANUAL) {
+            proof.verifyConnectionFixture()
+            println("CONNECTION MANUAL closed fixture=${proof.connectionScope} connectionWrites=0; operator must verify gestures; no automatic PASS")
+        }
+        if (!manual && connectionMode != ConnectionShowcaseMode.MANUAL) {
             check(proof.passed) { "Graph host proof failed or was closed before PASS" }
             if (route != null && case in listOf(AssignmentCase.FREE, AssignmentCase.MOVE, AssignmentCase.CREATE)) {
                 val reopened = GraphHostProof(path, fixture, AssignmentScenario(route,case=case), pacingMs = pacing, reload = true, widthDp = widthDp)
@@ -126,7 +136,9 @@ internal fun currentMeasuredOwnerBounds(observation: GraphHostObservation): Rect
 internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: String,
     val scenario: AssignmentScenario? = null, val manual: Boolean = false,
     val pacingMs: Long = 0, val reload: Boolean = false, val widthDp: Int = 1320,
-    val connectionMode: ConnectionShowcaseMode? = null) {
+    val connectionMode: ConnectionShowcaseMode? = null,
+    val connectionFixture: ConnectionGalleryFixture? = null) {
+    val connectionScope get() = connectionFixture?.scope ?: "ui004-synthetic-process-v1"
     var connectionScene: GraphHitScene? = null
     var connectionGuidance by mutableStateOf("")
     var connectionCue by mutableStateOf(ConnectionCue.OUTLINE)
@@ -141,6 +153,21 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     private val detailNode get() = observation.detailNode
     var passed = false
         private set
+    private var connectionWriteBaseline: Int? = null
+    private var currentWriteAttempts = 0
+
+    /** Synchronous gesture boundary: includes release/cancel and close before another frame. */
+    fun recordConnectionState(session: ConnectionSession, writeAttempts: Int) {
+        currentWriteAttempts = writeAttempts
+        verifyConnectionWrites()
+        connectionWriteBaseline = if (session.gesture == null) null else connectionWriteBaseline ?: writeAttempts
+    }
+
+    private fun verifyConnectionWrites() {
+        connectionWriteBaseline?.let { baseline ->
+            check(currentWriteAttempts == baseline) { "Connection attempted a layout write" }
+        }
+    }
 
     @Composable
     fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null,
@@ -153,7 +180,22 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
             measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, connectionReloads, connectionReloadProblem, layoutWriteAttempts, graphClicks, contextOpen)
-        SideEffect { observation = captured }
+        SideEffect {
+            val previous = observation
+            observation = captured
+            if (connectionMode == ConnectionShowcaseMode.MANUAL &&
+                (previous.connections.gesture?.id != captured.connections.gesture?.id ||
+                    previous.connections.drafts != captured.connections.drafts)) {
+                verifyConnectionFixture()
+                val outcome = when {
+                    captured.connections.drafts.size > previous.connections.drafts.size -> "accepted"
+                    previous.connections.gesture != null && captured.connections.gesture == null &&
+                        previous.connections.drafts == captured.connections.drafts -> "cancelled-or-rejected"
+                    else -> "state"
+                }
+                println("CONNECTION MANUAL outcome=$outcome scope=$connectionScope state=${captured.connections} connectionWrites=0")
+            }
+        }
     }
 
     fun measured(id: String): Modifier = Modifier.composed {
@@ -168,6 +210,9 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
 
     fun markPassed() { passed = true }
     fun verifyConnectionFixture() {
+        verifyConnectionWrites()
+        // Manual gallery permits ordinary layout saves. A released store lock file persists.
+        if (connectionMode == ConnectionShowcaseMode.MANUAL) return
         check(Files.readString(layoutPath)==fixtureBytes) { "Connection changed disposable fixture" }
         check(Files.notExists(layoutPath.resolveSibling("layout.json.lock"))) { "Unexpected layout lock" }
     }
@@ -180,7 +225,14 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     /** One bounded trajectory: ready → real secondary click → actual popup → real Details click → render. */
     fun start(window: Window, close: () -> Unit): () -> Unit {
         check(SwingUtilities.isEventDispatchThread())
-        if(connectionMode!=null) return startConnectionWorkflow(this,window,close)
+        if(connectionMode == ConnectionShowcaseMode.MANUAL) {
+            connectionGuidance = if(connectionFixture == null)
+                "Manuell: rechte Taste ziehen; Escape bricht ab. Reset/Reload löschen Entwürfe. Keine automatische Eingabe."
+            else "Bewässerung: rechte Taste Wassertank → Pflanzenbank ziehen. Dann Pflanzenbank → Wasservorrat ziehen und Escape. Reset/Reload löschen Entwürfe."
+            println("CONNECTION MANUAL fixture=$connectionScope driver=none; use real host input; inspect drafts, identities and writes; close does not imply PASS")
+            return {}
+        }
+        if(connectionDriverEnabled(connectionMode)) return startConnectionWorkflow(this,window,close)
         if (manual) {
             println("ASSIGNMENT MANUAL route=${scenario?.route} fixture=$layoutPath; no automatic input or verification")
             return {}

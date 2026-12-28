@@ -131,7 +131,7 @@ internal fun graphDesignPreview() = graphDesignPreview(
 
 /** Injectable observable synthetic facts; the default entry and layout schema remain unchanged. */
 internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHostProof? = null) = application(exitProcessOnExit = proof == null) {
-    val publication by rememberPreviewPublication(source)
+    val publication by rememberPreviewPublication(source, proof?.connectionScope ?: "ui004-synthetic-process-v1")
     val preview = publication.scene
     if (preview == null) {
         Window(onCloseRequest = { exitApplication() }, title = "Breed Graph Design · Synthetic preview") {
@@ -155,7 +155,11 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     var pressedWorld by remember { mutableStateOf(LayoutPoint(0f,0f)) }
     var graphClicks by remember { mutableStateOf(0) }
     var layoutWriteAttempts by remember { mutableStateOf(0) }
-    fun dispatchConnection(action: ConnectionAction) { connections=connectionFlow.evolve(connections,action).state }
+    fun dispatchConnection(action: ConnectionAction) {
+        val next = connectionFlow.evolve(connections,action).state
+        proof?.recordConnectionState(next, layoutWriteAttempts)
+        connections = next
+    }
     val areaFlow=remember { graphAreaFlow() }
     var areaSelection by remember { mutableStateOf<AreaSelection>(AreaSelection.Inactive) }
     var areaGesture by remember { mutableStateOf(false) }
@@ -163,7 +167,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         areaSelection=areaFlow.evolve(areaSelection,action).state
     }
     val declaredGroups = remember {
-        DraftGroupKind.entries.map { group ->
+        proof?.connectionFixture?.groups ?: DraftGroupKind.entries.map { group ->
             LayoutGroupSpec(group.name, group.title,
                 preview.nodes.filter { groupFor(it.kind) == group }.map { it.id })
         }
@@ -172,7 +176,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         preview.nodes.associate { it.id to LayoutPoint(it.position.x, it.position.y) },
         declaredMemberships(declaredGroups),
     )) }
-    val layoutStore = remember { JsonGraphLayoutStore(proof?.layoutPath ?: previewLayoutPath(), "ui004-synthetic-process-v1") }
+    val layoutStore = remember { JsonGraphLayoutStore(proof?.layoutPath ?: previewLayoutPath(), proof?.connectionScope ?: "ui004-synthetic-process-v1") }
     val pendingDrops = remember { Channel<GraphPositionCommand>(Channel.UNLIMITED) }
     var layoutReady by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
@@ -186,6 +190,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         graphPositions = evolved.state
         evolved.commands.forEach { command ->
             layoutWriteAttempts++
+            proof?.recordConnectionState(connections, layoutWriteAttempts)
             layoutMessage = when (command) {
                 is GraphPositionCommand.PersistNode, is GraphPositionCommand.PersistNodes -> "Layout wird gespeichert …"
                 is GraphPositionCommand.PersistAssignment -> "Gruppenzuordnung wird gespeichert …"
@@ -372,7 +377,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 "group:${region.group.id}" to androidx.compose.ui.geometry.Rect(
                     Offset(region.x,region.y)*(density*zoom)+pan,
                     androidx.compose.ui.geometry.Size(region.width*density*zoom,region.height*density*zoom))
-            }, acceptedLayout = GraphLayout("ui004-synthetic-process-v1", graphPositions.positions,
+            }, acceptedLayout = GraphLayout(layoutStore.viewId, graphPositions.positions,
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
             groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText, feedbackText=feedbackText,
             connections=connections, connectionReloads=connectionReloads, connectionReloadProblem=connectionReloadProblem, layoutWriteAttempts=layoutWriteAttempts, graphClicks=graphClicks, contextOpen=context!=null,
@@ -444,8 +449,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             dismissContext()
             focusRequester.requestFocus()
         }
-        val connectionScope="ui004-synthetic-process-v1"
-        val connectionEnabled=proof?.connectionMode!=null
+        val connectionScope=layoutStore.viewId
+        val connectionEnabled=connectionInputEnabled(proof?.connectionMode)
         val connectionAvailable=layoutReady && !closing && !assignmentBusy && !creationBusy &&
             graphPositions.pendingDetaches.isEmpty() && graphPositions.assignmentConfirmation==null
         val pressGesture by rememberUpdatedState<(Offset,Boolean)->Unit>({ point,secondary ->
@@ -630,12 +635,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             BoxWithConstraints(Modifier.fillMaxWidth().then(proof?.measured("header") ?: Modifier)) {
                 val heading: @Composable () -> Unit = {
                     Column(Modifier.then(proof?.measured("header:title") ?: Modifier), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        DraftText("Mission · Prozessgraph",card.text,24,true)
-                        DraftText("Synthetischer Entwurf · 12 Knoten · Rollen, MCPs, Services und Ressourcen",card.secondary,13)
+                        DraftText(if(proof?.connectionFixture != null) "Bewässerung · Galerie" else "Mission · Prozessgraph",card.text,24,true)
+                        DraftText(if(proof?.connectionFixture != null) "Isolierter Entwurf · Wassertank und Farn · keine Mission" else "Synthetischer Entwurf · 12 Knoten · Rollen, MCPs, Services und Ressourcen",card.secondary,13)
                     }
                 }
                 val status: @Composable () -> Unit = {
-                    DraftText("INITIAL_GATE · Revision 1",card.secondary,13,
+                    DraftText(if(proof?.connectionFixture != null) proof.connectionScope else "INITIAL_GATE · Revision 1",card.secondary,13,
                         modifier=Modifier.then(proof?.measured("header:status") ?: Modifier))
                 }
                 if (maxWidth < 640.dp) Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {

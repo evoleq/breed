@@ -14,13 +14,17 @@ import javax.swing.Timer
 import javax.swing.RootPaneContainer
 import kotlin.math.roundToInt
 
-internal enum class ConnectionShowcaseMode { UNATTENDED, GUIDED }
+internal enum class ConnectionShowcaseMode { UNATTENDED, GUIDED, MANUAL }
 internal fun connectionShowcaseMode(value: String?): ConnectionShowcaseMode? = when(value) {
     null -> null
     "unattended" -> ConnectionShowcaseMode.UNATTENDED
     "guided" -> ConnectionShowcaseMode.GUIDED
-    else -> throw IllegalArgumentException("BREED_CONNECTION_MODE must be unattended or guided")
+    "manual" -> ConnectionShowcaseMode.MANUAL
+    else -> throw IllegalArgumentException("BREED_CONNECTION_MODE must be unattended, guided or manual")
 }
+
+internal fun connectionInputEnabled(mode: ConnectionShowcaseMode?) = mode != null
+internal fun connectionDriverEnabled(mode: ConnectionShowcaseMode?) = mode == ConnectionShowcaseMode.UNATTENDED || mode == ConnectionShowcaseMode.GUIDED
 
 /** Compose measures physical pixels from the content origin; AWT dispatch uses logical units. */
 internal fun connectionWindowPoint(pixel: Offset, contentOrigin: Offset, scaleX: Float, scaleY: Float): Offset {
@@ -104,7 +108,8 @@ internal fun startConnectionWorkflow(proof: GraphHostProof, window: Window, clos
     var destination=Offset.Zero
     var baseline: GraphLayout? = null
     var prior: List<ConnectionDraft> = emptyList()
-    val scope="ui004-synthetic-process-v1"
+    val scope=proof.connectionScope
+    val scenes=proof.connectionFixture?.scenes ?: connectionResultScenes
     fun endpoint(id: String): ConnectionEndpoint = if(id.startsWith("node:"))
         ConnectionEndpoint.Node(scope,id.substringAfter(':')) else ConnectionEndpoint.Group(scope,id.substringAfter(':'))
     lateinit var timer: Timer
@@ -135,7 +140,7 @@ internal fun startConnectionWorkflow(proof: GraphHostProof, window: Window, clos
         try {
             proof.sampleCoordinates()
             val observed=proof.observation
-            val scenario=connectionResultScenes[round]
+            val scenario=scenes[round]
             check(observed.layoutWriteAttempts==0) { "Layout command attempted" }
             check(observed.graphClicks==0 && !observed.contextOpen && observed.detailNode==null) { "Unexpected menu/navigation" }
             check(observed.connectionReloadProblem==null) { "Real Reload failed: ${observed.connectionReloadProblem}" }
@@ -218,7 +223,7 @@ internal fun startConnectionWorkflow(proof: GraphHostProof, window: Window, clos
                     proof.verifyConnectionFixture()
                     proof.markPassed()
                     guidance("Gate 2: Ist ◇ Entwurf mit Pfeil klar vom beobachteten Ablauf unterscheidbar – auch beim gleichen gerichteten Knotenpaar?")
-                    println("CONNECTION PASS gate=2 four-kinds observed-parallel Escape Reset real-Reload identities geometry membership writes=0 menus=0; owner comparison required")
+                    println("CONNECTION PASS fixture=${proof.connectionScope} gate=2 four-kinds observed-parallel Escape Reset real-Reload identities geometry membership writes=0 menus=0; owner comparison required")
                     finish()
                     if(proof.connectionMode==ConnectionShowcaseMode.UNATTENDED) close()
                 }

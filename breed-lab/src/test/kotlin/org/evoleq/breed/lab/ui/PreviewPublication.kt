@@ -28,12 +28,12 @@ internal data class PreviewPublication(
 )
 
 /** Validate the entire candidate before the single publication. No layout or execution capability.
- * The existing layout belongs to ui004-synthetic-process-v1, even on first load.
+ * The default layout belongs to ui004-synthetic-process-v1; isolated galleries supply their scope.
  * Existing layout cannot safely migrate topology, graph scope or declared group membership.
  * Reject those changes; content revisions preserve every layout and interaction owner.
  * Blank local node IDs are readable graph identities but cannot enter the writable layout.
  */
-internal fun previewPublicationFlow() = Flow<PreviewPublication, PreviewRevision, GraphPositionCommand> {
+internal fun previewPublicationFlow(expectedScope: String = "ui004-synthetic-process-v1") = Flow<PreviewPublication, PreviewRevision, GraphPositionCommand> {
     on<PreviewRevision> { previous, revision ->
         val candidate = projectPreview(revision.facts, revision.geometry, revision.policy)
         val next = (candidate as? PreviewCandidate.Accepted)?.projection
@@ -43,7 +43,7 @@ internal fun previewPublicationFlow() = Flow<PreviewPublication, PreviewRevision
             next == null -> PreviewPublicationFailure.Candidate(candidate)
             next.nodes.isEmpty() || next.nodes.any { !it.position.x.isFinite() || !it.position.y.isFinite() } ->
                 PreviewPublicationFailure.InvalidGeometry
-            graphScope(next) != "ui004-synthetic-process-v1" -> PreviewPublicationFailure.GraphChanged
+            graphScope(next) != expectedScope -> PreviewPublicationFailure.GraphChanged
             blankNode != null -> PreviewPublicationFailure.BlankNodeIdentity(blankNode.id)
             old != null && topology(old) != topology(next) -> PreviewPublicationFailure.TopologyChanged
             old != null && old.nodes.associate { it.id to it.kind } != next.nodes.associate { it.id to it.kind } ->
@@ -65,10 +65,10 @@ private fun topology(scene: PreviewProjection) = scene.snapshot.elements().assoc
  * Exceptions deliberately escape the structured effect; no retry or fallback catches.
  */
 @Composable
-internal fun rememberPreviewPublication(source: State<PreviewRevision>): State<PreviewPublication> {
-    val publication = remember { mutableStateOf(PreviewPublication()) }
-    val flow = remember { previewPublicationFlow() }
-    LaunchedEffect(source) {
+internal fun rememberPreviewPublication(source: State<PreviewRevision>, expectedScope: String = "ui004-synthetic-process-v1"): State<PreviewPublication> {
+    val publication = remember(source, expectedScope) { mutableStateOf(PreviewPublication()) }
+    val flow = remember(expectedScope) { previewPublicationFlow(expectedScope) }
+    LaunchedEffect(source, expectedScope) {
         snapshotFlow { source.value }.collect { revision ->
             publication.value = flow.evolve(publication.value, revision).state
         }
