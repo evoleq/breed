@@ -153,3 +153,11 @@ The DSL should first support named definitions, reusable role defaults, componen
 [UI 004.c — Contextual editing](breed-lab-ui-004-c.md) is prepared only on product baseline `23199a4`. UI 004.b is DONE and integrated into the UI-004 feature branch by fast-forward, with new parent CI green. UI 004.0.c, 004.a and 004.b remain outside main at preparation time. The next owner-approved start is Reviewer planning to INITIAL_GATE, not implementation.
 
 Retain the accepted conversation foundation, group interactions, directed draft connections, contextual target ownership, inline labels and functional ToolKit composition. The next planning decision selects a small editing slice and makes deletion and storage semantics explicit. No runtime configuration or history may be edited by synthetic draft gestures. Real delayed-save window closure, historical TDD gaps and separate runner recovery integration remain follow-ups.
+
+## UI 004.c accepted and UI 004.d prepared · 2026-12-28
+
+UI 004.c is DONE on `a31b976` and integrated by fast-forward into UI 004. Exact-SHA parent [Core](https://github.com/evoleq/breed/actions/runs/52396148034) and [Lab](https://github.com/evoleq/breed/actions/runs/52396147898) CI are green. Its session-only node-title editor remains in the Compose gallery/test source set; this does not establish production Tool Window adoption or completion of all contextual editing.
+
+[UI 004.d — Contextual group editing](breed-lab-ui-004-d.md) is prepared only on that baseline. Proposed first slice is editing an existing synthetic group title, reusing current title, group-definition and publication ownership. Group-kind support and persistence are explicit planning decisions at INITIAL_GATE. Existing edge-caption editing is retained. Creation/deletion, broader property editing and production adoption remain separate. No runtime or role dispatch has started.
+
+Carry forward long-title/status clipping, callback invocation-count coverage, historical TDD/native-evidence limitations and separate runner recovery reconciliation. [CI image task #72](https://github.com/evoleq/breed/issues/72) tracks a pinned reusable GUI-test environment after a measured 26m7s Ubuntu package download in an otherwise green Lab run. Image construction and maintenance should be separate from ordinary product CI, without silently freezing security updates forever.

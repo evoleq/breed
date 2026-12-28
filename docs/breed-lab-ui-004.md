@@ -170,3 +170,7 @@ Keep Tail, Body and Tip as the interaction vocabulary. Separate endpoint attachm
 - Derive the path from measured outlines and layout intent in one pure operation. Have the renderer, hit testing, marker orientation and label placement consume that same result. Distinguish edge parts in hit results while retaining the owning edge ID. Keep temporary handles and sampled paths out of persisted intent.
 - Check the design by moving and resizing an ellipse, sliding a tip around its outline, then approaching a rectangle corner. Preserve attachment and the selected rule. Specify the side at a corner or report ambiguity. A zero-length handle supplies no tangent. Keep curve parameter derivatives separate from animation speed and normalized path length.
 - Compare a straight segment with one cubic segment before generalizing. Preserve the current polyline as a valid path. Avoid a general constraint solver until a concrete interaction requires it.
+
+## UI 004.d preparation after the title slice
+
+UI 004.c is DONE and integrated on `a31b976`; its accepted slice covers session-only synthetic node titles, with existing draft-edge caption editing retained. [UI 004.d](breed-lab-ui-004-d.md) proposes the next bounded contextual comparison for existing group titles. Target kind, definition ownership and persistence must be decided during planning. This extends the existing interaction contract without reopening accepted membership, connection or conversation design. Prepared only; production adoption and broader creation/deletion remain open.
