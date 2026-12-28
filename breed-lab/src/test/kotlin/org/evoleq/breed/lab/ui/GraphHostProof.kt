@@ -119,6 +119,10 @@ internal data class GraphHostObservation(
     val layoutWriteAttempts: Int = 0,
     val graphClicks: Int = 0,
     val contextOpen: Boolean = false,
+    val titleToken: TitleToken? = null,
+    val nodeTitles: Map<String, String> = emptyMap(),
+    val titleBuffer: String? = null,
+    val titleError: String? = null,
 )
 
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
@@ -176,10 +180,12 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
         confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null, creationName: String? = null, creationIntent: String? = null, feedbackText: String = "",
         connections: ConnectionSession = ConnectionSession(), connectionReloads: Int = 0,
         connectionReloadProblem: String? = null, layoutWriteAttempts: Int = 0,
-        graphClicks: Int = 0, contextOpen: Boolean = false) {
+        graphClicks: Int = 0, contextOpen: Boolean = false,
+        titleToken: TitleToken? = null, nodeTitles: Map<String,String> = emptyMap(),
+        titleBuffer: String? = null, titleError: String? = null) {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, connectionReloads, connectionReloadProblem, layoutWriteAttempts, graphClicks, contextOpen)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, connectionReloads, connectionReloadProblem, layoutWriteAttempts, graphClicks, contextOpen, titleToken, nodeTitles, titleBuffer, titleError)
         SideEffect {
             val previous = observation
             observation = captured

@@ -133,7 +133,15 @@ internal fun graphDesignPreview() = graphDesignPreview(
 
 /** Injectable observable synthetic facts; the default entry and layout schema remain unchanged. */
 internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHostProof? = null) = application(exitProcessOnExit = proof == null) {
-    val publication by rememberPreviewPublication(source, proof?.connectionScope ?: "ui004-synthetic-process-v1")
+    val titleScope = proof?.connectionScope ?: "ui004-synthetic-process-v1"
+    val titleOwner = rememberTitleOwner(source, titleScope)
+    val publication = titleOwner.value.publication
+    val titleEnabled = proof != null && System.getenv("BREED_TITLE_EDIT") == "1"
+    var titleBuffer by remember { mutableStateOf("") }
+    var titleError by remember { mutableStateOf<String?>(null) }
+    fun syncTitleSource() {
+        titleOwner.value = observeTitleSource(titleOwner.value, source, source.value, titleScope)
+    }
     val preview = publication.scene
     if (preview == null) {
         Window(onCloseRequest = { exitApplication() }, title = "Breed Graph Design · Synthetic preview") {
@@ -310,6 +318,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 graphPositions=positionFlow.evolve(graphPositions,GraphPositionAction.Install(
                     command.layout.positions,command.layout.memberships,command.layout.groupBounds,command.layout.groupTitles)).state
                 dispatchConnection(ConnectionAction.Reset)
+                titleOwner.value = resetTitles(titleOwner.value, titleScope)
                 connectionReloads++
             }
         }
@@ -370,6 +379,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     Window(onCloseRequest = {
         if (!closing) {
             reloadState.pending?.let { finishReload(it,GraphReloadCompletion.Cancelled) }
+            titleOwner.value = cancelTitle(titleOwner.value)
             closeConnectionContext(::dismissContext) { dispatchConnection(ConnectionAction.Reset) }
             closing = true
             layoutMessage = "Layout wird abgeschlossen …"
@@ -390,6 +400,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         DisposableEffect(proof, window) {
             val stop = proof?.start(window) {
                 reloadState.pending?.let { finishReload(it,GraphReloadCompletion.Cancelled) }
+                titleOwner.value = cancelTitle(titleOwner.value)
                 closing=true
                 pendingDrops.close()
             }
@@ -423,6 +434,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
             groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText, feedbackText=feedbackText,
             connections=connections, connectionReloads=connectionReloads, connectionReloadProblem=reloadState.problem, layoutWriteAttempts=layoutWriteAttempts, graphClicks=graphClicks, contextOpen=context!=null,
+            titleToken=titleOwner.value.active, nodeTitles=preview.nodes.associate { it.id to it.title },
+            titleBuffer=titleBuffer.takeIf { titleOwner.value.active != null }, titleError=titleError,
             creationName=groupName.takeIf { groupEditor },creationIntent=if(groupEditor) (context?.target as? GraphTarget.Node)?.let { target ->
                 nodeCreationIntent(nodeLabels.getValue(target.id),
                     (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,
@@ -502,9 +515,13 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             dismissContext()
             focusRequester.requestFocus()
         }
+        fun titleAdmission(): Boolean = titleEnabled && layoutReady && !closing && graphEditingAllowed(reloadState) &&
+            !assignmentBusy && !creationBusy && graphPositions.pendingDetaches.isEmpty() &&
+            graphPositions.assignmentConfirmation == null && !pointerPressed && connections.gesture == null &&
+            !areaGesture && origins.isEmpty() && !assignmentChoices && !groupEditor && !captionEditing
         val connectionScope=layoutStore.viewId
         val connectionEnabled=connectionInputEnabled(proof?.connectionMode)
-        val connectionAvailable=graphEditingAllowed(reloadState) && layoutReady && !closing && !assignmentBusy && !creationBusy &&
+        val connectionAvailable=titleOwner.value.active == null && graphEditingAllowed(reloadState) && layoutReady && !closing && !assignmentBusy && !creationBusy &&
             graphPositions.pendingDetaches.isEmpty() && graphPositions.assignmentConfirmation==null
         val pressGesture by rememberUpdatedState<(Offset,Boolean)->Unit>({ point,secondary ->
             pointerPressed=true
@@ -515,7 +532,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         })
         val areaNodes=areaNodeIds(areaSelection,scene.nodes)
         val startGesture by rememberUpdatedState<(Offset,Boolean)->Boolean>(start@{ point,secondary ->
-            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@start false
+            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@start false
             dismissContext()
             focusRequester.requestFocus()
             val target=if(secondary && connectionEnabled) pressedTarget else hit(point)
@@ -561,7 +578,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     pressedWorld.x+delta.x/(density*zoom),pressedWorld.y+delta.y/(density*zoom))))
                 return@move
             }
-            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@move
+            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@move
             val selection=areaSelection
             if(areaGesture) {
                 if(selection is AreaSelection.Dragging) dispatchArea(AreaAction.Extend(
@@ -582,7 +599,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 connectionToken=null
                 return@commit
             }
-            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@commit
+            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@commit
             if(areaGesture) {
                 val end=(areaSelection as? AreaSelection.Dragging)?.current
                 dispatchArea(AreaAction.Finish(scene.nodes))
@@ -622,7 +639,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         })
         val clickGesture by rememberUpdatedState<(Offset,Boolean)->Unit>(click@{ point,secondary ->
             graphClicks++
-            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@click
+            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@click
             dismissContext()
             focusRequester.requestFocus()
             val target=hit(point)
@@ -669,8 +686,49 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 if (proof != null && !proof.graphHasFocus) focusRequester.requestFocus()
             }
         }
+        titleOwner.value.active?.let { token ->
+            val fieldFocus = remember(token) { FocusRequester() }
+            fun dismissTitle() {
+                if (titleOwner.value.active != token) return
+                titleOwner.value = cancelTitle(titleOwner.value)
+                titleError = null
+                focusRequester.requestFocus()
+            }
+            Dialog(onDismissRequest = ::dismissTitle, properties = DialogProperties()) {
+                Column(Modifier.widthIn(max=400.dp).fillMaxWidth().background(card.surface,RoundedCornerShape(12.dp))
+                    .border(1.dp,card.secondary,RoundedCornerShape(12.dp)).padding(20.dp)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) { dismissTitle(); true } else false
+                    }, verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    DraftText("Titel bearbeiten",card.text,18,true)
+                    DraftText("Titel",card.secondary,12)
+                    BasicTextField(titleBuffer,{ titleBuffer=it; titleError=null },
+                        Modifier.fillMaxWidth().border(1.dp,card.secondary,RoundedCornerShape(6.dp)).padding(10.dp)
+                            .then(proof?.measured("title:field") ?: Modifier).focusRequester(fieldFocus)
+                            .semantics { contentDescription="Knotentitel" },
+                        textStyle=TextStyle(color=card.text,fontSize=14.sp),singleLine=true)
+                    titleError?.let { DraftText(it,errorInk,13,modifier=Modifier.semantics { contentDescription=it }) }
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        DraftAction("Apply",card.text,card.accentSurface,proof?.measured("title:apply") ?: Modifier) {
+                            if (titleOwner.value.active != token) return@DraftAction
+                            syncTitleSource()
+                            if (titleOwner.value.active != token) { focusRequester.requestFocus(); return@DraftAction }
+                            val result=applyTitle(titleOwner.value,token,titleBuffer,titleAdmission(),titleScope)
+                            titleOwner.value=result.owner
+                            when(result.outcome) {
+                                TitleOutcome.Accepted, TitleOutcome.Unchanged -> { titleError=null; focusRequester.requestFocus() }
+                                TitleOutcome.InvalidTitle -> { titleError="1–120 Zeichen; keine Zeilenumbrüche oder Steuerzeichen."; fieldFocus.requestFocus() }
+                                else -> { titleError="Titel kann nicht übernommen werden: ${result.outcome}" }
+                            }
+                        }
+                        DraftAction("Cancel",card.text,card.surface,proof?.measured("title:cancel") ?: Modifier,action=::dismissTitle)
+                    }
+                }
+                LaunchedEffect(token) { fieldFocus.requestFocus() }
+            }
+        }
         Column(Modifier.fillMaxSize().focusRequester(focusRequester).onFocusChanged { proof?.graphHasFocus = it.hasFocus }.onPreviewKeyEvent {
-            if (!graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) true
+            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) true
             else if(it.type==KeyEventType.KeyDown && it.key==Key.Escape) {
                 connections.gesture?.let { dispatchConnection(ConnectionAction.Cancel(it.id)) }
                 dismissContext()
@@ -743,6 +801,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         if(connectionEnabled) {
                         DraftAction("Reset",card.text,card.surface,Modifier.then(proof?.measured("connection:reset") ?: Modifier),enabled=graphEditingAllowed(reloadState)) {
                             if(!graphEditingAllowed(reloadState)) return@DraftAction
+                            titleOwner.value = resetTitles(titleOwner.value, titleScope)
                             dismissContext()
                             dispatchConnection(ConnectionAction.Reset)
                             gestureEpoch++
@@ -756,7 +815,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                 graphPositions.assignmentConfirmation!=null -> GraphReloadAdmission.AssignmentConfirmation
                                 creationBusy -> GraphReloadAdmission.GroupCreation
                                 pointerPressed || connections.gesture!=null || areaGesture || origins.isNotEmpty() -> GraphReloadAdmission.Gesture
-                                context!=null || groupEditor -> GraphReloadAdmission.Context
+                                context!=null || groupEditor || titleOwner.value.active != null -> GraphReloadAdmission.Context
                                 pendingLayoutWrites>0 -> GraphReloadAdmission.LayoutSave
                                 else -> GraphReloadAdmission.Ready
                             }
@@ -1049,8 +1108,10 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                 }) {
                                 when(val target=menu.target) {
                                     is GraphTarget.Node -> {
-                                        val node=preview.nodes.first { it.id==target.id }
-                                        if(groupEditor) {
+                                        val node=preview.nodes.firstOrNull { it.id==target.id }
+                                        if (node == null) {
+                                            DraftText("Knoten nicht verfügbar",card.secondary)
+                                        } else if(groupEditor) {
                                             val names=declaredGroups.associate { it.id to it.title }+graphPositions.groupTitles
                                             GroupNameEditor(setOf(target.id),nodeCreationIntent(nodeLabels.getValue(node.id),
                                                 (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,names)) {
@@ -1058,6 +1119,17 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                             }
                                         } else {
                                             DraftText(node.title,card.secondary,12,true,Modifier.padding(10.dp))
+                                            if (titleEnabled) DraftAction("Titel bearbeiten…",card.text,card.surface,
+                                                proof?.measured("title:open") ?: Modifier, enabled=titleAdmission()) {
+                                                syncTitleSource()
+                                                val next = beginTitle(titleOwner.value, PreviewKey(titleScope,PreviewKind.Node,target.id), titleAdmission())
+                                                titleOwner.value = next
+                                                if (next.active != null) {
+                                                    titleBuffer = next.publication.scene!!.nodes.first { it.id == target.id }.title
+                                                    titleError = null
+                                                    dismissContext()
+                                                }
+                                            }
                                             DraftAction("Details öffnen",card.text,card.surface, proof?.measured("action:details") ?: Modifier) {
                                                 selected=target.id;context=null;detail=true
                                             }

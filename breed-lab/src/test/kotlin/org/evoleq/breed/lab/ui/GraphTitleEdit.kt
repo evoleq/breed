@@ -1,0 +1,66 @@
+package org.evoleq.breed.lab.ui
+
+import evoleq.toolkit.types.Option
+
+internal enum class TitleOutcome { Accepted, Unchanged, InvalidTitle, MissingTarget, Unavailable, Stale, PublicationRejected }
+internal data class TitleToken(val serial: Long, val generation: Long, val key: PreviewKey)
+internal data class TitleOwner(
+    val base: PreviewRevision? = null,
+    val current: PreviewRevision? = null,
+    val publication: PreviewPublication = PreviewPublication(),
+    val sourceIdentity: Any? = null,
+    val observed: PreviewRevision? = null,
+    val generation: Long = 0,
+    val serial: Long = 0,
+    val active: TitleToken? = null,
+)
+internal data class TitleDecision(val owner: TitleOwner, val outcome: TitleOutcome)
+/** External input is authoritative; rejected candidates retain the accepted facts and scene. */
+internal fun observeTitleSource(owner: TitleOwner, identity: Any, revision: PreviewRevision, scope: String): TitleOwner {
+    if (owner.sourceIdentity === identity && owner.observed == revision) return owner
+    val publication = previewPublicationFlow(scope).evolve(owner.publication, revision).state
+    val accepted = publication.failure == null
+    return owner.copy(base = if (accepted) revision else owner.base,
+        current = if (accepted) revision else owner.current, publication = publication,
+        sourceIdentity = identity, observed = revision, generation = owner.generation + 1, active = null)
+}
+
+internal fun beginTitle(owner: TitleOwner, key: PreviewKey, available: Boolean): TitleOwner {
+    if (!available || owner.active != null || owner.publication.failure != null || owner.current == null ||
+        key.kind != PreviewKind.Node || owner.current.facts.none { it.id == key.encoded() &&
+            (it.value as? Option.Some<PreviewContent>)?.value is PreviewContent.Node }) return owner
+    val token = TitleToken(owner.serial + 1, owner.generation, key)
+    return owner.copy(serial = token.serial, active = token)
+}
+
+/** Pure command-free title decision. The existing publication Flow remains validation authority. */
+internal fun applyTitle(owner: TitleOwner, token: TitleToken, text: String, available: Boolean, scope: String): TitleDecision {
+    fun result(outcome: TitleOutcome) = TitleDecision(owner, outcome)
+    if (owner.active != token || token.generation != owner.generation) return result(TitleOutcome.Stale)
+    if (!available || owner.publication.failure != null) return result(TitleOutcome.Unavailable)
+    val revision = owner.current ?: return result(TitleOutcome.Unavailable)
+    if (token.key.graph != scope || token.key.kind != PreviewKind.Node) return result(TitleOutcome.MissingTarget)
+    val row = revision.facts.singleOrNull { it.id == token.key.encoded() } ?: return result(TitleOutcome.MissingTarget)
+    val node = (row.value as? Option.Some<PreviewContent>)?.value as? PreviewContent.Node ?: return result(TitleOutcome.MissingTarget)
+    val title = text.trim()
+    if (text.codePoints().anyMatch { Character.isISOControl(it) || it == 0x2028 || it == 0x2029 } ||
+        title.codePointCount(0, title.length) !in 1..120) return result(TitleOutcome.InvalidTitle)
+    if (title == node.title) return TitleDecision(cancelTitle(owner), TitleOutcome.Unchanged)
+    val candidate = revision.copy(facts = revision.facts.map {
+        if (it.id == row.id) it.copy(value = Option.Some<PreviewContent>(node.copy(title = title))) else it
+    })
+    val publication = previewPublicationFlow(scope).evolve(owner.publication, candidate).state
+    if (publication.failure != null) return result(TitleOutcome.PublicationRejected)
+    return TitleDecision(owner.copy(current = candidate, publication = publication, active = null), TitleOutcome.Accepted)
+}
+
+internal fun cancelTitle(owner: TitleOwner): TitleOwner = owner.copy(active = null)
+internal fun resetTitles(owner: TitleOwner, scope: String): TitleOwner {
+    val base = owner.base ?: return cancelTitle(owner)
+    val restored = previewPublicationFlow(scope).evolve(owner.publication, base).state
+    if (restored.failure != null) return owner.copy(publication = restored,
+        generation = owner.generation + 1, active = null)
+    // A rejected external source remains unavailable until a valid external recovery.
+    return owner.copy(current = base, publication = restored.copy(failure = owner.publication.failure),
+        generation = owner.generation + 1, active = null)
+}

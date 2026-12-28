@@ -65,13 +65,20 @@ private fun topology(scene: PreviewProjection) = scene.snapshot.elements().assoc
  * Exceptions deliberately escape the structured effect; no retry or fallback catches.
  */
 @Composable
-internal fun rememberPreviewPublication(source: State<PreviewRevision>, expectedScope: String = "ui004-synthetic-process-v1"): State<PreviewPublication> {
-    val publication = remember(source, expectedScope) { mutableStateOf(PreviewPublication()) }
-    val flow = remember(expectedScope) { previewPublicationFlow(expectedScope) }
+internal fun rememberTitleOwner(source: State<PreviewRevision>, expectedScope: String): MutableState<TitleOwner> {
+    val owner = remember(expectedScope) { mutableStateOf(TitleOwner()) }
+    val liveSource by rememberUpdatedState(source)
     LaunchedEffect(source, expectedScope) {
         snapshotFlow { source.value }.collect { revision ->
-            publication.value = flow.evolve(publication.value, revision).state
+            if (liveSource === source && source.value == revision)
+                owner.value = observeTitleSource(owner.value, source, revision, expectedScope)
         }
     }
-    return publication
+    return owner
+}
+
+@Composable
+internal fun rememberPreviewPublication(source: State<PreviewRevision>, expectedScope: String = "ui004-synthetic-process-v1"): State<PreviewPublication> {
+    val owner = rememberTitleOwner(source, expectedScope)
+    return remember(owner) { derivedStateOf { owner.value.publication } }
 }
