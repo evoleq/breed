@@ -133,7 +133,9 @@ fun Snapshot.nextNotice(result: Tick? = null): Notice {
             "Provider quota exhausted. Retry at ${quotaWait.retryAt}.", quotaWait.dispatchId)
         claim != null && usage.lastOrNull { it.dispatchId == claim.id }?.outcome == DispatchOutcome.REJECTED ->
             Notice(OutputKind.BLOCKED, claim.participant.role, Role.HUMAN,
-                "Command rejected in ${s.phase}. Inspect before recovery.", claim.id, requiresResponse = true)
+                "Command rejected in ${s.phase}. Inspect before recovery. " +
+                    if (s.phase.mayHaveEffects) "This turn cannot be released for retry."
+                    else "The owner can release this dispatch for one new turn.", claim.id, requiresResponse = true)
         claim != null -> Notice(OutputKind.PENDING, claim.participant.role, null,
             "Execution claimed; await completion or reconcile an uncertain outcome. Do not retry blindly.", claim.id)
         blockingFeedback.isNotEmpty() ->

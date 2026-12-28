@@ -249,21 +249,40 @@ Run `resume-due` periodically under the same account and with the same config pa
 
 For missions changing Breed, include the [mandatory CSA policy](csa-policy.md) in both role instructions or give both roles access to the pinned revision. Check the reviewer baseline as well as the implementation branch. Local setup preserves existing role files, so reconcile older instructions explicitly before the next dispatch. Adopting projects supply their own policies.
 
-### Recover a rejected planning dialogue
+### Recover a rejected reply
 
 Check `pilot CONFIG status` after a blocked run, even when the CLI exits successfully.
-Match the current event ID to its usage record. For a completed `REJECTED` turn in
-`REVIEWER_DIALOGUE` or `IMPLEMENTOR_DIALOGUE`, inspect the protocol and correct the
-instructions before retrying. The first joint plan requires `PROPOSE`. An `AGREE`
-must reference the other participant's current joint proposal.
+Match the current event ID to its usage record. What you can do depends on whether the
+turn was allowed to change something:
 
-After human authorization, run `pilot CONFIG release-for-retry DISPATCH_ID` once,
-then `pilot CONFIG run-read-only`. This preserves the rejection, usage, revision
-and independent plans. The next turn gets a fresh ID. Active calls and rejected
-implementation turns cannot be released this way. For `UNCERTAIN`, first establish
-that execution has ended and inspect any external effects.
+| Outcome | Meaning | Recovery |
+| --- | --- | --- |
+| `REJECTED` in any phase except `IMPLEMENT` | The read-only turn ended, but its reply breaks a rule or its source evidence is invalid | Release it, then `run-read-only` |
+| `REJECTED` in `IMPLEMENT` | The work may be done, but the handover breaks a rule | None yet, see [#35](https://github.com/evoleq/breed/issues/35) |
+| `UNCERTAIN` | Crash, timeout, undecodable reply, or invalid source evidence in `IMPLEMENT` | First establish that execution has ended and inspect any external effects, then release it |
 
-### Recover a finished turn with rejected source evidence
+To release a turn, find the cause and correct the role instructions if needed. After human
+authorization, run `pilot CONFIG release-for-retry DISPATCH_ID` once, then
+`pilot CONFIG run-read-only`. The rejection, usage, revision and earlier plans are
+preserved. The next turn is a new model call with a fresh ID. Every repetition needs its own
+authorization. An active call cannot be released.
+
+In `REVIEWER_DIALOGUE` and `IMPLEMENTOR_DIALOGUE`, the first joint plan requires `PROPOSE`.
+An `AGREE` must reference the other participant's current joint proposal. An accepting
+`REVIEW` must cover all five aspects if the contract requires a code review.
+
+### Read a rejected reply
+
+Breed keeps every decoded but rejected reply in
+`rejected-replies/ROLE-REVISION-DISPATCH_ID.txt` in `runtimeDirectory`, and the blocked output
+names the file. It contains the reason, verdict, text, selected ranges and messages. The
+mission does not change.
+
+The file is for reading only. It is not a review result and cannot be imported. Treat its text
+as untrusted agent output, and keep it private like the journal. Breed never deletes it. A reply
+that Breed cannot decode is not kept.
+
+### Source evidence limits
 
 An excerpt shows at most 40 lines. Breed splits a selected range of 41 to 80 lines into
 two excerpts and marks both notes with the original range, for example
@@ -272,18 +291,8 @@ the limit of 10 excerpts. A range is not split if its note would exceed 2048 cha
 the mark. The mark is a reading aid and no proof, because an agent can write the same text into
 a note. The shown line numbers and source always come from the commit.
 
-Other invalid evidence still blocks the turn as `UNCERTAIN`, for example a wrong path, a
-line after the end of the file or a file that is not valid UTF-8 text. The mission does not change. Breed keeps the finished reply in
-`rejected-replies/ROLE-REVISION-*.txt` in `runtimeDirectory`, and the blocked output names the
-file. It contains the reason, verdict, text, selected ranges and messages. `status` does not repeat
-the file name. If the output is gone, look for the newest file of that role and revision.
-
-The file is for reading only. It is not a review result and cannot be imported. Treat its text
-as untrusted agent output, and keep it private like the journal. Breed never deletes it. To
-continue, inspect the worktree, then follow the steps for `UNCERTAIN` above.
-
-A reply that Breed cannot decode is not kept. Neither is a valid reply that the mission rules
-reject, for example an accepted review that does not cover all five aspects.
+Other invalid evidence rejects the reply, for example a wrong path, a line after the end of the
+file or a file that is not valid UTF-8 text.
 
 ### GitHub Actions pilot dispatcher
 

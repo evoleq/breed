@@ -368,8 +368,10 @@ fun main() {
             FileMissionStore(it.runtimeDirectory, it.initialCooperation()).transact { snapshot -> Update(snapshot, snapshot) }
         }
         check(rejectedState.state.revision == 0L && rejectedState.state.journal.isEmpty())
-        check(rejectedState.usage.last().outcome == DispatchOutcome.UNCERTAIN)
+        check(rejectedState.usage.last().outcome == DispatchOutcome.REJECTED)
         val dispatch = checkNotNull(rejectedState.claim).id
+        check(kept.name == "reviewer-0-$dispatch.txt" && "Dispatch: $dispatch" in text)
+        check("The owner can release" in rejectedMission("status"))
         rejectedMission("run")
         check(keptReplies().size == 1) { "A blocked turn must not start again by itself" }
         check("Next agent turn: REVIEWER_PLAN" in rejectedMission("release-for-retry", dispatch))
