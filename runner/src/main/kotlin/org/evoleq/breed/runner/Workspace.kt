@@ -2,6 +2,8 @@ package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
 import org.evoleq.breed.workflow.Task
+import java.io.IOException
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
@@ -183,7 +185,10 @@ class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
         require(entry.startsWith("100644 blob ") || entry.startsWith("100755 blob ")) {
             "$context: code excerpt must refer to a regular file in the candidate commit"
         }
-        val lines = call("show", "$commit:${selection.path}").removeSuffix("\n").lines()
+        val content = try { call("show", "$commit:${selection.path}") } catch (_: CharacterCodingException) {
+            throw IllegalArgumentException("$context: candidate file is not valid UTF-8 text")
+        }
+        val lines = content.removeSuffix("\n").lines()
         require(selection.lastLine <= lines.size) { "$context: candidate file has only ${lines.size} lines" }
         return CodeExcerpt(selection, lines.subList(selection.firstLine - 1, selection.lastLine)
             .joinToString("\n")).also { require(it.valid()) { "$context: source exceeds the excerpt limits" } }
@@ -233,19 +238,22 @@ fun managedWorktree(
     val report = environment(workspace.git.path).report(task)
     if (report.codeSelections.isEmpty()) report else {
         try {
-            require(report.codeSelections.size <= 10) { "Too many code selections" }
+            val selections = report.codeSelections.flatMap(CodeSelection::excerpts)
+            require(selections.size <= 10) { "Too many code selections, at most 10 excerpts including split ranges" }
             val command = when (val input = report.command) {
                 is Command.Handover -> input.copy(evidence = input.evidence.copy(
-                    code = report.codeSelections.map { workspaces.readCode(input.evidence.commit, it) }))
+                    code = selections.map { workspaces.readCode(input.evidence.commit, it) }))
                 is Command.Review -> input.copy(evidence = input.evidence.copy(
-                    code = report.codeSelections.map { workspaces.readCode(input.evidence.commit, it) }))
+                    code = selections.map { workspaces.readCode(input.evidence.commit, it) }))
                 else -> error("Code selections require a handover or review")
             }
             report.copy(command = command, codeSelections = emptyList())
         } catch (e: IllegalArgumentException) {
-            throw ProcessFailed(report.usage, "Invalid source evidence: ${e.message.orEmpty()}")
+            throw EvidenceRejected(report, "Invalid source evidence: ${e.message.orEmpty()}")
         } catch (e: IllegalStateException) {
-            throw ProcessFailed(report.usage, "Source evidence unavailable: ${e.message.orEmpty()}")
+            throw EvidenceRejected(report, "Source evidence unavailable: ${e.message.orEmpty()}")
+        } catch (e: IOException) {
+            throw EvidenceRejected(report, "Source evidence unavailable: $e")
         }
     }
 }

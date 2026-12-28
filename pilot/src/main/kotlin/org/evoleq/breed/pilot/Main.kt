@@ -102,16 +102,20 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     }
     val herd = if (agents.isEmpty()) Herd() else Herd(RunnerSpec("${reviewerAgent.provider.id}-review", reviewer, reporting { task ->
         record("reviewer", task.revision)
-        managedWorktree(config.project, workspaces,
-            { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
-        ) { workspace -> environment(reviewerAgent, workspace, "reviewerInstructions") }.report(task)
+        keepingRejectedReply(config.runtimeDirectory, "reviewer", task.revision) {
+            managedWorktree(config.project, workspaces,
+                { Checkout.Detached(it.handover?.commit ?: config.value("baseCommit")) }
+            ) { workspace -> environment(reviewerAgent, workspace, "reviewerInstructions") }.report(task)
+        }
     }), RunnerSpec("${implementorAgent.provider.id}-implement", implementor, reporting { task ->
         record("implementor", task.revision)
-        managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
-        ) { workspace ->
-            environment(implementorAgent, workspace, "implementorInstructions",
-                checkAccountQuota = args[1] != "use-credits-once", readOnly = args[1] == "run-read-only")
-        }.report(task)
+        keepingRejectedReply(config.runtimeDirectory, "implementor", task.revision) {
+            managedWorktree(config.project, workspaces, { Checkout.Branch(config.value("implementationBranch")) }
+            ) { workspace ->
+                environment(implementorAgent, workspace, "implementorInstructions",
+                    checkAccountQuota = args[1] != "use-credits-once", readOnly = args[1] == "run-read-only")
+            }.report(task)
+        }
     }))
     val runner = Runner(store, herd, clock)
     fun render(result: Transition) {

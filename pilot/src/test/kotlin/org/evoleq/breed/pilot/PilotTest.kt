@@ -331,6 +331,54 @@ fun main() {
         check("Plan from Claude" in review && "provider=Anthropic model=claude-model" in review) { review }
         println("PASS Claude reviewer beside a Codex implementor, with separate authentication")
 
+        val finished = directory.resolve("finished-review-fixture")
+        Files.writeString(finished, """
+            #!/bin/sh
+            set -eu
+            /bin/cat > /dev/null
+            /bin/cat <<'JSON'
+            {"type":"result","subtype":"success","is_error":false,"session_id":"finished","structured_output":{"command":"REVIEW","commit":"$commit","references":["test:sample"],"accepted":false,"text":"One finding\u001b[2J\u202e\ud800 in the sample","messages":[{"to":"HUMAN","text":"Please look"}],"codeSelections":[{"path":"example.txt","firstLine":1,"lastLine":90,"aspect":"TEST","note":"The whole file"}]},"modelUsage":{"claude-model":{"inputTokens":1,"outputTokens":5,"cacheReadInputTokens":0,"cacheCreationInputTokens":9}}}
+            JSON
+        """.trimIndent())
+        check(finished.toFile().setExecutable(true))
+        val rejectedConfig = directory.resolve("rejected.properties")
+        Files.writeString(rejectedConfig, Files.readString(config)
+            .replace("mission=pilot-fixture", "mission=pilot-fixture-rejected")
+            .replace("runtimeDirectory=state", "runtimeDirectory=rejected-state"))
+        Files.writeString(mixedExecution, Files.readString(executionFile) + "\n" + """
+            reviewerProvider=claude
+            reviewerModel=claude-model
+            claudeExecutable=../finished-review-fixture
+        """.trimIndent())
+        fun rejectedMission(vararg command: String) = buildString {
+            pilot(listOf(rejectedConfig.toString(), *command),
+                mapOf("BREED_PILOT_EXECUTION_CONFIG" to "runner/mixed.properties"), { appendLine(it) })
+        }
+        fun keptReplies() = directory.resolve("rejected-state/rejected-replies").toFile().listFiles().orEmpty()
+        val blocked = rejectedMission("run")
+        val kept = keptReplies().single()
+        check("select at most 40 lines" in blocked && "rejected-replies/${kept.name}" in blocked) { blocked }
+        check("One finding" !in blocked && "provider=Anthropic model=claude-model" in blocked) { blocked }
+        val text = kept.readText()
+        for (part in listOf("NOT ACCEPTED", "select at most 40 lines", "accepted=false", commit, "One finding",
+            "TEST example.txt:1-90", "The whole file", "To HUMAN: Please look")) check(part in text) { "Missing $part in $text" }
+        check(text.none { it.isDisguising() && it != '\n' } && "in the sample" in text)
+        check(Files.getPosixFilePermissions(kept.toPath()).map { it.name }.toSet() == setOf("OWNER_READ", "OWNER_WRITE"))
+        val rejectedState = PilotConfiguration.load(rejectedConfig).let {
+            FileMissionStore(it.runtimeDirectory, it.initialCooperation()).transact { snapshot -> Update(snapshot, snapshot) }
+        }
+        check(rejectedState.state.revision == 0L && rejectedState.state.journal.isEmpty())
+        check(rejectedState.usage.last().outcome == DispatchOutcome.UNCERTAIN)
+        val dispatch = checkNotNull(rejectedState.claim).id
+        rejectedMission("run")
+        check(keptReplies().size == 1) { "A blocked turn must not start again by itself" }
+        check("Next agent turn: REVIEWER_PLAN" in rejectedMission("release-for-retry", dispatch))
+        check(kept.delete() && kept.parentFile.delete())
+        Files.writeString(directory.resolve("rejected-state/rejected-replies"), "not a directory")
+        val notKept = rejectedMission("run")
+        check("select at most 40 lines" in notKept && "could not be kept" in notKept) { notKept }
+        println("PASS a finished reply with invalid evidence stays readable but is not accepted")
+
         val copilot = directory.resolve("copilot-fixture")
         Files.writeString(copilot, """
             #!/bin/sh

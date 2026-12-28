@@ -16,6 +16,9 @@ enum class Phase(val actor: Role?) {
 data class Plan(val id: String, val author: Role, val text: String)
 enum class CodeAspect { WORKFLOW, LOCAL_CONTRACT, BOUNDARY, TEST, TRADEOFF }
 
+/** The longest source range one excerpt can show. */
+const val maximumExcerptLines = 40
+
 data class CodeSelection(val path: String, val firstLine: Int, val lastLine: Int,
                          val aspect: CodeAspect, val note: String) {
     fun valid(): Boolean = validationError() == null
@@ -26,9 +29,23 @@ data class CodeSelection(val path: String, val firstLine: Int, val lastLine: Int
             path.any { it.isISOControl() || it == ':' || it == '\\' } ->
             "use an exact repository-relative path without a leading slash or ./ prefix"
         firstLine <= 0 || lastLine < firstLine -> "use ascending, 1-based inclusive line numbers"
-        lastLine - firstLine >= 40 -> "select at most 40 lines"
+        lastLine - firstLine >= maximumExcerptLines -> "select at most $maximumExcerptLines lines"
         note.isBlank() || note.length > 2048 -> "provide a nonempty note of at most 2048 characters"
         else -> null
+    }
+
+    /**
+     * A range that is too long but fits into two excerpts becomes two marked ones, so a miscount does
+     * not cost a finished turn. Every other selection stays as it is and is validated as usual.
+     */
+    fun excerpts(): List<CodeSelection> {
+        val lines = lastLine.toLong() - firstLine + 1
+        if (note.isBlank() || lines !in maximumExcerptLines + 1L..2L * maximumExcerptLines) return listOf(this)
+        fun part(number: Int, first: Int, last: Int) = copy(firstLine = first, lastLine = last,
+            note = "[Breed split lines $firstLine-$lastLine, part $number of 2] $note")
+        val parts = listOf(part(1, firstLine, firstLine + maximumExcerptLines - 1),
+            part(2, firstLine + maximumExcerptLines, lastLine))
+        return if (parts.all(CodeSelection::valid)) parts else listOf(this)
     }
 }
 

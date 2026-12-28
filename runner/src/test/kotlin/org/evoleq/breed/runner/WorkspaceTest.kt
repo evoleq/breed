@@ -1,6 +1,7 @@
 package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
+import org.evoleq.breed.workflow.task
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -62,6 +63,52 @@ internal fun workspaceManagement() {
         check("repository-relative path" in rejection(selection.copy(path = "../example.txt")))
         check("at most 40 lines" in rejection(selection.copy(lastLine = 41)))
         check("nonempty note" in rejection(selection.copy(note = "")))
+        run {
+            Files.writeString(a.git.path.resolve("long.txt"), (1..200).joinToString("\n", postfix = "\n") { "line $it" })
+            Files.write(a.git.path.resolve("latin.txt"), "caf\u00e9\n".toByteArray(Charsets.ISO_8859_1))
+            git("-C", a.git.path.toString(), "add", "long.txt", "latin.txt")
+            git("-C", a.git.path.toString(), "-c", "user.name=Breed Test", "-c", "user.email=breed@example.invalid",
+                "commit", "-m", "long file", "--", "long.txt", "latin.txt")
+            val candidate = git("-C", a.git.path.toString(), "rev-parse", "HEAD")
+            val usage = UsageReport(UsageCoverage.PARTIAL, listOf(RequestUsage("request-1", "Example", "model", 10, 5, evidenceRef = "test")))
+            fun range(first: Int, last: Int, path: String = "long.txt", note: String = "Main workflow") =
+                CodeSelection(path, first, last, CodeAspect.WORKFLOW, note)
+            val evidence = Evidence(candidate, listOf("test:demo"))
+            fun review(vararg selections: CodeSelection,
+                       command: Command = Command.Review(evidence, true, "Complete review")): AgentOutput {
+                val reply = AgentOutput(command, usage = usage, codeSelections = selections.toList())
+                val task = checkNotNull(state.task())
+                return managedWorktree("excerpts", workspaces, { Checkout.Detached(candidate) }) { reporting { reply } }.report(task)
+            }
+            fun excerpts(vararg selections: CodeSelection) = (review(*selections).command as Command.Review).evidence.code
+            fun rejected(vararg selections: CodeSelection) =
+                runCatching { review(*selections) }.exceptionOrNull() as EvidenceRejected
+
+            // The observed case: 43 lines instead of at most 40.
+            val split = excerpts(range(81, 123))
+            check(split.map { it.selection.firstLine to it.selection.lastLine } == listOf(81 to 120, 121 to 123))
+            check(split.joinToString("\n") { it.source } == (81..123).joinToString("\n") { "line $it" })
+            check(split.map { it.selection.note } == listOf("[Breed split lines 81-123, part 1 of 2] Main workflow",
+                "[Breed split lines 81-123, part 2 of 2] Main workflow"))
+            check(split.all { it.selection.aspect == CodeAspect.WORKFLOW && it.valid() })
+            check(excerpts(range(1, 40)).single().selection == range(1, 40))
+            check(excerpts(range(1, 41)).size == 2 && excerpts(range(1, 80)).size == 2)
+            for ((selection, reason) in listOf(
+                range(1, 81) to "at most 40 lines", range(1, Int.MAX_VALUE) to "at most 40 lines",
+                range(0, 42) to "1-based", range(190, 235) to "only 200 lines", range(1, 1, "latin.txt") to "latin.txt:1-1: candidate file is not valid UTF-8", range(1, 43, "../long.txt") to "repository-relative",
+                range(1, 43, note = " ") to "at most 40 lines", range(1, 43, note = "x".repeat(2048)) to "at most 40 lines")) {
+                val failure = rejected(selection)
+                check(reason in failure.message.orEmpty()) { "Expected '$reason', got ${failure.message}" }
+                check(failure.usage == usage && failure.reply.codeSelections == listOf(selection))
+                check((failure.reply.command as Command.Review).explanation == "Complete review")
+            }
+            val handover = review(range(81, 123), command = Command.Handover(evidence)).command as Command.Handover
+            check(handover.evidence.copy(code = emptyList()) == evidence && handover.evidence.code == split)
+            val nine = (1..9).map { range(it, it) }.toTypedArray()
+            check(excerpts(*nine, range(1, 40)).size == 10)
+            check("including split ranges" in rejected(*nine, range(1, 41)).message.orEmpty())
+            println("PASS a range slightly too long is split visibly, other invalid evidence is still rejected")
+        }
         check(runCatching { workspaces.provision(implementor, Checkout.Detached(commit)) }.isFailure)
         check(runCatching { workspaces.provision(WorkspaceKey("demo", "T-2", "implementor"),
             Checkout.Branch("feature/ticket")) }.isFailure)
