@@ -370,7 +370,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     Window(onCloseRequest = {
         if (!closing) {
             reloadState.pending?.let { finishReload(it,GraphReloadCompletion.Cancelled) }
-            dispatchConnection(ConnectionAction.Reset)
+            closeConnectionContext(::dismissContext) { dispatchConnection(ConnectionAction.Reset) }
             closing = true
             layoutMessage = "Layout wird abgeschlossen …"
             pendingDrops.close()
@@ -1098,7 +1098,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         }
                                     }
                                     is GraphTarget.Edge -> {
-                                        val draft=connections.drafts.firstOrNull { "connection:${it.id}"==target.id }
+                                        val owner=connectionMenuOwner(target.id,connections.drafts,preview.edges)
+                                        val draft=owner?.draft
                                         if(draft!=null) {
                                             DraftText("◇ Entwurf",card.secondary,12,true,Modifier.padding(10.dp))
                                             fun endpointName(endpoint: ConnectionEndpoint)=when(endpoint) {
@@ -1138,8 +1139,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                                     captionEditing=true
                                                 }
                                             }
-                                        } else {
-                                            val edge=preview.edges.first { it.id==target.id }
+                                        } else if (owner?.observed != null) {
+                                            val edge=owner.observed
                                             DraftText(edge.label,card.secondary,12,true,Modifier.padding(10.dp))
                                             DraftText("${preview.nodes.first { it.id==edge.from }.title} → ${preview.nodes.first { it.id==edge.to }.title}",card.text,13,modifier=Modifier.padding(10.dp))
                                             DraftAction("Verbindung einpassen",card.text,card.surface) {
