@@ -225,6 +225,20 @@ private fun repeatedHandover() {
         reopen().repeat(reopen().blockedId())
         check(reopen().status().state.phase == Phase.REVIEW && writes == listOf(true, true, false))
     }
+    // Two requests for the same dispatch: both pass the first check, but only one starts a turn.
+    lateinit var again: () -> Unit
+    mission({ invalid() }, { again(); Command.Ask("Not a handover") }) { reopen, writes ->
+        val first = reopen().blockedId()
+        again = {
+            val active = reopen().status().claim!!.id
+            for (id in listOf(first, active)) check(runCatching { reopen().repeat(id) }.isFailure)
+            check(!reopen().releaseForRetry(human, active))
+        }
+        lateinit var winner: Snapshot
+        val late = reopen().repeatHandover(human, first, commit) { reopen().repeat(first); winner = reopen().status() }
+        check("The implementation turn changed" in late.next.text && writes == listOf(true, false))
+        check(reopen().status() == winner && reopen().outcome() == DispatchOutcome.REJECTED)
+    }
     // The lock ends with its implementation phase. A crash after the review requested changes can be released.
     mission({ invalid() }, { Command.Handover(evidence) }, { error("crash") }) { reopen, writes ->
         reopen().repeat(reopen().blockedId())
