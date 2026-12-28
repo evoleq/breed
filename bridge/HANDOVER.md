@@ -25,6 +25,8 @@ Each command sends one request and ends. Nothing polls, so no agent or model cal
 starts by itself. Exit code 0 means success, 1 refused, 2 wrong usage, 3 no report
 yet and 4 no confirmed answer. Repeating an identical command is safe. `send`
 and `follow-up` set the expiry by the UTC date, so repeat them on the same day.
+If a repeated `follow-up` is refused with `UNKNOWN_ORDER`, the previous order may have
+expired after the first attempt was accepted. Check with `result` and the new order first.
 
 ## Where decisions are made
 
@@ -39,6 +41,7 @@ and `follow-up` set the expiry by the UTC date, so repeat them on the same day.
 | Visibility | Only the named reviewer sees an order, only its sender sees the report |
 | Commit | A report for another commit is refused |
 | Newer order | Replaces older ones for the same pull request and reviewer |
+| Start | `send` starts a review and accepts any pull request number. Continue a review only with `follow-up` |
 | Follow-up | Needs an own, unexpired previous order. After it expires, use `send` |
 | Identity | An order identifier belongs to its sender. Reports name the reference, which is never reused, so a late report cannot reach a later order |
 | Limits | 7 days, 20 orders per sender, 8 KiB per assignment, 64 KiB per report |

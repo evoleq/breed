@@ -104,6 +104,15 @@ private fun followUpStaysWithThePullRequestAndReviewer() {
     check(done(third.openOrders(roster, reviewer, now)).single().order.pullRequest == order().pullRequest)
 }
 
+private fun followUpContinuesTheNamedOrderAmongSeveral() {
+    val other = order("order-0003", number = 8).copy(reviewer = secondReviewer)
+    val both = done(withOrder().submit(roster, implementor, other, now))
+    val next = done(both.followUp(implementor, followUp(previous = "order-0001")))
+    val continued = done(next.openOrders(roster, reviewer, now)).single().order
+    check(continued.id == OrderId("order-0002") && continued.pullRequest == order().pullRequest)
+    check(done(next.openOrders(roster, secondReviewer, now)) == listOf(OpenOrder(reference("order-0003"), other)))
+}
+
 private fun followUpNeedsAnOwnUnexpiredOrder() {
     val sent = withOrder()
     refused(sent.followUp(implementor, followUp(previous = "order-0009")), UNKNOWN_ORDER)
@@ -216,6 +225,7 @@ internal val handoverScenarios = listOf(
     ::reportMustNameTheOrderedCommit,
     ::newerOrderReplacesTheOlderOne,
     ::followUpStaysWithThePullRequestAndReviewer,
+    ::followUpContinuesTheNamedOrderAmongSeveral,
     ::followUpNeedsAnOwnUnexpiredOrder,
     ::repeatedFollowUpIsSafeButCannotChangeContent,
     ::replacedOrderDoesNotReturnWhenTheNewerOneExpires,
