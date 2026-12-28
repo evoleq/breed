@@ -46,6 +46,12 @@ data class Update<T>(val snapshot: Snapshot, val result: T)
 /** Atomic, durable transaction boundary. Never execute an agent inside a transaction. */
 interface MissionStore {
     fun <T> transact(change: (Snapshot) -> Update<T>): T
+
+    /** Shows other processes that this turn is running, until it is closed or this process ends. */
+    fun startTurn(dispatchId: String): AutoCloseable = AutoCloseable {}
+
+    /** True only if no Breed process runs this turn any more. A store that cannot tell answers false. */
+    fun turnEnded(dispatchId: String): Boolean = false
 }
 
 sealed interface Tick {
@@ -90,7 +96,8 @@ internal val Snapshot.handoverRejected: Boolean get() {
 }
 
 private sealed interface Dispatch {
-    data class Ready(val claim: Claim, val task: Task, val runner: RunnerSpec, val replaced: Replaced? = null) : Dispatch
+    data class Ready(val claim: Claim, val task: Task, val runner: RunnerSpec, val replaced: Replaced?,
+                     val running: AutoCloseable) : Dispatch
     data class Idle(val tick: Tick) : Dispatch
 }
 
@@ -144,7 +151,8 @@ class Runner(private val store: MissionStore, private val herd: Herd,
 
     private fun next(expectedWait: QuotaWait?, fundedRevision: Long? = null, onlyTurn: Turn? = null,
                      repeat: Repeat? = null): Tick {
-        val dispatch = store.transact<Dispatch> { snapshot ->
+        var running: AutoCloseable? = null
+        val dispatch = try { store.transact<Dispatch> { snapshot ->
             val state = snapshot.state
             val task = state.task()?.copy(repeatHandoverOf = repeat?.commit)
             val replaced = repeat?.let { snapshot.repeatable(it.dispatchId) }
@@ -168,13 +176,21 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                     val reconciled = if (replaced?.attempt?.outcome == DispatchOutcome.UNCERTAIN)
                         snapshot.recordUsage(replaced.claim, DispatchOutcome.RECONCILED_RETRY, replaced.attempt.report)
                     else snapshot
+                    // Before the claim is visible, so a running turn never looks ended.
+                    val started = store.startTurn(claim.id).also { running = it }
                     Update(reconciled.copy(claim = claim, quotaWait = null).recordUsage(claim, DispatchOutcome.STARTED),
-                        Dispatch.Ready(claim, task, runner, replaced))
+                        Dispatch.Ready(claim, task, runner, replaced, started))
                 }
             }
+        } } catch (e: Throwable) { running?.close(); throw e }
+        return when (dispatch) {
+            is Dispatch.Idle -> dispatch.tick
+            // Released only after the outcome is stored.
+            is Dispatch.Ready -> dispatch.running.use { execute(dispatch, repeat) }
         }
-        if (dispatch is Dispatch.Idle) return dispatch.tick
-        dispatch as Dispatch.Ready
+    }
+
+    private fun execute(dispatch: Dispatch.Ready, repeat: Repeat?): Tick {
         val claim = dispatch.claim
         // The claim is committed before the effect. Failure is ambiguous, not a retry signal.
         val report = try { dispatch.runner.environment.report(dispatch.task) }
@@ -234,7 +250,12 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         val handedOver = (report.command as? Command.Handover)?.evidence?.commit
         return if (repeat != null && handedOver != repeat.commit)
             Transition.Rejected("Only a handover of commit ${repeat.commit} is allowed in this turn")
-        else evolve(state, Event(state.mission, claim.id, state.revision, claim.participant, report.command, report.messages))
+        else evolveStorable(state, Event(state.mission, claim.id, state.revision, claim.participant, report.command, report.messages))
+    }
+
+    private fun evolveStorable(state: Cooperation, event: Event): Transition = when {
+        event.fitsJournal() -> evolve(state, event)
+        else -> Transition.Rejected("A text is longer than 65,535 bytes and cannot be stored")
     }
 
     /** The agent ended normally, so the outcome is known even if the turn changed the workspace. */
@@ -270,11 +291,24 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             event.participant.role != Role.HUMAN -> Transition.Rejected("Human boundary only")
             snapshot.claim != null && event.command !is Command.Stop &&
                 event.command !is Command.SubmitFeedback -> Transition.Rejected("Effect in flight")
-            else -> evolve(snapshot.state, event)
+            else -> evolveStorable(snapshot.state, event)
         }
         Update(if (result is Transition.Applied) snapshot.copy(state = result.state,
             quotaWait = snapshot.quotaWait.takeUnless { result.state.phase == Phase.HALTED })
         else snapshot, result)
+    }
+
+    /**
+     * The owner has checked that no agent process of this turn is left. Breed itself refuses while a Breed
+     * process still runs the turn. The outcome becomes uncertain, and nothing starts again by itself.
+     */
+    fun markEnded(operator: Participant, dispatchId: String) = store.transact { snapshot ->
+        val claim = snapshot.claim
+        require(operator == snapshot.state.participants[Role.HUMAN]) { "Only the owner may mark a turn as ended" }
+        require(claim?.id == dispatchId && snapshot.usage.lastOrNull { it.dispatchId == dispatchId }?.outcome ==
+            DispatchOutcome.STARTED) { "No matching turn without an outcome" }
+        check(store.turnEnded(dispatchId)) { "A Breed process is still running this turn, or the store cannot tell" }
+        Update(snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN), Unit)
     }
 
     /** The operator has inspected an uncertain effect or the rejected reply of a completed read-only turn. */

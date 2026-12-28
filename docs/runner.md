@@ -262,7 +262,7 @@ turn was allowed to change something:
 | `REJECTED` in `REVIEW` | As above, or the source evidence is invalid | Release it, then `run` |
 | `REJECTED` in `IMPLEMENT` | The work may be done, but the handover breaks a rule or its source evidence is invalid | [Repeat only the handover](#repeat-a-rejected-handover) |
 | `UNCERTAIN` | The agent crashed, timed out or sent an undecodable reply | First establish that execution has ended and inspect any external effects, then release it. In `IMPLEMENT`, repeat only the handover if the work is finished and committed |
-| `STARTED` | The turn is still running, or Breed itself ended during it | None yet if Breed ended. `release-for-retry` refuses it |
+| `STARTED` | The turn is still running, or Breed itself ended during it | Wait. If Breed ended, [mark the turn as ended](#recover-a-turn-after-breed-itself-ended) |
 
 To release a turn, find the cause and correct the role instructions if needed. After human
 authorization, run `pilot CONFIG release-for-retry DISPATCH_ID` once, then continue with the
@@ -277,6 +277,22 @@ handover it returns without valid evidence is rejected and has to be repeated.
 In `REVIEWER_DIALOGUE` and `IMPLEMENTOR_DIALOGUE`, the first joint plan requires `PROPOSE`.
 An `AGREE` must reference the other participant's current joint proposal. An accepting
 `REVIEW` must cover all five aspects if the contract requires a code review.
+
+### Recover a turn after Breed itself ended
+
+If the Breed process is killed or the host restarts during a turn, the turn stays `STARTED`:
+
+1. Check that no agent process of this turn is left, on the host and in every container. An agent
+   can outlive Breed, and Breed cannot see that.
+2. Run `pilot CONFIG mark-ended DISPATCH_ID`. The outcome becomes `UNCERTAIN`. Nothing starts.
+3. Continue as for `UNCERTAIN`: inspect any effects, then use `release-for-retry`, or
+   `repeat-handover` for finished and committed work.
+
+While a turn runs, Breed holds a lock on `turn-DISPATCH_ID.lock` in `runtimeDirectory`. The operating
+system drops it when the process ends. `mark-ended` refuses while the lock is held, also from another
+container on the same host that shares the directory. Do not rely on it across hosts or on network
+file systems. Turns started by a version without this lock look ended even while they run, so update
+Breed only when no turn is running. Usage of an ended turn stays unknown.
 
 ### Repeat a rejected handover
 
@@ -325,6 +341,12 @@ as untrusted agent output, and keep it private like the journal. Breed never del
 that Breed cannot decode is not kept. The text is also missing if the owner stopped the mission
 during the turn, if writing the file failed, or if Breed ended after it stored the outcome and
 before it wrote the file. An interrupted write can leave an `incomplete-*.tmp` file.
+
+### Text limit
+
+The journal holds at most 65,535 bytes per text. A longer plan, question or review explanation is
+`REJECTED`. Breed records its usage and keeps the reply for reading. A human decision that is too
+long is refused and changes nothing.
 
 ### Source evidence limits
 
