@@ -119,6 +119,7 @@ private fun rejectedReadOnlyTurns() {
         val blocked = runner.next() as Tick.Blocked
         val id = blocked.claim!!.id
         check("Kept as $id" in blocked.reason && kept.single().startsWith(id) && "Looks good" in kept.single())
+        check("Missing code excerpts for: WORKFLOW" in blocked.reason || "example.kt" in blocked.reason) { blocked.reason }
         check(runner.status().state == before && runner.status().usage.last().outcome == DispatchOutcome.REJECTED)
         check(runner.status().usage.last().report == usage)
         check("The owner can release" in runner.output().next.text && runner.next() is Tick.Pending && kept.size == 1)

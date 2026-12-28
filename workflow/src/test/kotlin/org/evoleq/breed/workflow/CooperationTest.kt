@@ -112,9 +112,47 @@ private fun automaticHandoffs() {
     println("PASS automaticHandoffs")
 }
 
+/** A rejected handover or review names what is missing, so the owner need not guess. */
+private fun evidenceReasons() {
+    val contract = VerificationContract("example", "checks-v1", "verifier", requireCodeReview = true)
+    val full = a.copy(code = CodeAspect.entries.map {
+        CodeExcerpt(CodeSelection("a.kt", 1, 1, it, "Example"), "val a = 1") })
+    fun without(vararg aspects: CodeAspect) = full.copy(code = full.code.filter { it.selection.aspect !in aspects })
+    fun Cooperation.reason(command: Command) = (evolve(this, event(command)) as Transition.Rejected).reason
+    val general = "Invalid transition or target"
+
+    var s = Cooperation.start("Reasons", participants, verificationContract = contract)
+    check(s.reason(Command.Agree("early")) == general)
+    s = s.apply(Command.Propose("Review plan"))
+    s = s.apply(Command.Approve(s.reviewerPlan!!.id)).apply(Command.Propose("Plan")).apply(Command.Propose("Joint plan"))
+    check(s.reason(Command.Handover(without(CodeAspect.TRADEOFF))) == general)
+    s = s.apply(Command.Agree(s.proposal!!.id))
+    s = s.apply(Command.Approve(s.proposal!!.id))
+
+    check(s.reason(Command.Handover(without(CodeAspect.TRADEOFF))) == "Missing code excerpts for: TRADEOFF")
+    check(s.reason(Command.Handover(without(CodeAspect.TEST, CodeAspect.WORKFLOW))) ==
+        "Missing code excerpts for: WORKFLOW, TEST")
+    check(s.reason(Command.Handover(full.copy(references = emptyList()))).startsWith("Invalid evidence:"))
+    check(s.reason(Command.Review(full, true, "Wrong phase")) == general)
+    s = s.apply(Command.Handover(full))
+    val receipt = VerificationReceipt("example", "checks-v1", s.handoverId!!, full.commit, true, "test", "report")
+    s = (evolve(s, Event(s.mission, "verified", s.revision, contract.verifier, Command.Verify(receipt)))
+        as Transition.Applied).state
+
+    check(s.reason(Command.Review(without(CodeAspect.BOUNDARY), true, "Good")) == "Missing code excerpts for: BOUNDARY")
+    check(s.reason(Command.Review(full.copy(commit = b.commit), true, "Other commit")) ==
+        "The review must name the handed over commit ${full.commit}")
+    check(s.reason(Command.Review(full, true, " ")) == "The review needs an explanation")
+    // A negative review needs no excerpts, and complete evidence still passes.
+    check(s.apply(Command.Review(a, false, "Fix it")).phase == Phase.IMPLEMENT)
+    check(s.apply(Command.Review(full, true, "Good")).phase == Phase.FINAL_GATE)
+    println("PASS evidenceReasons")
+}
+
 fun main() {
     cooperationLifecycle()
     budgetAndRevocation()
     automaticHandoffs()
-    println("All 3 cooperation scenarios passed.")
+    evidenceReasons()
+    println("All 4 cooperation scenarios passed.")
 }
