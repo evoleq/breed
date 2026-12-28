@@ -34,12 +34,43 @@ internal fun connectionRoute(source: GraphBounds, target: GraphBounds): Pair<Lay
     return boundary(source,a,b) to boundary(target,b,a)
 }
 
+/** Separate lane keeps an observed route visible even for the same directed pair.
+ * Intersect the shifted centre line with the actual endpoint rectangles. */
+internal fun draftConnectionRoute(source: GraphBounds, target: GraphBounds): Pair<LayoutPoint,LayoutPoint> {
+    val dx=target.x+target.width/2-source.x-source.width/2
+    val dy=target.y+target.height/2-source.y-source.height/2
+    val distance=hypot(dx,dy)
+    if(distance==0f) return connectionRoute(source,target)
+    val offset=min(22f,min(min(source.width,source.height),min(target.width,target.height))/4f)
+    val ox=-dy/distance*offset; val oy=dx/distance*offset
+    fun end(b: GraphBounds, vx: Float, vy: Float): LayoutPoint {
+        val x=b.x+b.width/2+ox;val y=b.y+b.height/2+oy
+        val tx=if(vx==0f) Float.POSITIVE_INFINITY else (if(vx>0) b.x+b.width-x else b.x-x)/vx
+        val ty=if(vy==0f) Float.POSITIVE_INFINITY else (if(vy>0) b.y+b.height-y else b.y-y)/vy
+        val t=min(tx,ty)
+        return LayoutPoint(x+vx*t,y+vy*t)
+    }
+    return end(source,dx,dy) to end(target,-dx,-dy)
+}
+
+/** Labels share exactly the same resolved bounds between paint and picking. */
+internal fun draftConnectionLabel(route: Pair<LayoutPoint,LayoutPoint>, width: Float, height: Float,
+    blocked: List<GraphBounds>, zoom: Float): GraphBounds {
+    val middle=LayoutPoint((route.first.x+route.second.x)/2,(route.first.y+route.second.y)/2)
+    fun candidate(row: Int)=GraphBounds(middle.x+6f/zoom,
+        middle.y+(6f+row*(height*zoom+8f))/zoom,width,height)
+    fun overlaps(a: GraphBounds,b: GraphBounds)=a.x<b.x+b.width && a.x+a.width>b.x &&
+        a.y<b.y+b.height && a.y+a.height>b.y
+    return (0..20).asSequence().flatMap { if(it==0) sequenceOf(0) else sequenceOf(it,-it) }
+        .map(::candidate).firstOrNull { label -> blocked.none { overlaps(label,it) } } ?: candidate(0)
+}
+
 /** Transient preview decorations are absent from GraphHitScene. Both cues share this renderer. */
 @Composable
 internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene, scope: String,
     available: Boolean, cue: ConnectionCue, pan: Offset, density: Float, zoom: Float, ink: Color,
     tolerance: Float = 7f/(density*zoom), names: Map<String,String> = emptyMap(),
-    presentationZoom: Float = zoom) {
+    presentationZoom: Float = zoom, labelSurface: Color = Color.White) {
     val measurer=rememberTextMeasurer()
     val cueScale=1f/presentationZoom
     val gesture=session.gesture
@@ -67,16 +98,20 @@ internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene,
         }
         session.drafts.forEach { draft ->
             val a=endpointBounds(draft.source,scene);val b=endpointBounds(draft.target,scene)
-            if(a!=null && b!=null) connectionRoute(a,b).let { (start,end) -> line(start,end) }
+            if(a!=null && b!=null) draftConnectionRoute(a,b).let { (start,end) -> line(start,end) }
         }
         // All accepted labels paint above all accepted paths, matching GraphHitScene ordering.
         session.drafts.forEach { draft ->
             val a=endpointBounds(draft.source,scene);val b=endpointBounds(draft.target,scene)
             if(a!=null && b!=null) {
-                val (start,end)=connectionRoute(a,b)
-                val middle=(screen(start)+screen(end))/2f
-                drawText(measurer.measure("◇ Entwurf",TextStyle(color=ink,fontSize=(12f*cueScale).sp)),
-                    topLeft=middle+Offset(length(6f),length(6f)))
+                val (start,end)=draftConnectionRoute(a,b)
+                val text=measurer.measure("◇ Entwurf",TextStyle(color=ink,fontSize=(12f*cueScale).sp))
+                val label=scene.labels["connection:${draft.id}"]
+                val top=if(label!=null) screen(LayoutPoint(label.x,label.y))
+                    else (screen(start)+screen(end))/2f+Offset(length(6f),length(6f))
+                drawRect(labelSurface,top-Offset(length(3f),length(2f)),
+                    Size(text.size.width+length(6f),text.size.height+length(4f)))
+                drawText(text,topLeft=top)
             }
         }
         if(gesture!=null) {

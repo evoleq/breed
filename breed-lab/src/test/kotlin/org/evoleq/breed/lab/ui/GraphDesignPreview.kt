@@ -145,6 +145,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     val positionFlow = remember { graphPositionFlow() }
     val connectionFlow=remember { graphConnectionFlow() }
     var connections by remember { mutableStateOf(ConnectionSession()) }
+    var connectionReloadRequest by remember { mutableStateOf(0) }
+    var connectionReloads by remember { mutableStateOf(0) }
+    var connectionReloadProblem by remember { mutableStateOf<String?>(null) }
     var connectionSerial by remember { mutableStateOf(0L) }
     var connectionToken by remember { mutableStateOf<Long?>(null) }
     var pressedTarget by remember { mutableStateOf<GraphTarget>(GraphTarget.Background) }
@@ -275,6 +278,30 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         exitApplication()
     }
 
+    // Explicit Reload reads only the already isolated fixture. Failure retains drafts and layout.
+    LaunchedEffect(connectionReloadRequest) {
+        if(connectionReloadRequest>0 && proof?.connectionMode!=null) {
+            try {
+                val loaded=withContext(Dispatchers.IO) {
+                    proof.verifyConnectionFixture()
+                    layoutStore.read()
+                }
+                check(loaded is LayoutRead.Loaded) { "Disposable fixture could not be reloaded: $loaded" }
+                val current=GraphLayout(layoutStore.viewId,graphPositions.positions,graphPositions.memberships,
+                    graphPositions.groupBounds,graphPositions.groupTitles)
+                check(loaded.layout==current) { "Reload fixture differs from current geometry/membership" }
+                dispatchPosition(GraphPositionAction.Install(loaded.layout.positions,loaded.layout.memberships,
+                    loaded.layout.groupBounds,loaded.layout.groupTitles))
+                dispatchConnection(ConnectionAction.Reset)
+                connectionReloads++
+            } catch(cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch(failure: Exception) {
+                connectionReloadProblem=failure.message ?: "Reload fehlgeschlagen"
+            }
+        }
+    }
+
     var selected by remember { mutableStateOf<String?>("owner".takeIf { id -> preview.nodes.any { it.id == id } }) }
     var groupSelection by remember { mutableStateOf<String?>(null) }
     var edgeSelection by remember { mutableStateOf<String?>(null) }
@@ -348,7 +375,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }, acceptedLayout = GraphLayout("ui004-synthetic-process-v1", graphPositions.positions,
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
             groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText, feedbackText=feedbackText,
-            connections=connections, layoutWriteAttempts=layoutWriteAttempts, graphClicks=graphClicks, contextOpen=context!=null,
+            connections=connections, connectionReloads=connectionReloads, connectionReloadProblem=connectionReloadProblem, layoutWriteAttempts=layoutWriteAttempts, graphClicks=graphClicks, contextOpen=context!=null,
             creationName=groupName.takeIf { groupEditor },creationIntent=if(groupEditor) (context?.target as? GraphTarget.Node)?.let { target ->
                 nodeCreationIntent(nodeLabels.getValue(target.id),
                     (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,
@@ -390,15 +417,19 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val draftRoutes=connections.drafts.mapNotNull { draft ->
             val a=endpointBounds(draft.source,baseScene)
             val b=endpointBounds(draft.target,baseScene)
-            if(a==null || b==null) null else "connection:${draft.id}" to connectionRoute(a,b)
+            if(a==null || b==null) null else "connection:${draft.id}" to draftConnectionRoute(a,b)
         }.toMap()
         val draftLabelSize=textMeasurer.measure("◇ Entwurf",TextStyle(fontSize=(12f/zoom).sp)).size
+        val draftLabels=linkedMapOf<String,GraphBounds>()
+        draftRoutes.forEach { (id,route) ->
+            draftLabels[id]=draftConnectionLabel(route,draftLabelSize.width/density,draftLabelSize.height/density,
+                baseScene.labels.values.toList()+baseScene.nodes.values+draftLabels.values,zoom)
+        }
         val scene=baseScene.copy(
             edges=baseScene.edges+draftRoutes.mapValues { (_,route) -> listOf(route.first,route.second) },
-            labels=draftRoutes.mapValues { (_,route) -> GraphBounds(
-                (route.first.x+route.second.x)/2+6f/zoom,(route.first.y+route.second.y)/2+6f/zoom,
-                draftLabelSize.width/density,draftLabelSize.height/density) }+baseScene.labels,
+            labels=draftLabels+baseScene.labels,
         )
+        SideEffect { proof?.connectionScene=scene }
         fun hit(point: Offset): GraphTarget {
             val world=(point-pan)/(density*zoom)
             return graphTargetAt(scene,LayoutPoint(world.x,world.y),7f/(density*zoom))
@@ -646,6 +677,11 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                             dispatchConnection(ConnectionAction.Reset)
                             gestureEpoch++
                         }
+                        DraftAction("Reload",card.text,card.surface,Modifier.then(proof?.measured("connection:reload") ?: Modifier),enabled=connectionAvailable) {
+                            connectionReloadProblem=null
+                            connectionReloadRequest++
+                            gestureEpoch++
+                        }
                     }
                         DraftAction("−",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom/1.2f).coerceAtLeast(.05f) }
                         DraftAction("+",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom*1.2f).coerceAtMost(2f) }
@@ -660,7 +696,10 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         selection()
                     }
                 }
-                if(connectionEnabled) DraftText("${proof?.connectionGuidance} · ${proof?.connectionCue} · ${connections.drafts.size} Entwurf · Schreibversuche $layoutWriteAttempts",card.secondary,12)
+                if(connectionEnabled) Column(Modifier.fillMaxWidth().height(88.dp)) {
+                    DraftText(proof?.connectionGuidance.orEmpty(),card.text,13)
+                    DraftText("◇ Entwurf: ${connections.drafts.size} · Schreibversuche $layoutWriteAttempts · Menüs $graphClicks · Reload $connectionReloads",card.secondary,12)
+                }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .then(proof?.measured("viewport") ?: Modifier)
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
@@ -719,9 +758,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                             }
                         }
                         if(connectionEnabled) ConnectionOverlay(connections,scene,connectionScope,connectionAvailable,
-                            proof?.connectionCue ?: ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,card.text,
+                            ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,if(dark) Color(0xFFFF86DD) else Color(0xFF94006F),
                             tolerance=7f/(density*zoom), names=nodeLabels.mapKeys { "node:${it.key}" }+
-                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom)
+                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface)
                         for(edge in preview.edges) {
                             val label=routes.getValue(edge.id).label-boardOrigin
                             DraftText(edge.label,card.secondary,11,modifier=Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}").offset(label.x.dp-28.dp,label.y.dp-9.dp)

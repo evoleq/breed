@@ -14,6 +14,39 @@ class GraphConnectionTest {
         assertFailsWith<IllegalArgumentException> { connectionWindowPoint(pixel, origin, 0f, 1f) }
     }
 
+    @Test fun gateTwoCoversAllKindsAndObservedParallelWithSafeHeaderTargets() {
+        val cases=connectionResultScenes
+        assertEquals(listOf("node:review" to "group:SERVICES", "node:review" to "node:owner",
+            "group:SERVICES" to "node:owner", "group:ROLES" to "group:SERVICES"),
+            cases.take(4).map { it.source to it.target })
+        val group=androidx.compose.ui.geometry.Rect(100f,20f,700f,420f)
+        val point=connectionMeasuredPoint("group:SERVICES",group)
+        assertTrue(group.contains(point))
+        assertTrue(point.x>group.center.x) // blank header, away from title at the left
+        assertTrue(point.y<group.top+30f)
+    }
+
+    @Test fun acceptedDraftLaneDiffersFromObservedAndRemainsOnEndpointBounds() {
+        val a=GraphBounds(0f,0f,180f,66f)
+        val b=GraphBounds(400f,0f,180f,66f)
+        val observed=connectionRoute(a,b)
+        val draft=draftConnectionRoute(a,b)
+        assertNotEquals(observed,draft)
+        assertEquals(180f,draft.first.x)
+        assertEquals(400f,draft.second.x)
+        assertTrue(draft.first.y in 0f..66f && draft.second.y in 0f..66f)
+        assertEquals(draft, draftConnectionRoute(a,b))
+    }
+
+    @Test fun draftLabelAvoidsObservedLabelAndNodeWithoutMovingObservedGeometry() {
+        val route=LayoutPoint(180f,40f) to LayoutPoint(400f,40f)
+        val blocked=listOf(GraphBounds(280f,40f,160f,40f))
+        val before=blocked.toList()
+        val label=draftConnectionLabel(route,100f,20f,blocked,1f)
+        assertTrue(label.x+label.width<=280f || label.x>=440f || label.y+label.height<=40f || label.y>=80f)
+        assertEquals(before,blocked)
+    }
+
     private val scene = GraphHitScene(
         linkedMapOf("review" to GraphBounds(10f, 10f, 20f, 20f)),
         linkedMapOf("SERVICES" to GraphBounds(60f, 0f, 100f, 100f)),

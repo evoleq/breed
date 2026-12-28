@@ -104,6 +104,8 @@ internal data class GraphHostObservation(
     val creationIntent: String? = null,
     val feedbackText: String = "",
     val connections: ConnectionSession = ConnectionSession(),
+    val connectionReloads: Int = 0,
+    val connectionReloadProblem: String? = null,
     val layoutWriteAttempts: Int = 0,
     val graphClicks: Int = 0,
     val contextOpen: Boolean = false,
@@ -125,6 +127,7 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     val scenario: AssignmentScenario? = null, val manual: Boolean = false,
     val pacingMs: Long = 0, val reload: Boolean = false, val widthDp: Int = 1320,
     val connectionMode: ConnectionShowcaseMode? = null) {
+    var connectionScene: GraphHitScene? = null
     var connectionGuidance by mutableStateOf("")
     var connectionCue by mutableStateOf(ConnectionCue.OUTLINE)
     var connectionCursor by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
@@ -144,11 +147,12 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
         contextGroup: String? = null, expectedTargets: Map<String, Rect> = emptyMap(),
         acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace(), density: Float = 1f,
         confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null, creationName: String? = null, creationIntent: String? = null, feedbackText: String = "",
-        connections: ConnectionSession = ConnectionSession(), layoutWriteAttempts: Int = 0,
+        connections: ConnectionSession = ConnectionSession(), connectionReloads: Int = 0,
+        connectionReloadProblem: String? = null, layoutWriteAttempts: Int = 0,
         graphClicks: Int = 0, contextOpen: Boolean = false) {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, layoutWriteAttempts, graphClicks, contextOpen)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, connectionReloads, connectionReloadProblem, layoutWriteAttempts, graphClicks, contextOpen)
         SideEffect { observation = captured }
     }
 
