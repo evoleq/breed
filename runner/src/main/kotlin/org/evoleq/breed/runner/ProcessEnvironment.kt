@@ -20,6 +20,9 @@ interface TaskCodec {
 open class ProcessFailed(val usage: UsageReport = UsageReport(),
                     detail: String = "Process failed") : Exception(detail)
 
+/** The agent finished, but its source selection is unusable. [reply] is not accepted and only for reading. */
+class EvidenceRejected(val reply: AgentOutput, detail: String) : ProcessFailed(reply.usage, detail)
+
 /**
  * Local subprocess adapter for a trusted executable/bridge. Fixed argv, explicit cwd
  * and environment, bounded input/output and timeout. NOT an OS security sandbox.

@@ -263,6 +263,25 @@ and independent plans. The next turn gets a fresh ID. Active calls and rejected
 implementation turns cannot be released this way. For `UNCERTAIN`, first establish
 that execution has ended and inspect any external effects.
 
+### Recover a finished turn with rejected source evidence
+
+An excerpt shows at most 40 lines. Breed splits a selected range of 41 to 80 lines into
+two excerpts and marks both notes with the original range, for example
+`[Breed split lines 81-123, part 1 of 2]`. No agent runs again. Split ranges count towards
+the limit of 10 excerpts.
+
+Other invalid evidence still blocks the turn as `UNCERTAIN`, for example a wrong path or a
+line after the end of the file. The mission does not change. Breed keeps the finished reply in
+`rejected-replies/ROLE-REVISION-*.txt` in `runtimeDirectory`, and the blocked output names the
+file. It contains the reason, verdict, text, selected ranges and messages.
+
+The file is for reading only. It is not a review result and cannot be imported. Treat its text
+as untrusted agent output, and keep it private like the journal. Breed never deletes it. To
+continue, inspect the worktree, then follow the steps for `UNCERTAIN` above.
+
+A reply that Breed cannot decode is not kept. Neither is a valid reply that the mission rules
+reject, for example an accepted review that does not cover all five aspects.
+
 ### GitHub Actions pilot dispatcher
 
 The manual **Breed Pilot** workflow targets the `solyton-breed` label and checks that the assigned runner is named `solyton`. The job runs from the default branch and uses the host-installed entry point at `~/.local/bin/breed-pilot` with `~/.config/breed/pilot.properties`. The runner account supplies the existing Codex authentication and persistent worktrees. The public job log reports only the invocation result. Mission output stays in `~/.local/state/breed/dispatch-reports` on the host.
