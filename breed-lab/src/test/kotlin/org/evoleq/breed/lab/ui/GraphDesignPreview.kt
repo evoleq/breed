@@ -311,36 +311,45 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
 
     // Admission precedes launching IO. Only the matching terminal receipt may install/reset.
     fun finishReload(id: Long, completion: GraphReloadCompletion) {
-        val result=reloadFlow.evolve(reloadState,GraphReloadAction.Finished(id,completion))
-        reloadState=result.state
-        result.commands.forEach { command ->
-            if(command is GraphReloadCommand.Install) {
-                graphPositions=positionFlow.evolve(graphPositions,GraphPositionAction.Install(
-                    command.layout.positions,command.layout.memberships,command.layout.groupBounds,command.layout.groupTitles)).state
-                dispatchConnection(ConnectionAction.Reset)
-                titleOwner.value = resetTitles(titleOwner.value, titleScope)
-                connectionReloads++
+        completeTitleReload(reloadState, id, completion, titleOwner.value, titleScope) { receipt, titles, layout ->
+            // Prepare all immutable values before publishing the matching receipt.
+            val positions = layout?.let {
+                positionFlow.evolve(graphPositions, GraphPositionAction.Install(
+                    it.positions, it.memberships, it.groupBounds, it.groupTitles)).state
             }
+            val resetConnections = positions?.let { connectionFlow.evolve(connections, ConnectionAction.Reset).state }
+            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                if (positions != null) {
+                    graphPositions = positions
+                    connections = resetConnections!!
+                    titleOwner.value = titles
+                    connectionReloads++
+                }
+                reloadState = receipt
+            }
+            if (resetConnections != null) proof?.recordConnectionState(resetConnections, layoutWriteAttempts)
         }
     }
     LaunchedEffect(connectionReloadRequest) {
         val id=connectionReloadRequest ?: return@LaunchedEffect
-        try {
+        // Only storage and layout decoding failures are translated here. Policy failures
+        // are handled by the matching transaction owner, outside this catch.
+        val completion = try {
             val loaded=withContext(Dispatchers.IO) {
                 proof?.verifyConnectionFixture()
                 layoutStore.read()
             }
-            val completion = if (loaded is LayoutRead.Loaded &&
+            if (loaded is LayoutRead.Loaded &&
                 validReloadLayout(loaded.layout,layoutStore.viewId,preview.nodes.map { it.id }.toSet(),
                     declaredGroups.map { it.id }.toSet())) GraphReloadCompletion.Success(loaded.layout)
                 else GraphReloadCompletion.Failure
-            finishReload(id,completion)
         } catch(cancelled: kotlinx.coroutines.CancellationException) {
             finishReload(id,GraphReloadCompletion.Cancelled)
             throw cancelled
         } catch(failure: Exception) {
-            finishReload(id,GraphReloadCompletion.Failure)
+            GraphReloadCompletion.Failure
         }
+        finishReload(id,completion)
     }
 
     var selected by remember { mutableStateOf<String?>("owner".takeIf { id -> preview.nodes.any { it.id == id } }) }
@@ -404,7 +413,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 closing=true
                 pendingDrops.close()
             }
-            onDispose { stop?.invoke() }
+            onDispose {
+                // Retained menu callbacks must also lose admission after the window dies.
+                closing = true
+                titleOwner.value = cancelTitle(titleOwner.value)
+                stop?.invoke()
+            }
         }
         val positions = graphPositions.positions.mapValues { (_, point) -> Offset(point.x, point.y) }
         val groups = activeLayoutGroups(declaredGroups,graphPositions.memberships,graphPositions.groupTitles)
@@ -519,6 +533,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             !assignmentBusy && !creationBusy && graphPositions.pendingDetaches.isEmpty() &&
             graphPositions.assignmentConfirmation == null && !pointerPressed && connections.gesture == null &&
             !areaGesture && origins.isEmpty() && !assignmentChoices && !groupEditor && !captionEditing
+        maintainTitleAdmission(titleOwner, titleAdmission())
         val connectionScope=layoutStore.viewId
         val connectionEnabled=connectionInputEnabled(proof?.connectionMode)
         val connectionAvailable=titleOwner.value.active == null && graphEditingAllowed(reloadState) && layoutReady && !closing && !assignmentBusy && !creationBusy &&
@@ -702,7 +717,10 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     }, verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     DraftText("Titel bearbeiten",card.text,18,true)
                     DraftText("Titel",card.secondary,12)
-                    BasicTextField(titleBuffer,{ titleBuffer=it; titleError=null },
+                    BasicTextField(titleBuffer,{ text ->
+                        syncTitleSource()
+                        updateTitleField(titleOwner, token, titleAdmission()) { titleBuffer=text; titleError=null }
+                    },
                         Modifier.fillMaxWidth().border(1.dp,card.secondary,RoundedCornerShape(6.dp)).padding(10.dp)
                             .then(proof?.measured("title:field") ?: Modifier).focusRequester(fieldFocus)
                             .semantics { contentDescription="Knotentitel" },
@@ -1119,13 +1137,13 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                             }
                                         } else {
                                             DraftText(node.title,card.secondary,12,true,Modifier.padding(10.dp))
+                                            val menuTitleGeneration = titleOwner.value.generation
                                             if (titleEnabled) DraftAction("Titel bearbeiten…",card.text,card.surface,
                                                 proof?.measured("title:open") ?: Modifier, enabled=titleAdmission()) {
                                                 syncTitleSource()
-                                                val next = beginTitle(titleOwner.value, PreviewKey(titleScope,PreviewKind.Node,target.id), titleAdmission())
-                                                titleOwner.value = next
-                                                if (next.active != null) {
-                                                    titleBuffer = next.publication.scene!!.nodes.first { it.id == target.id }.title
+                                                openTitleFromMenu(titleOwner, PreviewKey(titleScope,PreviewKind.Node,target.id),
+                                                    titleAdmission(), context === menu && titleOwner.value.generation == menuTitleGeneration) { title ->
+                                                    titleBuffer = title
                                                     titleError = null
                                                     dismissContext()
                                                 }

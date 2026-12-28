@@ -37,7 +37,7 @@ internal fun beginTitle(owner: TitleOwner, key: PreviewKey, available: Boolean):
 internal fun applyTitle(owner: TitleOwner, token: TitleToken, text: String, available: Boolean, scope: String): TitleDecision {
     fun result(outcome: TitleOutcome) = TitleDecision(owner, outcome)
     if (owner.active != token || token.generation != owner.generation) return result(TitleOutcome.Stale)
-    if (!available || owner.publication.failure != null) return result(TitleOutcome.Unavailable)
+    if (!available || owner.publication.failure != null) return TitleDecision(cancelTitle(owner), TitleOutcome.Unavailable)
     val revision = owner.current ?: return result(TitleOutcome.Unavailable)
     if (token.key.graph != scope || token.key.kind != PreviewKind.Node) return result(TitleOutcome.MissingTarget)
     val row = revision.facts.singleOrNull { it.id == token.key.encoded() } ?: return result(TitleOutcome.MissingTarget)
@@ -63,4 +63,33 @@ internal fun resetTitles(owner: TitleOwner, scope: String): TitleOwner {
     // A rejected external source remains unavailable until a valid external recovery.
     return owner.copy(current = base, publication = restored.copy(failure = owner.publication.failure),
         generation = owner.generation + 1, active = null)
+}
+
+/** Callback adapters share the owner's token; the buffer is never semantic state. */
+internal fun openTitleFromMenu(owner: androidx.compose.runtime.MutableState<TitleOwner>, key: PreviewKey,
+    available: Boolean, currentMenu: Boolean, initialize: (String) -> Unit) {
+    if (!currentMenu) return
+    val before = owner.value
+    val next = beginTitle(before, key, available)
+    val token = next.active ?: return
+    if (token == before.active || token.key != key) return
+    owner.value = next
+    initialize(next.publication.scene!!.nodes.first { it.id == key.local }.title)
+}
+
+internal fun updateTitleField(owner: androidx.compose.runtime.MutableState<TitleOwner>, token: TitleToken,
+    available: Boolean, update: () -> Unit) {
+    if (owner.value.active != token) return
+    if (!available) { owner.value = cancelTitle(owner.value); return }
+    update()
+}
+
+@androidx.compose.runtime.Composable
+internal fun maintainTitleAdmission(owner: androidx.compose.runtime.MutableState<TitleOwner>, available: Boolean) {
+    androidx.compose.runtime.SideEffect {
+        if (!available) owner.value = cancelTitle(owner.value)
+    }
+    androidx.compose.runtime.DisposableEffect(owner) {
+        onDispose { owner.value = cancelTitle(owner.value) }
+    }
 }

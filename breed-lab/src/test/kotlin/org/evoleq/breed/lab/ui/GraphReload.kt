@@ -48,3 +48,30 @@ internal fun validReloadLayout(layout: GraphLayout, scope: String, nodes: Set<St
         layout.groupBounds.keys.all { it in groups } && layout.groupBounds.values.all { it.finiteGeometry() } &&
         layout.groupTitles.all { (id, title) -> id.isNotBlank() && title.isNotBlank() && id in layout.groupBounds }
 }
+
+/** Matching receipt owns preparation and commit. A failed policy never installs layout or
+ * discards drafts; its failure receipt is committed while the pending id still matches.
+ * The host supplies one atomic state publication, with no storage commands.
+ */
+internal fun completeTitleReload(state: GraphReloadState, id: Long, completion: GraphReloadCompletion,
+    titles: TitleOwner, scope: String,
+    commit: (GraphReloadState, TitleOwner, GraphLayout?) -> Unit) {
+    if (state.pending != id) return
+    val flow = graphReloadFlow()
+    fun terminal(result: GraphReloadCompletion) {
+        commit(flow.evolve(state, GraphReloadAction.Finished(id, result)).state, titles, null)
+    }
+    if (completion !is GraphReloadCompletion.Success) { terminal(completion); return }
+    val restored = try {
+        resetTitles(titles, scope)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        terminal(GraphReloadCompletion.Cancelled)
+        throw cancelled
+    } catch (failure: Exception) {
+        terminal(GraphReloadCompletion.Failure)
+        throw failure
+    }
+    if (restored.publication.failure != null) { terminal(GraphReloadCompletion.Failure); return }
+    val result = flow.evolve(state, GraphReloadAction.Finished(id, completion))
+    commit(result.state, restored, completion.layout)
+}

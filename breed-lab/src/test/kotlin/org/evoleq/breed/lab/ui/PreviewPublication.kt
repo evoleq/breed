@@ -69,7 +69,9 @@ internal fun rememberTitleOwner(source: State<PreviewRevision>, expectedScope: S
     val owner = remember(expectedScope) { mutableStateOf(TitleOwner()) }
     val liveSource by rememberUpdatedState(source)
     LaunchedEffect(source, expectedScope) {
-        snapshotFlow { source.value }.collect { revision ->
+        // Include the owner's observation epoch: synchronous Apply may have observed an
+        // intermediate value which snapshotFlow never emitted (A -> B -> A).
+        snapshotFlow { source.value to owner.value.generation }.collect { (revision, _) ->
             if (liveSource === source && source.value == revision)
                 owner.value = observeTitleSource(owner.value, source, revision, expectedScope)
         }

@@ -8,6 +8,47 @@ class GraphTitleEditTest {
     private fun ready(): TitleOwner = observeTitleSource(TitleOwner(), Any(), PreviewRevision(syntheticRows(), syntheticGeometry), scope)
     private fun opened(): TitleOwner = beginTitle(ready(), key, true)
 
+    @Test fun obsoleteMenuAndFieldCallbacksCannotOverwriteNewDraft() {
+        val owner = androidx.compose.runtime.mutableStateOf(ready())
+        var buffer = ""
+        fun open(key: PreviewKey, menu: Boolean = true) = openTitleFromMenu(owner,key,true,menu) { buffer=it }
+        open(key)
+        val a = assertNotNull(owner.value.active)
+        val staleOpen = { open(key, false) }
+        val staleField = { updateTitleField(owner,a,true) { buffer="obsolete A" } }
+        owner.value = cancelTitle(owner.value)
+        val bKey = key.copy(local="owner")
+        open(bKey)
+        val b = assertNotNull(owner.value.active)
+        updateTitleField(owner,b,true) { buffer="B draft" }
+        staleOpen() // retained A menu is no longer current
+        open(key) // even a matching current-menu predicate cannot replace an active token
+        staleField()
+        assertEquals(b,owner.value.active)
+        assertEquals("B draft",buffer)
+        val invalid = applyTitle(owner.value,b,"",true,scope)
+        owner.value=invalid.owner
+        assertEquals(TitleOutcome.InvalidTitle,invalid.outcome)
+        updateTitleField(owner,b,true) { buffer="Corrected" }
+        assertEquals("Corrected",buffer)
+        owner.value=observeTitleSource(owner.value,Any(),owner.value.base!!,scope)
+        updateTitleField(owner,b,true) { buffer="replacement stale" }
+        assertEquals("Corrected",buffer)
+        open(bKey)
+        val revoked=assertNotNull(owner.value.active)
+        updateTitleField(owner,revoked,false) { buffer="revoked" }
+        assertNull(owner.value.active)
+        assertEquals("Mission Owner",buffer)
+    }
+
+    @Test fun lostAdmissionConsumesEditingAuthority() {
+        val owner = opened()
+        val decision = applyTitle(owner, assertNotNull(owner.active), "Draft", false, scope)
+        assertEquals(TitleOutcome.Unavailable, decision.outcome)
+        assertNull(decision.owner.active, "revoked admission must cancel editing")
+        assertSame(owner.current, decision.owner.current)
+    }
+
     @Test fun renamePublishesOnlyTitleAndConsumesToken() {
         val before = opened()
         val token = assertNotNull(before.active)
