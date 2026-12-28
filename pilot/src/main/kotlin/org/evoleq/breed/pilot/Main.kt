@@ -149,7 +149,8 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         }
         "mark-ended" -> {
             expect(1)
-            runner.markEnded(owner, request[0])
+            if (!runner.markEnded(owner, request[0])) print("Warning: Breed found no lock for this turn and could not check it. " +
+                "A turn started by an older version may still be running. Make sure it has ended before you continue.")
             print(runner.output().render())
         }
         "release-for-retry" -> {

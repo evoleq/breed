@@ -399,7 +399,7 @@ fun main() {
             check("mark it as ended" in ended("status"))
             check(runCatching { ended("release-for-retry", claim.id) }.isFailure)
             store.startTurn(claim.id).use { check(runCatching { ended("mark-ended", claim.id) }.isFailure) }
-            check("reconcile an uncertain outcome" in ended("mark-ended", claim.id))
+            ended("mark-ended", claim.id).let { check("reconcile an uncertain outcome" in it && "Breed found no lock" in it) }
             check("Next agent turn: REVIEWER_PLAN" in ended("release-for-retry", claim.id))
             println("PASS the owner can mark an interrupted turn as ended, but not a running one")
         }

@@ -38,15 +38,16 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         return AutoCloseable { channel.close(); Files.deleteIfExists(path); localTurns.remove(path) }
     }
 
-    override fun turnEnded(dispatchId: String): Boolean {
+    override fun turnState(dispatchId: String): TurnState {
         val path = turnFile(dispatchId)
         // Opening the file a second time in the same process could drop the lock on Linux.
-        if (path in localTurns) return false
+        if (path in localTurns) return TurnState.RUNNING
         val free = try {
             FileChannel.open(path, StandardOpenOption.WRITE).use { it.tryLock() != null }
-        } catch (_: NoSuchFileException) { return true }
-        if (free) Files.deleteIfExists(path)
-        return free
+        } catch (_: NoSuchFileException) { return TurnState.NO_LOCK }
+        if (!free) return TurnState.RUNNING
+        Files.deleteIfExists(path)
+        return TurnState.ENDED
     }
 
     private fun turnFile(dispatchId: String): Path {
@@ -199,11 +200,11 @@ private fun DataInputStream.evidence(hasCode: Boolean): Evidence {
     } else emptyList()
     return Evidence(commit, references, excerpts)
 }
-/** The journal format holds at most 65,535 encoded bytes per text. Uses the real encoder, so no text is forgotten. */
+/** Uses the real encoder, so every limit of the journal format counts: text length and number of entries. */
 internal fun Event.fitsJournal(): Boolean = try {
-    DataOutputStream(OutputStream.nullOutputStream()).run { command(command); messages(messages) }
+    DataOutputStream(OutputStream.nullOutputStream()).run { writeUTF(id); command(command); messages(messages) }
     true
-} catch (_: UTFDataFormatException) { false }
+} catch (_: UTFDataFormatException) { false } catch (_: IllegalArgumentException) { false }
 
 private fun DataOutputStream.command(c: Command) {
     when (c) {

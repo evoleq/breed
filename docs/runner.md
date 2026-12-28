@@ -291,8 +291,8 @@ If the Breed process is killed or the host restarts during a turn, the turn stay
 While a turn runs, Breed holds a lock on `turn-DISPATCH_ID.lock` in `runtimeDirectory`. The operating
 system drops it when the process ends. `mark-ended` refuses while the lock is held, also from another
 container on the same host that shares the directory. Do not rely on it across hosts or on network
-file systems. Turns started by a version without this lock look ended even while they run, so update
-Breed only when no turn is running. Usage of an ended turn stays unknown.
+file systems. Breed cannot check turns started by a version without this lock. `mark-ended` then prints a
+warning and accepts your statement, so update Breed only when no turn is running. Usage of an ended turn stays unknown.
 
 ### Repeat a rejected handover
 
@@ -342,10 +342,10 @@ that Breed cannot decode is not kept. The text is also missing if the owner stop
 during the turn, if writing the file failed, or if Breed ended after it stored the outcome and
 before it wrote the file. An interrupted write can leave an `incomplete-*.tmp` file.
 
-### Text limit
+### Size limits
 
-The journal holds at most 65,535 bytes per text. A longer plan, question or review explanation is
-`REJECTED`. Breed records its usage and keeps the reply for reading. A human decision that is too
+The journal holds at most 65,535 bytes per text. A reply can have at most 100 messages of 10,000
+characters each, and a handover or review at most 10,000 references. A larger reply is `REJECTED`. Breed records its usage and keeps the reply for reading. A human decision that is too
 long is refused and changes nothing.
 
 ### Source evidence limits

@@ -280,7 +280,42 @@ private fun longTexts() {
         check(runner.status() == before)
         runner.decide(Command.Resolve(fits))
     }
+    withStore { dir ->
+        val before = Runner(FileMissionStore(dir, initial()), Herd()).status()
+        check(Runner(FileMissionStore(dir, initial()), Herd()).human(Event("demo", "e".repeat(65_536), 0, human,
+            Command.Stop("Withdraw"))) is Transition.Rejected)
+        check(Runner(FileMissionStore(dir, initial()), Herd()).status() == before)
+    }
     println("PASS longTexts")
+}
+
+/** Too many entries reject the handover like any other rule. The finished work must not start again. */
+private fun tooManyEntries() {
+    val commit = "a".repeat(40)
+    val handover = AgentOutput(Command.Handover(Evidence(commit, listOf("test:demo"))), usage = UsageReport(UsageCoverage.PARTIAL,
+        listOf(RequestUsage("r1", "fixture", evidenceRef = "receipt:r1"))))
+    fun messages(count: Int) = handover.copy(messages = List(count) { Message(Role.HUMAN, "Note $it") })
+    fun references(count: Int) = handover.copy(command = Command.Handover(Evidence(commit, List(count) { "test:$it" })))
+    for ((tooMany, fits) in listOf(messages(101) to messages(100), references(10_001) to references(10_000))) withStore { dir ->
+        val replies = ArrayDeque(listOf(tooMany, fits))
+        val writes = mutableListOf<Boolean>()
+        var kept: AgentOutput? = null
+        val runner = Runner(FileMissionStore(dir, initial()), Herd(
+            RunnerSpec("review", reviewer, Environment { Command.Propose("Plan") }),
+            RunnerSpec("implement", implementor, reporting { task -> when (task.phase) {
+                Phase.IMPLEMENTOR_PLAN -> AgentOutput(Command.Propose("Plan"))
+                Phase.IMPLEMENTOR_DIALOGUE -> AgentOutput(Command.Agree(task.proposal!!.id))
+                else -> { writes += task.mayWrite; replies.removeFirst() }
+            } })), rejectedReplies = { _, reply, _ -> kept = reply; "Kept" })
+        runner.untilGate(); runner.decide(Command.Approve(runner.status().state.reviewerPlan!!.id))
+        runner.untilGate(); runner.decide(Command.Approve(runner.status().state.proposal!!.id))
+        val id = (runner.next() as Tick.Blocked).claim!!.id
+        check(kept == tooMany && runner.status().usage.last().let { it.outcome == DispatchOutcome.REJECTED && it.report == handover.usage })
+        check(runCatching { runner.markEnded(human, id) }.isFailure && !runner.releaseForRetry(human, id))
+        runner.repeatHandover(human, id, commit)
+        check(Runner(FileMissionStore(dir, initial()), Herd()).status().state.phase == Phase.REVIEW && writes == listOf(true, false))
+    }
+    println("PASS tooManyEntries")
 }
 
 /** Runs in its own process until the test kills it. */
@@ -306,7 +341,7 @@ private fun breedEndsDuringTurn() = withStore { dir ->
         check(before.usage.single().outcome == DispatchOutcome.STARTED && !runner.releaseForRetry(human, id))
         for (attempt in listOf({ runner.markEnded(reviewer, id) }, { runner.markEnded(human, "wrong") }))
             check(runCatching(attempt).isFailure && runner.status() == before)
-        runner.markEnded(human, id)
+        check(runner.markEnded(human, id)) { "Breed knows that this turn has ended" }
         check(runner.status().usage.single().outcome == DispatchOutcome.UNCERTAIN && runner.next() is Tick.Pending)
         check(runCatching { runner.markEnded(human, id) }.isFailure)
         check(runner.releaseForRetry(human, id) && runner.next() is Tick.Advanced)
@@ -322,7 +357,7 @@ private fun breedEndsDuringTurn() = withStore { dir ->
         // The refused attempt must not have dropped the lock for other processes.
         val answer = ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
             "org.evoleq.breed.runner.RunnerTestKt", "ended", other.toString(), id).redirectErrorStream(true).start()
-        check(answer.inputStream.bufferedReader().readText().trim() == "false")
+        check(answer.inputStream.bufferedReader().readText().trim() == "RUNNING")
         same.decide(Command.Stop("Withdraw"))
         check(runCatching { same.markEnded(human, id) }.isFailure)
         Command.Propose("Late")
@@ -334,7 +369,7 @@ private fun breedEndsDuringTurn() = withStore { dir ->
     store.transact { Update(it.copy(claim = claim).recordUsage(claim, DispatchOutcome.STARTED), Unit) }
     val unknown = object : MissionStore { override fun <T> transact(change: (Snapshot) -> Update<T>): T = store.transact(change) }
     check(runCatching { Runner(unknown, Herd()).markEnded(human, claim.id) }.isFailure)
-    Runner(store, Herd()).markEnded(human, claim.id)
+    check(!Runner(store, Herd()).markEnded(human, claim.id)) { "Without a lock Breed must say that it could not check" }
     check(store.transact { Update(it, it) }.usage.single().outcome == DispatchOutcome.UNCERTAIN)
     println("PASS breedEndsDuringTurn")
 }
@@ -673,8 +708,8 @@ fun main(args: Array<String>) {
         print("plan:" + System.`in`.bufferedReader().readText()); return
     }
     if (args.size == 2 && args[0] == "hang") { hangingTurn(args[1]); return }
-    if (args.size == 3 && args[0] == "ended") { print(FileMissionStore(Path.of(args[1]), initial()).turnEnded(args[2])); return }
-    longTexts(); breedEndsDuringTurn()
+    if (args.size == 3 && args[0] == "ended") { print(FileMissionStore(Path.of(args[1]), initial()).turnState(args[2])); return }
+    longTexts(); tooManyEntries(); breedEndsDuringTurn()
     restartAndHandoffs(); durableClaim(); revokeDuringEffect(); subprocess(); explicitOutput(); workspaceManagement(); usageAccounting()
     feedbackSurvivesHandoffAndBlocksApproval()
     feedbackDuringDispatchIsDurable()
@@ -685,5 +720,5 @@ fun main(args: Array<String>) {
     rejectedReadOnlyTurns()
     repeatedHandover()
     singleFundedTurn()
-    println("All 18 runner scenarios passed.")
+    println("All 19 runner scenarios passed.")
 }

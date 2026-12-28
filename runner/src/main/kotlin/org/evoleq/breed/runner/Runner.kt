@@ -43,6 +43,9 @@ data class Snapshot(val state: Cooperation, val claim: Claim? = null,
                     val usage: List<UsageRecord> = emptyList(), val quotaWait: QuotaWait? = null)
 data class Update<T>(val snapshot: Snapshot, val result: T)
 
+/** [NO_LOCK]: the turn was started by a version without turn locks and may still be running. */
+enum class TurnState { RUNNING, ENDED, NO_LOCK }
+
 /** Atomic, durable transaction boundary. Never execute an agent inside a transaction. */
 interface MissionStore {
     fun <T> transact(change: (Snapshot) -> Update<T>): T
@@ -50,8 +53,8 @@ interface MissionStore {
     /** Shows other processes that this turn is running, until it is closed or this process ends. */
     fun startTurn(dispatchId: String): AutoCloseable = AutoCloseable {}
 
-    /** True only if no Breed process runs this turn any more. A store that cannot tell answers false. */
-    fun turnEnded(dispatchId: String): Boolean = false
+    /** Whether a Breed process still runs this turn. A store that cannot tell answers [TurnState.RUNNING]. */
+    fun turnState(dispatchId: String): TurnState = TurnState.RUNNING
 }
 
 sealed interface Tick {
@@ -253,9 +256,10 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         else evolveStorable(state, Event(state.mission, claim.id, state.revision, claim.participant, report.command, report.messages))
     }
 
-    private fun evolveStorable(state: Cooperation, event: Event): Transition = when {
-        event.fitsJournal() -> evolve(state, event)
-        else -> Transition.Rejected("A text is longer than 65,535 bytes and cannot be stored")
+    /** The mission rules decide first. Only an accepted event has to fit into the journal. */
+    private fun evolveStorable(state: Cooperation, event: Event): Transition = evolve(state, event).let {
+        if (it !is Transition.Applied || event.fitsJournal()) it
+        else Transition.Rejected("Too large to store: at most 65,535 bytes per text and 10,000 references")
     }
 
     /** The agent ended normally, so the outcome is known even if the turn changed the workspace. */
@@ -301,14 +305,16 @@ class Runner(private val store: MissionStore, private val herd: Herd,
     /**
      * The owner has checked that no agent process of this turn is left. Breed itself refuses while a Breed
      * process still runs the turn. The outcome becomes uncertain, and nothing starts again by itself.
+     * Returns false if Breed found no lock and therefore could not check this.
      */
-    fun markEnded(operator: Participant, dispatchId: String) = store.transact { snapshot ->
+    fun markEnded(operator: Participant, dispatchId: String): Boolean = store.transact { snapshot ->
         val claim = snapshot.claim
         require(operator == snapshot.state.participants[Role.HUMAN]) { "Only the owner may mark a turn as ended" }
         require(claim?.id == dispatchId && snapshot.usage.lastOrNull { it.dispatchId == dispatchId }?.outcome ==
             DispatchOutcome.STARTED) { "No matching turn without an outcome" }
-        check(store.turnEnded(dispatchId)) { "A Breed process is still running this turn, or the store cannot tell" }
-        Update(snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN), Unit)
+        val turn = store.turnState(dispatchId)
+        check(turn != TurnState.RUNNING) { "A Breed process is still running this turn, or the store cannot tell" }
+        Update(snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN), turn == TurnState.ENDED)
     }
 
     /** The operator has inspected an uncertain effect or the rejected reply of a completed read-only turn. */
