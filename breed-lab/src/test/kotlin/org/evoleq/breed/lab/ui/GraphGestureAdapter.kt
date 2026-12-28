@@ -11,6 +11,7 @@ internal suspend fun PointerInputScope.detectGraphGestures(
     onCommit: () -> Unit,
     onCancel: () -> Unit,
     onClick: (Offset, Boolean) -> Unit,
+    onPress: (Offset, Boolean) -> Unit = { _, _ -> },
 ) = awaitEachGesture {
     var press=awaitPointerEvent()
     while(press.type!=PointerEventType.Press ||
@@ -18,6 +19,7 @@ internal suspend fun PointerInputScope.detectGraphGestures(
     val down=press.changes.first()
     val secondary=press.buttons.isSecondaryPressed
     val primary=press.buttons.isPrimaryPressed && !secondary
+    onPress(down.position,secondary)
     var movedBeyondSlop=false
     var startAttempted=false
     var dragging=false

@@ -143,6 +143,16 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     val palette=if(dark) darkPalette else lightPalette
     val card=palette.card
     val positionFlow = remember { graphPositionFlow() }
+    val connectionFlow=remember { graphConnectionFlow() }
+    var connections by remember { mutableStateOf(ConnectionSession()) }
+    var connectionSerial by remember { mutableStateOf(0L) }
+    var connectionToken by remember { mutableStateOf<Long?>(null) }
+    var pressedTarget by remember { mutableStateOf<GraphTarget>(GraphTarget.Background) }
+    var pressedEndpoint by remember { mutableStateOf<ConnectionEndpoint?>(null) }
+    var pressedWorld by remember { mutableStateOf(LayoutPoint(0f,0f)) }
+    var graphClicks by remember { mutableStateOf(0) }
+    var layoutWriteAttempts by remember { mutableStateOf(0) }
+    fun dispatchConnection(action: ConnectionAction) { connections=connectionFlow.evolve(connections,action).state }
     val areaFlow=remember { graphAreaFlow() }
     var areaSelection by remember { mutableStateOf<AreaSelection>(AreaSelection.Inactive) }
     var areaGesture by remember { mutableStateOf(false) }
@@ -172,6 +182,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val evolved = positionFlow.evolve(graphPositions, action)
         graphPositions = evolved.state
         evolved.commands.forEach { command ->
+            layoutWriteAttempts++
             layoutMessage = when (command) {
                 is GraphPositionCommand.PersistNode, is GraphPositionCommand.PersistNodes -> "Layout wird gespeichert …"
                 is GraphPositionCommand.PersistAssignment -> "Gruppenzuordnung wird gespeichert …"
@@ -295,6 +306,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     var initialFitPending by remember { mutableStateOf(true) }
     Window(onCloseRequest = {
         if (!closing) {
+            dispatchConnection(ConnectionAction.Reset)
             closing = true
             layoutMessage = "Layout wird abgeschlossen …"
             pendingDrops.close()
@@ -336,6 +348,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }, acceptedLayout = GraphLayout("ui004-synthetic-process-v1", graphPositions.positions,
                 graphPositions.memberships, graphPositions.groupBounds, graphPositions.groupTitles),
             groupCounts = regions.associate { it.group.id to it.group.nodeIds.size }, assignmentTrace=assignmentTrace, density=density, confirmation=graphPositions.assignmentConfirmation, assignmentProblem=graphPositions.assignmentProblem, confirmationText=confirmationText, feedbackText=feedbackText,
+            connections=connections, layoutWriteAttempts=layoutWriteAttempts, graphClicks=graphClicks, contextOpen=context!=null,
             creationName=groupName.takeIf { groupEditor },creationIntent=if(groupEditor) (context?.target as? GraphTarget.Node)?.let { target ->
                 nodeCreationIntent(nodeLabels.getValue(target.id),
                     (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,
@@ -363,7 +376,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val textMeasurer=rememberTextMeasurer()
         val routes=preview.edges.associate { it.id to route(it,positions) }
         val paintedNodes=preview.nodes.sortedBy { it.id==nodeDrag?.id }
-        val scene=GraphHitScene(
+        val baseScene=GraphHitScene(
             paintedNodes.associate { node -> positions.getValue(node.id).let { node.id to GraphBounds(it.x,it.y,180f,66f) } },
             regions.associate { it.group.id to GraphBounds(it.x,it.y,it.width,it.height) },
             routes.mapValues { (_,r) -> r.points.map { LayoutPoint(it.x,it.y) } },
@@ -372,6 +385,19 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     TextStyle(fontSize=11.sp,lineHeight=15.sp)).size
                 GraphBounds(r.label.x-28f,r.label.y-9f,size.width/density+6f,size.height/density+6f)
             },
+        )
+        // Accepted draft geometry participates in picking; the transient preview never does.
+        val draftRoutes=connections.drafts.mapNotNull { draft ->
+            val a=endpointBounds(draft.source,baseScene)
+            val b=endpointBounds(draft.target,baseScene)
+            if(a==null || b==null) null else "connection:${draft.id}" to connectionRoute(a,b)
+        }.toMap()
+        val draftLabelSize=textMeasurer.measure("◇ Entwurf",TextStyle(fontSize=(12f/zoom).sp)).size
+        val scene=baseScene.copy(
+            edges=baseScene.edges+draftRoutes.mapValues { (_,route) -> listOf(route.first,route.second) },
+            labels=draftRoutes.mapValues { (_,route) -> GraphBounds(
+                (route.first.x+route.second.x)/2+6f/zoom,(route.first.y+route.second.y)/2+6f/zoom,
+                draftLabelSize.width/density,draftLabelSize.height/density) }+baseScene.labels,
         )
         fun hit(point: Offset): GraphTarget {
             val world=(point-pan)/(density*zoom)
@@ -387,12 +413,34 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             dismissContext()
             focusRequester.requestFocus()
         }
+        val connectionScope="ui004-synthetic-process-v1"
+        val connectionEnabled=proof?.connectionMode!=null
+        val connectionAvailable=layoutReady && !closing && !assignmentBusy && !creationBusy &&
+            graphPositions.pendingDetaches.isEmpty() && graphPositions.assignmentConfirmation==null
+        val pressGesture by rememberUpdatedState<(Offset,Boolean)->Unit>({ point,secondary ->
+            pressedWorld=worldPoint(point)
+            pressedTarget=hit(point)
+            pressedEndpoint=if(connectionEnabled && secondary) connectionTarget(connectionScope,
+                graphHitsAt(scene,pressedWorld,7f/(density*zoom)).firstOrNull()) else null
+        })
         val areaNodes=areaNodeIds(areaSelection,scene.nodes)
         val startGesture by rememberUpdatedState<(Offset,Boolean)->Boolean>(start@{ point,secondary ->
             if (assignmentBusy || creationBusy || closing || !layoutReady) return@start false
             dismissContext()
             focusRequester.requestFocus()
-            val target=hit(point)
+            val target=if(secondary && connectionEnabled) pressedTarget else hit(point)
+            connectionToken=null
+            if(target is GraphTarget.Edge && target.id !in routes) return@start false
+            if(secondary && connectionEnabled && pressedEndpoint!=null) {
+                origins=emptyMap()
+                groupOrigins=emptyMap()
+                nodeDrag=null
+                areaGesture=false
+                val token=++connectionSerial
+                dispatchConnection(ConnectionAction.Begin(token,pressedEndpoint!!,pressedWorld,scene,connectionScope,connectionAvailable))
+                connectionToken=token.takeIf { connections.gesture?.id==it }
+                return@start connectionToken!=null
+            }
             areaGesture=secondary && target==GraphTarget.Background
             if(secondary) {
                 nodeDrag=null
@@ -417,6 +465,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         })
         val moveGesture by rememberUpdatedState<(Offset)->Unit>(move@{ delta ->
+            connectionToken?.let { token ->
+                if(!connectionAvailable) dispatchConnection(ConnectionAction.Cancel(token))
+                else dispatchConnection(ConnectionAction.Move(token,LayoutPoint(
+                    pressedWorld.x+delta.x/(density*zoom),pressedWorld.y+delta.y/(density*zoom))))
+                return@move
+            }
             if (assignmentBusy || creationBusy || closing || !layoutReady) return@move
             val selection=areaSelection
             if(areaGesture) {
@@ -430,6 +484,14 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         })
         val commitGesture by rememberUpdatedState<()->Unit>(commit@{
+            connectionToken?.let { token ->
+                val finalPoint=connections.gesture?.takeIf { it.id==token }?.current
+                if(finalPoint!=null) dispatchConnection(ConnectionAction.Release(token,"draft-$token",finalPoint,
+                    scene,connectionScope,connectionAvailable,7f/(density*zoom)))
+                else dispatchConnection(ConnectionAction.Cancel(token))
+                connectionToken=null
+                return@commit
+            }
             if (assignmentBusy || creationBusy || closing || !layoutReady) return@commit
             if(areaGesture) {
                 val end=(areaSelection as? AreaSelection.Dragging)?.current
@@ -451,7 +513,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             groupOrigins=emptyMap()
             nodeDrag=null
         })
-        val cancelGesture by rememberUpdatedState<()->Unit>({
+        val cancelGesture by rememberUpdatedState<()->Unit>(cancel@{
+            connectionToken?.let { token ->
+                dispatchConnection(ConnectionAction.Cancel(token))
+                connectionToken=null
+                return@cancel
+            }
             if(areaGesture) {
                 dismissContext()
                 areaGesture=false
@@ -464,10 +531,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             nodeDrag=null
         })
         val clickGesture by rememberUpdatedState<(Offset,Boolean)->Unit>(click@{ point,secondary ->
+            graphClicks++
             if (assignmentBusy || creationBusy || closing || !layoutReady) return@click
             dismissContext()
             focusRequester.requestFocus()
             val target=hit(point)
+            if(target is GraphTarget.Edge && target.id !in routes) return@click
             if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph click secondary=$secondary target=$target")
             select(target)
             context=if(secondary) GraphContext(target,IntOffset(point.x.roundToInt(),point.y.roundToInt())) else null
@@ -481,6 +550,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     focusRequester.requestFocus()
                 }
                 awaitingGroupId=null
+            }
+        }
+        LaunchedEffect(connectionAvailable,scene.nodes.keys,scene.groups.keys) {
+            connections.gesture?.let { gesture ->
+                if(!connectionAvailable || endpointBounds(gesture.source,scene)==null)
+                    dispatchConnection(ConnectionAction.Cancel(gesture.id))
             }
         }
         val readyForInitialFit=layoutReady
@@ -498,6 +573,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         Column(Modifier.fillMaxSize().focusRequester(focusRequester).onFocusChanged { proof?.graphHasFocus = it.hasFocus }.onPreviewKeyEvent {
             if (assignmentBusy || creationBusy || closing || !layoutReady) true
             else if(it.type==KeyEventType.KeyDown && it.key==Key.Escape) {
+                connections.gesture?.let { dispatchConnection(ConnectionAction.Cancel(it.id)) }
                 dismissContext()
                 gestureEpoch++
                 focusRequester.requestFocus()
@@ -565,6 +641,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         ?: "Zeichenfläche", card.secondary, 13, modifier=(if (compactToolbar) Modifier.weight(1f) else Modifier).then(proof?.measured("toolbar:status") ?: Modifier))
                     }
                     val controls: @Composable RowScope.() -> Unit = {
+                        if(connectionEnabled) {
+                        DraftAction("Reset",card.text,card.surface,Modifier.then(proof?.measured("connection:reset") ?: Modifier)) {
+                            dispatchConnection(ConnectionAction.Reset)
+                            gestureEpoch++
+                        }
+                    }
                         DraftAction("−",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom/1.2f).coerceAtLeast(.05f) }
                         DraftAction("+",card.text,card.surface,enabled=!assignmentBusy && !closing) { zoom=(zoom*1.2f).coerceAtMost(2f) }
                         DraftAction("Einpassen",card.text,card.surface,enabled=!assignmentBusy && !closing) { fit() }
@@ -578,6 +660,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         selection()
                     }
                 }
+                if(connectionEnabled) DraftText("${proof?.connectionCue} · ${connections.drafts.size} Entwurf · Schreibversuche $layoutWriteAttempts",card.secondary,12)
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .then(proof?.measured("viewport") ?: Modifier)
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
@@ -585,6 +668,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         if(layoutReady && !closing && graphPositions.pendingGroupCreation==null && !assignmentBusy) detectGraphGestures(
                             { point, secondary -> startGesture(point,secondary) }, { moveGesture(it) }, { commitGesture() },
                             { cancelGesture() }, { point, secondary -> clickGesture(point,secondary) },
+                            { point, secondary -> pressGesture(point,secondary) },
                         )
                     }) {
                     val boardOrigin = Offset(min(0f, positions.values.minOf { it.x } - 24f),
@@ -634,6 +718,10 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                 drawPath(arrow,ink)
                             }
                         }
+                        if(connectionEnabled) ConnectionOverlay(connections,scene,connectionScope,connectionAvailable,
+                            proof?.connectionCue ?: ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,card.text,
+                            tolerance=7f/(density*zoom), names=nodeLabels.mapKeys { "node:${it.key}" }+
+                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom)
                         for(edge in preview.edges) {
                             val label=routes.getValue(edge.id).label-boardOrigin
                             DraftText(edge.label,card.secondary,11,modifier=Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}").offset(label.x.dp-28.dp,label.y.dp-9.dp)
@@ -672,6 +760,14 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                 if(hovered) DraftText(node.status,card.text,12,modifier=Modifier.offset(xy.x.dp,xy.y.dp-28.dp)
                                     .background(card.accentSurface,RoundedCornerShape(6.dp)).padding(5.dp))
                             }
+                        }
+                    }
+                    proof?.connectionCursor?.let { cursor ->
+                        Canvas(Modifier.matchParentSize()) {
+                            val origin=proof.observation.bounds["viewport"]?.topLeft ?: Offset.Zero
+                            val p=cursor-origin
+                            drawCircle(card.surface,7.dp.toPx(),p)
+                            drawCircle(card.text,4.dp.toPx(),p,style=Stroke(1.5.dp.toPx()))
                         }
                     }
                     areaBounds(areaSelection)?.let { bounds ->

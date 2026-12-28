@@ -45,8 +45,10 @@ internal fun graphHostWidthDp(value: String?): Int = when (value) {
 /** Operator-only entry, also reachable through MissionPreviewKt --graph-host-proof. */
 internal fun runGraphHostProof() {
     val path = graphHostProofPath(System.getenv("BREED_GRAPH_HOST_PROOF_DIR"), System.getenv("BREED_GRAPH_LAYOUT_PATH"))
-    require(System.getenv("BREED_GRAPH_THEME") != "dark") { "First checkpoint requires light theme" }
+    val connectionMode=connectionShowcaseMode(System.getenv("BREED_CONNECTION_MODE"))
+    require(connectionMode!=null || System.getenv("BREED_GRAPH_THEME") != "dark") { "Assignment checkpoint requires light theme" }
     val route = System.getenv("BREED_ASSIGNMENT_ROUTE")?.let { AssignmentRoute.valueOf(it) }
+    require(connectionMode==null || route==null) { "Connection comparison cannot run an assignment route" }
     val case = assignmentCase(System.getenv("BREED_ASSIGNMENT_CASE"))
     require(case == AssignmentCase.FREE || route != null) { "Transfer case requires route A or B" }
     require(case !in listOf(AssignmentCase.CREATE,AssignmentCase.CREATE_CANCEL) || route==AssignmentRoute.A) { "Creation case requires route A" }
@@ -57,10 +59,10 @@ internal fun runGraphHostProof() {
     val positions = syntheticGeometry.keys.sorted().mapIndexed { index, id ->
         id to LayoutPoint(40f + index % 4 * 240f, 40f + index / 4 * 130f)
     }.toMap()
-    val fixture = encodeGraphLayout(if (route != null) assignmentFixture(case) else GraphLayout("ui004-synthetic-process-v1", positions,
+    val fixture = encodeGraphLayout(if (route != null || connectionMode!=null) assignmentFixture(case) else GraphLayout("ui004-synthetic-process-v1", positions,
         positions.keys.associateWith { LayoutMembership.Free }))
     Files.writeString(path, fixture, CREATE_NEW)
-    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it,case=case) }, manual, pacing, widthDp = widthDp)
+    val proof = GraphHostProof(path, fixture, route?.let { AssignmentScenario(it,case=case) }, manual, pacing, widthDp = widthDp, connectionMode=connectionMode)
     try {
         graphDesignPreview(mutableStateOf(PreviewRevision(syntheticRows(), syntheticGeometry)), proof)
         if (!manual) {
@@ -101,6 +103,10 @@ internal data class GraphHostObservation(
     val creationName: String? = null,
     val creationIntent: String? = null,
     val feedbackText: String = "",
+    val connections: ConnectionSession = ConnectionSession(),
+    val layoutWriteAttempts: Int = 0,
+    val graphClicks: Int = 0,
+    val contextOpen: Boolean = false,
 )
 
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
@@ -117,7 +123,10 @@ internal fun currentMeasuredOwnerBounds(observation: GraphHostObservation): Rect
 /** Read-only rendering observations; this object cannot dispatch graph actions or write layout. */
 internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: String,
     val scenario: AssignmentScenario? = null, val manual: Boolean = false,
-    val pacingMs: Long = 0, val reload: Boolean = false, val widthDp: Int = 1320) {
+    val pacingMs: Long = 0, val reload: Boolean = false, val widthDp: Int = 1320,
+    val connectionMode: ConnectionShowcaseMode? = null) {
+    var connectionCue by mutableStateOf(ConnectionCue.OUTLINE)
+    var connectionCursor by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
     private val measuredBounds = mutableStateMapOf<String, Rect>()
     private val coordinates = mutableMapOf<String, LayoutCoordinates>()
     var graphHasFocus by mutableStateOf(false)
@@ -133,10 +142,12 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null,
         contextGroup: String? = null, expectedTargets: Map<String, Rect> = emptyMap(),
         acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace(), density: Float = 1f,
-        confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null, creationName: String? = null, creationIntent: String? = null, feedbackText: String = "") {
+        confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null, creationName: String? = null, creationIntent: String? = null, feedbackText: String = "",
+        connections: ConnectionSession = ConnectionSession(), layoutWriteAttempts: Int = 0,
+        graphClicks: Int = 0, contextOpen: Boolean = false) {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, layoutWriteAttempts, graphClicks, contextOpen)
         SideEffect { observation = captured }
     }
 
@@ -151,6 +162,10 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     }
 
     fun markPassed() { passed = true }
+    fun verifyConnectionFixture() {
+        check(Files.readString(layoutPath)==fixtureBytes) { "Connection changed disposable fixture" }
+        check(Files.notExists(layoutPath.resolveSibling("layout.json.lock"))) { "Unexpected layout lock" }
+    }
 
     fun sampleCoordinates() {
         observation = observation.copy(bounds = coordinates.filterValues { it.isAttached }
@@ -160,6 +175,7 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     /** One bounded trajectory: ready → real secondary click → actual popup → real Details click → render. */
     fun start(window: Window, close: () -> Unit): () -> Unit {
         check(SwingUtilities.isEventDispatchThread())
+        if(connectionMode!=null) return startConnectionWorkflow(this,window,close)
         if (manual) {
             println("ASSIGNMENT MANUAL route=${scenario?.route} fixture=$layoutPath; no automatic input or verification")
             return {}
