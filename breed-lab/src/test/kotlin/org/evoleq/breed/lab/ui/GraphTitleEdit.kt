@@ -96,11 +96,24 @@ internal fun maintainTitleAdmission(owner: androidx.compose.runtime.MutableState
     }
 }
 
+/** Only this token may be revoked; rejected callbacks must not observe the source. */
+private fun admitTitleCallback(owner: androidx.compose.runtime.MutableState<TitleOwner>, token: TitleToken,
+    available: () -> Boolean): Boolean {
+    if (owner.value.active != token || owner.value.generation != token.generation) return false
+    if (!available()) {
+        if (owner.value.active == token && owner.value.generation == token.generation)
+            owner.value = cancelTitle(owner.value)
+        return false
+    }
+    return owner.value.active == token && owner.value.generation == token.generation
+}
+
 /** Host callbacks authorize before observation, then revalidate after source synchronization. */
 internal fun titleFieldCallback(owner: androidx.compose.runtime.MutableState<TitleOwner>, token: TitleToken,
     syncSource: () -> Unit, available: () -> Boolean, update: () -> Unit) {
-    if (owner.value.active != token || owner.value.generation != token.generation) return
+    if (!admitTitleCallback(owner, token, available)) return
     syncSource()
+    if (owner.value.active != token || owner.value.generation != token.generation) return
     updateTitleField(owner, token, available(), update)
 }
 internal fun titleOpenCallback(owner: androidx.compose.runtime.MutableState<TitleOwner>, key: PreviewKey,
@@ -108,4 +121,16 @@ internal fun titleOpenCallback(owner: androidx.compose.runtime.MutableState<Titl
     if (!currentMenu() || owner.value.active != null || !available()) return
     syncSource()
     openTitleFromMenu(owner, key, available(), currentMenu(), initialize)
+}
+
+/** Wired Apply adapter shares pre-observation admission with the field callback. */
+internal fun titleApplyCallback(owner: androidx.compose.runtime.MutableState<TitleOwner>, token: TitleToken,
+    text: String, scope: String, syncSource: () -> Unit, available: () -> Boolean,
+    stale: () -> Unit, completed: (TitleDecision) -> Unit) {
+    if (!admitTitleCallback(owner, token, available)) return
+    syncSource()
+    if (owner.value.active != token || owner.value.generation != token.generation) { stale(); return }
+    val result = applyTitle(owner.value, token, text, available(), scope)
+    owner.value = result.owner
+    completed(result)
 }

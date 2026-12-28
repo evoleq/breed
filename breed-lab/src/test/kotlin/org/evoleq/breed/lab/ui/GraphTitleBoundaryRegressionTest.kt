@@ -34,6 +34,91 @@ class GraphTitleBoundaryRegressionTest {
         assertNull(owner.value.active)
     }
 
+    @Test fun matchingUnavailableFieldPreservesAcceptedTitleWithoutSynchronization() = unavailableCallback(false)
+    @Test fun matchingUnavailableApplyPreservesAcceptedTitleWithoutSynchronization() = unavailableCallback(true)
+    private fun unavailableCallback(apply: Boolean) {
+        val revision = PreviewRevision(syntheticRows(), syntheticGeometry)
+        val source = mutableStateOf(revision)
+        val owner = mutableStateOf(observeTitleSource(TitleOwner(), source, revision, scope))
+        owner.value = beginTitle(owner.value, key, true)
+        owner.value = applyTitle(owner.value, owner.value.active!!, "Session edit", true, scope).owner
+        owner.value = beginTitle(owner.value, key, true)
+        val token = owner.value.active!!
+        val before = owner.value
+        var buffer = "Correctable draft"
+        var synchronizations = 0
+        source.value = revision.copy(geometry = emptyMap())
+        val sync = {
+            synchronizations++
+            owner.value = observeTitleSource(owner.value, source, source.value, scope)
+        }
+        if (apply) titleApplyCallback(owner, token, buffer, scope, sync, { false }, {}, {})
+        else titleFieldCallback(owner, token, sync, { false }) { buffer = "unavailable input" }
+        source.value = revision
+        assertEquals(0, synchronizations, "lost admission must reject before observation")
+        assertSame(before.base, owner.value.base)
+        assertSame(before.current, owner.value.current)
+        assertSame(before.publication, owner.value.publication)
+        assertEquals(before.generation, owner.value.generation)
+        assertEquals("Session edit", owner.value.publication.scene!!.nodes.first { it.id == "review" }.title)
+        assertNull(owner.value.active)
+        assertEquals("Correctable draft", buffer)
+    }
+
+    @Test fun applyObsoleteAndForeignTokensCannotCancelB() {
+        val revision = PreviewRevision(syntheticRows(), syntheticGeometry)
+        val owner = mutableStateOf(observeTitleSource(TitleOwner(), Any(), revision, scope))
+        owner.value = beginTitle(owner.value, key, true)
+        val a = owner.value.active!!
+        owner.value = beginTitle(cancelTitle(owner.value), key, true)
+        val before = owner.value
+        for (token in listOf(a, before.active!!.copy(key = key.copy(graph = "foreign")))) {
+            titleApplyCallback(owner, token, "bad", scope, { fail("stale sync") },
+                { fail("stale admission") }, { fail("stale presentation") }, { fail("stale completion") })
+            titleFieldCallback(owner, token, { fail("stale field sync") },
+                { fail("stale field admission") }) { fail("stale buffer") }
+            assertSame(before, owner.value)
+        }
+    }
+
+    @Test fun admittedApplyKeepsInvalidInputCorrectableThenAccepts() {
+        val revision = PreviewRevision(syntheticRows(), syntheticGeometry)
+        val owner = mutableStateOf(observeTitleSource(TitleOwner(), Any(), revision, scope))
+        owner.value = beginTitle(owner.value, key, true)
+        val token = owner.value.active!!
+        var synchronizations = 0
+        titleApplyCallback(owner, token, " ", scope, { synchronizations++ }, { true }, {}) {
+            assertEquals(TitleOutcome.InvalidTitle, it.outcome)
+        }
+        assertEquals(token, owner.value.active)
+        titleFieldCallback(owner, token, { synchronizations++ }, { true }) {}
+        titleApplyCallback(owner, token, "Accepted", scope, { synchronizations++ }, { true }, {}) {
+            assertEquals(TitleOutcome.Accepted, it.outcome)
+        }
+        assertEquals(3, synchronizations)
+        assertNull(owner.value.active)
+    }
+
+    @Test fun applyRevalidatesSourceAndAdmissionAfterSynchronization() {
+        for (replace in listOf(false, true)) {
+            val revision = PreviewRevision(syntheticRows(), syntheticGeometry)
+            val source = mutableStateOf(revision)
+            val owner = mutableStateOf(observeTitleSource(TitleOwner(), source, revision, scope))
+            owner.value = beginTitle(owner.value, key, true)
+            val token = owner.value.active!!
+            var available = true
+            var synchronizations = 0
+            titleApplyCallback(owner, token, "Forbidden", scope, {
+                synchronizations++
+                if (replace) owner.value = observeTitleSource(owner.value, Any(), revision, scope)
+                else available = false
+            }, { available }, {}, { assertEquals(TitleOutcome.Unavailable, it.outcome) })
+            assertEquals(1, synchronizations)
+            assertNull(owner.value.active)
+            assertSame(revision, owner.value.current)
+        }
+    }
+
     @Test fun obsoleteFieldCannotSynchronizeIntermediateSourceOrConsumeB() = obsoleteCallback(false)
     @Test fun obsoleteOpenCannotSynchronizeIntermediateSourceOrConsumeB() = obsoleteCallback(true)
     private fun obsoleteCallback(open: Boolean) {

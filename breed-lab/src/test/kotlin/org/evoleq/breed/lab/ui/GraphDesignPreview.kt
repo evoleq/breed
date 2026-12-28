@@ -727,15 +727,13 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     titleError?.let { DraftText(it,errorInk,13,modifier=Modifier.semantics { contentDescription=it }) }
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         DraftAction("Apply",card.text,card.accentSurface,proof?.measured("title:apply") ?: Modifier) {
-                            if (titleOwner.value.active != token) return@DraftAction
-                            syncTitleSource()
-                            if (titleOwner.value.active != token) { focusRequester.requestFocus(); return@DraftAction }
-                            val result=applyTitle(titleOwner.value,token,titleBuffer,titleAdmission(),titleScope)
-                            titleOwner.value=result.owner
-                            when(result.outcome) {
-                                TitleOutcome.Accepted, TitleOutcome.Unchanged -> { titleError=null; focusRequester.requestFocus() }
-                                TitleOutcome.InvalidTitle -> { titleError="1–120 Zeichen; keine Zeilenumbrüche oder Steuerzeichen."; fieldFocus.requestFocus() }
-                                else -> { titleError="Titel kann nicht übernommen werden: ${result.outcome}" }
+                            titleApplyCallback(titleOwner, token, titleBuffer, titleScope,
+                                ::syncTitleSource, ::titleAdmission, { focusRequester.requestFocus() }) { result ->
+                                when(result.outcome) {
+                                    TitleOutcome.Accepted, TitleOutcome.Unchanged -> { titleError=null; focusRequester.requestFocus() }
+                                    TitleOutcome.InvalidTitle -> { titleError="1–120 Zeichen; keine Zeilenumbrüche oder Steuerzeichen."; fieldFocus.requestFocus() }
+                                    else -> { titleError="Titel kann nicht übernommen werden: ${result.outcome}" }
+                                }
                             }
                         }
                         DraftAction("Cancel",card.text,card.surface,proof?.measured("title:cancel") ?: Modifier,action=::dismissTitle)
