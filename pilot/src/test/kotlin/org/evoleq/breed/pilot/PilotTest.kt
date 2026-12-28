@@ -337,7 +337,7 @@ fun main() {
             set -eu
             /bin/cat > /dev/null
             /bin/cat <<'JSON'
-            {"type":"result","subtype":"success","is_error":false,"session_id":"finished","structured_output":{"command":"REVIEW","commit":"$commit","references":["test:sample"],"accepted":false,"text":"One finding\\u001b[2J in the sample","messages":[{"to":"HUMAN","text":"Please look"}],"codeSelections":[{"path":"example.txt","firstLine":1,"lastLine":90,"aspect":"TEST","note":"The whole file"}]},"modelUsage":{"claude-model":{"inputTokens":1,"outputTokens":5,"cacheReadInputTokens":0,"cacheCreationInputTokens":9}}}
+            {"type":"result","subtype":"success","is_error":false,"session_id":"finished","structured_output":{"command":"REVIEW","commit":"$commit","references":["test:sample"],"accepted":false,"text":"One finding\u001b[2J\u202e\ud800 in the sample","messages":[{"to":"HUMAN","text":"Please look"}],"codeSelections":[{"path":"example.txt","firstLine":1,"lastLine":90,"aspect":"TEST","note":"The whole file"}]},"modelUsage":{"claude-model":{"inputTokens":1,"outputTokens":5,"cacheReadInputTokens":0,"cacheCreationInputTokens":9}}}
             JSON
         """.trimIndent())
         check(finished.toFile().setExecutable(true))
@@ -362,7 +362,7 @@ fun main() {
         val text = kept.readText()
         for (part in listOf("NOT ACCEPTED", "select at most 40 lines", "accepted=false", commit, "One finding",
             "TEST example.txt:1-90", "The whole file", "To HUMAN: Please look")) check(part in text) { "Missing $part in $text" }
-        check(text.none { it.isISOControl() && it != '\n' })
+        check(text.none { it.isDisguising() && it != '\n' } && "in the sample" in text)
         check(Files.getPosixFilePermissions(kept.toPath()).map { it.name }.toSet() == setOf("OWNER_READ", "OWNER_WRITE"))
         val rejectedState = PilotConfiguration.load(rejectedConfig).let {
             FileMissionStore(it.runtimeDirectory, it.initialCooperation()).transact { snapshot -> Update(snapshot, snapshot) }

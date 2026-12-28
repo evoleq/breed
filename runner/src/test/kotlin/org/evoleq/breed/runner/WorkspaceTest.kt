@@ -65,16 +65,18 @@ internal fun workspaceManagement() {
         check("nonempty note" in rejection(selection.copy(note = "")))
         run {
             Files.writeString(a.git.path.resolve("long.txt"), (1..200).joinToString("\n", postfix = "\n") { "line $it" })
-            git("-C", a.git.path.toString(), "add", "long.txt")
+            Files.write(a.git.path.resolve("latin.txt"), "caf\u00e9\n".toByteArray(Charsets.ISO_8859_1))
+            git("-C", a.git.path.toString(), "add", "long.txt", "latin.txt")
             git("-C", a.git.path.toString(), "-c", "user.name=Breed Test", "-c", "user.email=breed@example.invalid",
-                "commit", "-m", "long file", "--", "long.txt")
+                "commit", "-m", "long file", "--", "long.txt", "latin.txt")
             val candidate = git("-C", a.git.path.toString(), "rev-parse", "HEAD")
             val usage = UsageReport(UsageCoverage.PARTIAL, listOf(RequestUsage("request-1", "Example", "model", 10, 5, evidenceRef = "test")))
             fun range(first: Int, last: Int, path: String = "long.txt", note: String = "Main workflow") =
                 CodeSelection(path, first, last, CodeAspect.WORKFLOW, note)
-            fun review(vararg selections: CodeSelection): AgentOutput {
-                val reply = AgentOutput(Command.Review(Evidence(candidate, listOf("test:demo")), true, "Complete review"),
-                    usage = usage, codeSelections = selections.toList())
+            val evidence = Evidence(candidate, listOf("test:demo"))
+            fun review(vararg selections: CodeSelection,
+                       command: Command = Command.Review(evidence, true, "Complete review")): AgentOutput {
+                val reply = AgentOutput(command, usage = usage, codeSelections = selections.toList())
                 val task = checkNotNull(state.task())
                 return managedWorktree("excerpts", workspaces, { Checkout.Detached(candidate) }) { reporting { reply } }.report(task)
             }
@@ -93,13 +95,15 @@ internal fun workspaceManagement() {
             check(excerpts(range(1, 41)).size == 2 && excerpts(range(1, 80)).size == 2)
             for ((selection, reason) in listOf(
                 range(1, 81) to "at most 40 lines", range(1, Int.MAX_VALUE) to "at most 40 lines",
-                range(0, 42) to "1-based", range(190, 235) to "only 200 lines", range(1, 43, "../long.txt") to "repository-relative",
+                range(0, 42) to "1-based", range(190, 235) to "only 200 lines", range(1, 1, "latin.txt") to "latin.txt:1-1: candidate file is not valid UTF-8", range(1, 43, "../long.txt") to "repository-relative",
                 range(1, 43, note = " ") to "at most 40 lines", range(1, 43, note = "x".repeat(2048)) to "at most 40 lines")) {
                 val failure = rejected(selection)
                 check(reason in failure.message.orEmpty()) { "Expected '$reason', got ${failure.message}" }
                 check(failure.usage == usage && failure.reply.codeSelections == listOf(selection))
                 check((failure.reply.command as Command.Review).explanation == "Complete review")
             }
+            val handover = review(range(81, 123), command = Command.Handover(evidence)).command as Command.Handover
+            check(handover.evidence.copy(code = emptyList()) == evidence && handover.evidence.code == split)
             val nine = (1..9).map { range(it, it) }.toTypedArray()
             check(excerpts(*nine, range(1, 40)).size == 10)
             check("including split ranges" in rejected(*nine, range(1, 41)).message.orEmpty())

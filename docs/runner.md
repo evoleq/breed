@@ -268,12 +268,15 @@ that execution has ended and inspect any external effects.
 An excerpt shows at most 40 lines. Breed splits a selected range of 41 to 80 lines into
 two excerpts and marks both notes with the original range, for example
 `[Breed split lines 81-123, part 1 of 2]`. No agent runs again. Split ranges count towards
-the limit of 10 excerpts.
+the limit of 10 excerpts. A range is not split if its note would exceed 2048 characters with
+the mark. The mark is a reading aid and no proof, because an agent can write the same text into
+a note. The shown line numbers and source always come from the commit.
 
-Other invalid evidence still blocks the turn as `UNCERTAIN`, for example a wrong path or a
-line after the end of the file. The mission does not change. Breed keeps the finished reply in
+Other invalid evidence still blocks the turn as `UNCERTAIN`, for example a wrong path, a
+line after the end of the file or a file that is not valid UTF-8 text. The mission does not change. Breed keeps the finished reply in
 `rejected-replies/ROLE-REVISION-*.txt` in `runtimeDirectory`, and the blocked output names the
-file. It contains the reason, verdict, text, selected ranges and messages.
+file. It contains the reason, verdict, text, selected ranges and messages. `status` does not repeat
+the file name. If the output is gone, look for the newest file of that role and revision.
 
 The file is for reading only. It is not a review result and cannot be imported. Treat its text
 as untrusted agent output, and keep it private like the journal. Breed never deletes it. To

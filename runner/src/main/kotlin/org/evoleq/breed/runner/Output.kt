@@ -25,9 +25,7 @@ data class RunOutput(
 ) {
     /** Plain text for trusted project-controlled consoles, not a wire format. */
     fun render(): String = buildString {
-        fun safe(text: String): String = text.map {
-            if (it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()) ' ' else it
-        }.joinToString("")
+        fun safe(text: String): String = text.map { if (it.isDisguising()) ' ' else it }.joinToString("")
         fun line(n: Notice) {
             append("[${n.kind}]")
             n.from?.let { append(" from=$it") }
@@ -112,6 +110,9 @@ fun Snapshot.output(afterRevision: Long = 0, result: Tick? = null): RunOutput {
         }
     return RunOutput(s.mission, s.revision, s.phase, notices, next, usage, codeReview)
 }
+
+/** Control and invisible format characters could disguise untrusted text when it is displayed. */
+fun Char.isDisguising(): Boolean = isISOControl() || category == CharCategory.FORMAT
 
 /** Current action without projecting journal history, source excerpts or usage. */
 fun Snapshot.nextNotice(result: Tick? = null): Notice {

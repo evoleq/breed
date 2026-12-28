@@ -7,6 +7,7 @@ import org.evoleq.breed.core.Command
 import org.evoleq.breed.runner.AgentOutput
 import org.evoleq.breed.runner.EvidenceRejected
 import org.evoleq.breed.runner.ProcessFailed
+import org.evoleq.breed.runner.isDisguising
 
 /** Runs one turn. If its source selection is rejected, the turn still fails, but the operator can read the reply. */
 internal fun keepingRejectedReply(directory: Path, role: String, revision: Long, turn: () -> AgentOutput): AgentOutput =
@@ -14,7 +15,13 @@ internal fun keepingRejectedReply(directory: Path, role: String, revision: Long,
         val kept = try {
             val folder = Files.createDirectories(directory.resolve("rejected-replies"))
             val file = Files.createTempFile(folder, "$role-$revision-", ".txt")
-            Files.writeString(file, describe(e.reply, e.message.orEmpty()))
+            try {
+                // Unlike writeString, this replaces invalid characters instead of failing.
+                Files.write(file, describe(e.reply, e.message.orEmpty()).toByteArray())
+            } catch (failure: IOException) {
+                Files.deleteIfExists(file)
+                throw failure
+            }
             "The reply was not accepted. Read it in rejected-replies/${file.fileName} in runtimeDirectory."
         } catch (failure: IOException) {
             "The reply was not accepted and could not be kept: $failure"
@@ -37,5 +44,5 @@ private fun describe(reply: AgentOutput, reason: String): String {
     return listOf("NOT ACCEPTED. This reply is no review result and changed nothing in the mission.",
         "Reason: $reason", content, "Selected source ranges:\n$selections", "Messages:\n$messages")
         .joinToString("\n\n", postfix = "\n")
-        .map { if (it.isISOControl() && it != '\n' && it != '\t') ' ' else it }.joinToString("")
+        .map { if (it.isDisguising() && it != '\n' && it != '\t') ' ' else it }.joinToString("")
 }
