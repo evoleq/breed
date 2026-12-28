@@ -147,3 +147,9 @@ flowchart LR
 ```
 
 The DSL should first support named definitions, reusable role defaults, component settings, human gates and per-mission verification contracts. A second decision will determine whether to express sequence, parallelism and join policy in the DSL. Before adopting this, specify what happens when one branch halts, evidence expires, a resource is shared or an effect is uncertain. Gradle should be able to exit after configuration. Durable execution and recovery belong to Breed.
+
+## UI 004.c preparation on 2026-12-28
+
+[UI 004.c — Contextual editing](breed-lab-ui-004-c.md) is prepared only on product baseline `23199a4`. UI 004.b is DONE and integrated into the UI-004 feature branch by fast-forward, with new parent CI green. UI 004.0.c, 004.a and 004.b remain outside main at preparation time. The next owner-approved start is Reviewer planning to INITIAL_GATE, not implementation.
+
+Retain the accepted conversation foundation, group interactions, directed draft connections, contextual target ownership, inline labels and functional ToolKit composition. The next planning decision selects a small editing slice and makes deletion and storage semantics explicit. No runtime configuration or history may be edited by synthetic draft gestures. Real delayed-save window closure, historical TDD gaps and separate runner recovery integration remain follow-ups.
