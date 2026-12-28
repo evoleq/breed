@@ -79,6 +79,8 @@ private fun subprocessDispatch() {
             participant = implementor, phase = Phase.IMPLEMENT)
         check(handoverAdapter.report(implementationTask).command is Command.Propose)
         checkInvocation(write = false)
+        adapter.report(implementationTask.copy(repeatHandoverOf = "a".repeat(40)))
+        checkInvocation(write = false, protected = true)
         check(adapter.report(implementationTask).command is Command.Propose)
         checkInvocation(write = true, protected = true)
         Files.createFile(directory.resolve("fail"))

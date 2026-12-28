@@ -75,6 +75,8 @@ private fun subprocessDispatch() {
         checkReadOnly()
         environment().report(implementation.copy(phase = Phase.IMPLEMENTOR_PLAN))
         checkReadOnly()
+        environment().report(implementation.copy(repeatHandoverOf = "a".repeat(40)))
+        checkReadOnly()
         environment().report(implementation)
         val writing = arguments()
         check(writing.option("--allowedTools") == "Bash,Edit(*),Write(*)")

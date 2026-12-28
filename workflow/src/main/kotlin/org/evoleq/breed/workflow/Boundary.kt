@@ -17,8 +17,13 @@ data class Task(
     val answers: List<Answer>,
     val messages: List<ReceivedMessage> = emptyList(),
     val feedback: List<HumanFeedback> = emptyList(),
-    val verification: VerificationReceipt? = null
-)
+    val verification: VerificationReceipt? = null,
+    /** Set only when the owner asked for the handover of this finished commit again. */
+    val repeatHandoverOf: String? = null
+) {
+    /** The only turns that may change the workspace. Adapters must start every other turn read-only. */
+    val mayWrite: Boolean get() = participant.role == Role.IMPLEMENTOR && phase == Phase.IMPLEMENT && repeatHandoverOf == null
+}
 
 fun Cooperation.task(): Task? {
     val role = phase.actor ?: return null

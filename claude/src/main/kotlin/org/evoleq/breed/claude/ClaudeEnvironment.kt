@@ -32,7 +32,7 @@ class ClaudeEnvironment(
     override fun execute(task: Task): Command = report(task).command
 
     override fun report(task: Task): AgentOutput {
-        val write = !readOnly && task.participant.role == Role.IMPLEMENTOR && task.phase == Phase.IMPLEMENT
+        val write = !readOnly && task.mayWrite
         // User and repository settings could widen permissions or start hooks. Load neither.
         val argv = listOf(executable.toString(), "-p", "--output-format", "json", "--json-schema", replySchema,
             "--model", model, "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",

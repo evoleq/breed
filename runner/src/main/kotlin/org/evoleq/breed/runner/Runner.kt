@@ -60,11 +60,37 @@ sealed interface Tick {
 /** Keeps a finished reply that was not accepted, only for reading. Returns a sentence for the operator. */
 fun interface RejectedReplies { fun keep(claim: Claim, reply: AgentOutput, reason: String): String }
 
-/** Agent turns may change the workspace only here. Every other turn is read-only and safe to repeat. */
+/** Work of an agent turn may change the workspace only here. Turns in other phases are read-only and safe to repeat. */
 internal val Phase.mayHaveEffects: Boolean get() = this == Phase.IMPLEMENT
 
+/** The attempt whose handover is repeated. It comes back if the provider had no quota for the repetition. */
+private data class Replaced(val claim: Claim, val attempt: UsageRecord)
+
+private data class Repeat(val dispatchId: String, val commit: String)
+
+/** The finished implementation turn whose handover the owner may ask for again. */
+private fun Snapshot.repeatable(dispatchId: String): Replaced? {
+    val active = claim?.takeIf { it.id == dispatchId && state.phase.mayHaveEffects } ?: return null
+    return usage.lastOrNull { it.dispatchId == dispatchId }
+        ?.takeIf { it.outcome == DispatchOutcome.REJECTED || it.outcome == DispatchOutcome.UNCERTAIN }
+        ?.let { Replaced(active, it) }
+}
+
+/**
+ * A handover was rejected since the mission entered this implementation phase. From then on only the
+ * handover may be repeated, also if a repetition itself fails.
+ */
+private val Snapshot.handoverRejected: Boolean get() {
+    val entered = state.journal.lastOrNull {
+        it.command !is Command.SubmitFeedback && it.command !is Command.AddressFeedback
+    }?.let { it.revision + 1 } ?: 0
+    return state.phase.mayHaveEffects && usage.any {
+        it.role == Role.IMPLEMENTOR && it.outcome == DispatchOutcome.REJECTED && it.revision >= entered
+    }
+}
+
 private sealed interface Dispatch {
-    data class Ready(val claim: Claim, val task: Task, val runner: RunnerSpec) : Dispatch
+    data class Ready(val claim: Claim, val task: Task, val runner: RunnerSpec, val replaced: Replaced? = null) : Dispatch
     data class Idle(val tick: Tick) : Dispatch
 }
 
@@ -96,15 +122,30 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         return status().output(revision, result)
     }
 
+    /**
+     * Exactly one read-only turn that may only hand over [commit]. The implementation work never starts again.
+     * The caller establishes that the earlier turn has ended and that [commit] is its finished work.
+     */
+    fun repeatHandover(operator: Participant, dispatchId: String, commit: String): RunOutput {
+        val before = status()
+        require(before.state.participants[Role.HUMAN] == operator) { "Only the owner may ask for a handover again" }
+        require(before.repeatable(dispatchId) != null) { "No matching implementation turn with a repeatable handover" }
+        require(commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}"))) { "The full commit ID is required" }
+        val result = next(expectedWait = null, repeat = Repeat(dispatchId, commit))
+        return status().output(before.state.revision, result)
+    }
+
     private data class Turn(val role: Role, val revision: Long)
 
     private fun Snapshot.nextTurn(): Turn? =
         if (claim != null || quotaWait != null) null else state.task()?.let { Turn(it.participant.role, it.revision) }
 
-    private fun next(expectedWait: QuotaWait?, fundedRevision: Long? = null, onlyTurn: Turn? = null): Tick {
+    private fun next(expectedWait: QuotaWait?, fundedRevision: Long? = null, onlyTurn: Turn? = null,
+                     repeat: Repeat? = null): Tick {
         val dispatch = store.transact<Dispatch> { snapshot ->
             val state = snapshot.state
-            val task = state.task()
+            val task = state.task()?.copy(repeatHandoverOf = repeat?.commit)
+            val replaced = repeat?.let { snapshot.repeatable(it.dispatchId) }
             val active = snapshot.claim
             val runner = task?.let(herd::runner)
             val quotaWait = snapshot.quotaWait
@@ -112,7 +153,9 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                 expectedWait != null && quotaWait != expectedWait -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 fundedRevision != null && (state.revision != fundedRevision || state.phase != Phase.IMPLEMENT) ->
                     Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
-                active != null -> Update(snapshot, Dispatch.Idle(Tick.Pending(active)))
+                repeat != null && replaced == null ->
+                    Update(snapshot, Dispatch.Idle(Tick.Blocked("The implementation turn changed", active)))
+                active != null && repeat == null -> Update(snapshot, Dispatch.Idle(Tick.Pending(active)))
                 onlyTurn != null && snapshot.nextTurn() != onlyTurn -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 task == null -> Update(snapshot, Dispatch.Idle(Tick.Gate(state)))
                 fundedRevision == null && quotaWait != null && clock.instant() < quotaWait.retryAt ->
@@ -120,8 +163,11 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                 runner == null -> Update(snapshot, Dispatch.Idle(Tick.Blocked("No configured runner for participant")))
                 else -> {
                     val claim = Claim(UUID.randomUUID().toString(), task.revision, task.participant, runner.id)
-                    Update(snapshot.copy(claim = claim, quotaWait = null).recordUsage(claim, DispatchOutcome.STARTED),
-                        Dispatch.Ready(claim, task, runner))
+                    val reconciled = if (replaced?.attempt?.outcome == DispatchOutcome.UNCERTAIN)
+                        snapshot.recordUsage(replaced.claim, DispatchOutcome.RECONCILED_RETRY, replaced.attempt.report)
+                    else snapshot
+                    Update(reconciled.copy(claim = claim, quotaWait = null).recordUsage(claim, DispatchOutcome.STARTED),
+                        Dispatch.Ready(claim, task, runner, replaced))
                 }
             }
         }
@@ -141,14 +187,18 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                         val now = clock.instant()
                         val retryAt = e.retryAt?.takeIf { it > now } ?: now.plusSeconds(300)
                         val wait = QuotaWait(claim.id, retryAt)
-                        Update(snapshot.copy(claim = null, quotaWait = wait)
-                            .recordUsage(claim, DispatchOutcome.QUOTA_DEFERRED, e.usage),
-                            Tick.WaitingForQuota(wait))
+                        val deferred = snapshot.recordUsage(claim, DispatchOutcome.QUOTA_DEFERRED, e.usage)
+                        val replaced = dispatch.replaced
+                        // A stored wait would later start an ordinary turn with write access.
+                        if (replaced != null) Update(deferred.copy(claim = replaced.claim)
+                            .recordUsage(replaced.claim, replaced.attempt.outcome, replaced.attempt.report),
+                            Tick.Blocked("No provider quota until $retryAt. Ask for the handover again after that.", replaced.claim))
+                        else Update(deferred.copy(claim = null, quotaWait = wait), Tick.WaitingForQuota(wait))
                     }
                 }
             }
         }
-        catch (e: EvidenceRejected) { return evidenceRejected(claim, dispatch.task.phase, e) }
+        catch (e: EvidenceRejected) { return evidenceRejected(claim, e) }
         catch (e: Exception) {
             if (e is InterruptedException) Thread.currentThread().interrupt()
             return store.transact { snapshot ->
@@ -165,8 +215,10 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             when {
                 snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
                 state.phase == Phase.HALTED -> Update(snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, report.usage), Tick.Revoked(state))
-                else -> when (val result = evolve(state, Event(state.mission, claim.id,
-                    state.revision, claim.participant, report.command, report.messages))) {
+                else -> when (val result = repeat?.commit?.takeIf { it != (report.command as? Command.Handover)?.evidence?.commit }
+                    ?.let { Transition.Rejected("Only a handover of commit $it is allowed in this turn") }
+                    ?: evolve(state, Event(state.mission, claim.id,
+                        state.revision, claim.participant, report.command, report.messages))) {
                     is Transition.Applied -> Update(snapshot.copy(state = result.state, claim = null).recordUsage(claim, DispatchOutcome.APPLIED, report.usage), Tick.Advanced(result.state))
                     is Transition.Rejected -> {
                         rejection = result.reason
@@ -179,21 +231,19 @@ class Runner(private val store: MissionStore, private val herd: Herd,
         return rejection?.let { Tick.Blocked(keeping(claim, report, it, it), claim) } ?: tick
     }
 
-    /** The agent ended normally. Only a turn that may have changed something keeps an uncertain outcome. */
-    private fun evidenceRejected(claim: Claim, phase: Phase, failure: EvidenceRejected): Tick {
+    /** The agent ended normally, so the outcome is known even if the turn changed the workspace. */
+    private fun evidenceRejected(claim: Claim, failure: EvidenceRejected): Tick {
         val reason = failure.message.orEmpty()
-        val (outcome, text) = if (phase.mayHaveEffects) DispatchOutcome.UNCERTAIN to "Execution outcome uncertain: $reason"
-            else DispatchOutcome.REJECTED to "Reply rejected: $reason"
         val stopped = store.transact { snapshot ->
             when {
                 snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
-                snapshot.state.phase == Phase.HALTED && !phase.mayHaveEffects -> Update(
+                snapshot.state.phase == Phase.HALTED -> Update(
                     snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, failure.usage),
                     Tick.Revoked(snapshot.state))
-                else -> Update<Tick?>(snapshot.recordUsage(claim, outcome, failure.usage), null)
+                else -> Update<Tick?>(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, failure.usage), null)
             }
         }
-        return stopped ?: Tick.Blocked(keeping(claim, failure.reply, reason, text), claim)
+        return stopped ?: Tick.Blocked(keeping(claim, failure.reply, reason, "Reply rejected: $reason"), claim)
     }
 
     /** Runs after the outcome is stored, so a failure to keep the text never changes the mission. */
@@ -233,7 +283,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             !snapshot.state.phase.mayHaveEffects) {
             // Preserve the rejection and its receipt. A new turn gets its own dispatch ID.
             Update(snapshot.copy(claim = null), true)
-        } else if (attempt.outcome == DispatchOutcome.UNCERTAIN) {
+        } else if (attempt.outcome == DispatchOutcome.UNCERTAIN && !snapshot.handoverRejected) {
             Update(snapshot.copy(claim = null)
                 .recordUsage(claim, DispatchOutcome.RECONCILED_RETRY, attempt.report), true)
         } else Update(snapshot, false)

@@ -137,10 +137,10 @@ private fun subprocess() {
         val task = checkNotNull(Cooperation.start("fixture", listOf(owner, reviewer, implementor)).task())
         val environment = mapOf("PATH" to "/usr/bin:/bin", "COPILOT_GITHUB_TOKEN" to "fixture-token",
             "GH_TOKEN" to "not-forwarded", "COPILOT_PROVIDER_URL" to "not-forwarded")
-        fun run(readOnly: Boolean, phase: Phase, role: Participant) =
+        fun run(readOnly: Boolean, phase: Phase, role: Participant, repeatHandoverOf: String? = null) =
             CopilotEnvironment(executable, workspace, source, environment, "fixture-model", "Fixture instructions",
                 readOnly = readOnly, protectedPaths = listOf(directory.resolve("journal")))
-                .report(task.copy(phase = phase, participant = role))
+                .report(task.copy(phase = phase, participant = role, repeatHandoverOf = repeatHandoverOf))
         run(false, Phase.REVIEWER_PLAN, reviewer)
         var args = Files.readAllLines(workspace.resolve("arguments"))
         check("--sandbox" in args && "--deny-tool=shell,write" in args && "--allow-tool=shell,write" !in args)
@@ -149,6 +149,10 @@ private fun subprocess() {
         val passedEnvironment = Files.readString(workspace.resolve("environment"))
         check("GH_TOKEN=" !in passedEnvironment && "COPILOT_PROVIDER_URL=" !in passedEnvironment)
         check("COPILOT_GITHUB_TOKEN=fixture-token" in passedEnvironment)
+        run(false, Phase.IMPLEMENT, implementor, repeatHandoverOf = "a".repeat(40))
+        args = Files.readAllLines(workspace.resolve("arguments"))
+        check("--deny-tool=shell,write" in args && "--allow-tool=shell,write" !in args)
+        check("only repeats the handover of the finished commit ${"a".repeat(40)}" in Files.readString(workspace.resolve("prompt")))
         run(false, Phase.IMPLEMENT, implementor)
         args = Files.readAllLines(workspace.resolve("arguments"))
         check("--allow-tool=shell,write" in args && "--secret-env-vars=COPILOT_GITHUB_TOKEN" in args)

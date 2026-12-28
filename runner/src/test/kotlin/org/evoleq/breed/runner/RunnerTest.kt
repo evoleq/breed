@@ -136,8 +136,9 @@ private fun rejectedReadOnlyTurns() {
         check("cannot be released" in runner.output().next.text && !runner.releaseForRetry(human, id))
     }
     mission(Phase.IMPLEMENT, { invalidEvidence() }) { runner, kept ->
-        check("Execution outcome uncertain" in (runner.next() as Tick.Blocked).reason && kept.size == 1)
-        check(runner.status().usage.last().outcome == DispatchOutcome.UNCERTAIN)
+        val blocked = runner.next() as Tick.Blocked
+        check("Reply rejected" in blocked.reason && kept.size == 1)
+        check(runner.status().usage.last().outcome == DispatchOutcome.REJECTED && !runner.releaseForRetry(human, blocked.claim!!.id))
     }
     // Stopped by the owner while the reviewer was working.
     mission(Phase.REVIEW, { dir ->
@@ -149,6 +150,89 @@ private fun rejectedReadOnlyTurns() {
         check(runner.status().claim == null && runner.status().usage.last().outcome == DispatchOutcome.REVOKED)
     }
     println("PASS rejectedReadOnlyTurns")
+}
+
+private fun repeatedHandover() {
+    val commit = "a".repeat(40)
+    val evidence = Evidence(commit, listOf("test:demo"))
+    fun invalid(): Nothing = throw EvidenceRejected(AgentOutput(Command.Handover(evidence)), "Invalid source evidence")
+
+    /** Implementation turns answer with [turns] in order. Each one records whether it was allowed to write. */
+    fun mission(vararg turns: (Path) -> Command, test: (() -> Runner, List<Boolean>) -> Unit) = withStore { dir ->
+        val writes = mutableListOf<Boolean>()
+        val herd = Herd(RunnerSpec("review", reviewer, Environment { task ->
+            if (task.phase == Phase.REVIEW) Command.Review(evidence, false, "Work is missing") else Command.Propose("Plan")
+        }), RunnerSpec("implement", implementor, Environment { task -> when (task.phase) {
+            Phase.IMPLEMENTOR_PLAN -> Command.Propose("Plan")
+            Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(task.proposal!!.id)
+            else -> { writes += task.mayWrite; check(task.mayWrite == (task.repeatHandoverOf != commit)); turns[writes.size - 1](dir) }
+        } }))
+        fun reopen() = Runner(FileMissionStore(dir, initial()), herd)
+        reopen().run { untilGate(); decide(Command.Approve(status().state.reviewerPlan!!.id))
+            untilGate(); decide(Command.Approve(status().state.proposal!!.id)) }
+        test(::reopen, writes)
+    }
+    fun Runner.blockedId() = (next() as Tick.Blocked).claim!!.id
+    fun Runner.repeat(id: String) = repeatHandover(human, id, commit)
+    fun Runner.outcome() = status().usage.last().outcome
+
+    // Rejected twice, once for a different commit and once for a question. Then accepted without write access.
+    mission({ invalid() }, { Command.Handover(evidence.copy(commit = "b".repeat(40))) }, { Command.Ask("Continue?") },
+        { Command.Handover(evidence) }, { Command.Ask("Which rule?") }) { reopen, writes ->
+        val first = reopen().blockedId()
+        val before = reopen().status()
+        for (attempt in listOf<(Runner) -> Unit>({ it.repeatHandover(reviewer, first, commit) },
+            { it.repeatHandover(human, "wrong", commit) }, { it.repeatHandover(human, first, "aaaaaaa") }))
+            check(runCatching { attempt(reopen()) }.isFailure)
+        check(reopen().status() == before && reopen().next() is Tick.Pending && writes == listOf(true))
+        var id = first
+        for (round in 1..2) {
+            val blocked = reopen().repeat(id)
+            check("Only a handover of commit $commit" in blocked.next.text && reopen().outcome() == DispatchOutcome.REJECTED)
+            check(runCatching { reopen().repeat(id) }.isFailure) { "An authorization must not work twice" }
+            id = reopen().status().claim!!.id
+            check(!reopen().releaseForRetry(human, id) && reopen().status().state == before.state)
+        }
+        reopen().repeat(id)
+        check(writes == listOf(true, false, false, false))
+        reopen().status().let {
+            check(it.claim == null && it.state.phase == Phase.REVIEW && it.state.handover == evidence)
+            check(it.usage.takeLast(4).map { record -> record.outcome } ==
+                List(3) { DispatchOutcome.REJECTED } + DispatchOutcome.APPLIED)
+        }
+        // The review requests changes. That is a new implementation turn with write access.
+        check((reopen().untilGate() as Tick.Gate).state.phase == Phase.QUESTION && writes.last())
+    }
+    // A failed repetition must not open a way back to the implementation work, also after human feedback.
+    mission({ invalid() }, { error("crash") }, { throw QuotaDeferred(Instant.now().minusSeconds(1)) }, { Command.Handover(evidence) }) {
+        reopen, writes ->
+        val first = reopen().blockedId()
+        reopen().decide(Command.SubmitFeedback(FeedbackKind.OBSERVATION, Role.IMPLEMENTOR, Phase.FINAL_GATE, "Check the ranges"))
+        reopen().repeat(first)
+        val crashed = reopen().status().claim!!.id
+        check(reopen().outcome() == DispatchOutcome.UNCERTAIN && !reopen().releaseForRetry(human, crashed))
+        check("No provider quota" in reopen().repeat(crashed).next.text)
+        reopen().status().let { check(it.claim!!.id == crashed && it.quotaWait == null && it.usage.last().outcome == DispatchOutcome.UNCERTAIN) }
+        check(reopen().resumeDueQuota() == null && reopen().next() is Tick.Pending && writes.size == 3)
+        reopen().repeat(crashed)
+        check(reopen().status().state.phase == Phase.REVIEW && writes == listOf(true, false, false, false))
+        check(reopen().status().usage.single { it.dispatchId == crashed }.outcome == DispatchOutcome.RECONCILED_RETRY)
+    }
+    // A crashed implementation can still be released, or its committed work can be handed over.
+    mission({ error("crash") }, { error("crash") }, { Command.Handover(evidence) }) { reopen, writes ->
+        check(reopen().releaseForRetry(human, reopen().blockedId()))
+        reopen().repeat(reopen().blockedId())
+        check(reopen().status().state.phase == Phase.REVIEW && writes == listOf(true, true, false))
+    }
+    // Stopped by the owner during the repetition.
+    mission({ invalid() }, { dir ->
+        Runner(FileMissionStore(dir, initial()), Herd()).decide(Command.Stop("Withdraw")); Command.Handover(evidence)
+    }) { reopen, _ ->
+        reopen().repeat(reopen().blockedId())
+        check(reopen().status().state.phase == Phase.HALTED && reopen().status().claim == null)
+        check(reopen().outcome() == DispatchOutcome.REVOKED && reopen().status().state.handover == null)
+    }
+    println("PASS repeatedHandover")
 }
 
 private fun durableClaim() = withStore { dir ->
@@ -492,6 +576,7 @@ fun main(args: Array<String>) {
     operatorReconcilesUncertainDispatch()
     rejectedDialogue()
     rejectedReadOnlyTurns()
+    repeatedHandover()
     singleFundedTurn()
-    println("All 15 runner scenarios passed.")
+    println("All 16 runner scenarios passed.")
 }

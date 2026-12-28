@@ -108,6 +108,31 @@ internal fun workspaceManagement() {
             check(excerpts(*nine, range(1, 40)).size == 10)
             check("including split ranges" in rejected(*nine, range(1, 41)).message.orEmpty())
             println("PASS a range slightly too long is split visibly, other invalid evidence is still rejected")
+
+            // A repeated handover needs exactly the finished commit and nothing else in the worktree.
+            val branch = Checkout.Branch("feature/ticket")
+            val file = a.git.path.resolve("example.txt")
+            var started = 0
+            fun repeat(commit: String, during: () -> Unit = {}) = runCatching {
+                managedWorktree("demo", workspaces, { branch }) { reporting { started++; during()
+                    AgentOutput(Command.Handover(evidence), usage = usage) } }.report(checkNotNull(state.task()).copy(
+                    phase = Phase.IMPLEMENT, participant = Participant("implementor", Role.IMPLEMENTOR), repeatHandoverOf = commit))
+            }
+            fun refused(reason: String, result: Result<AgentOutput>) = (result.exceptionOrNull() as ProcessFailed).also {
+                check(it !is EvidenceRejected && reason in it.message.orEmpty()) { "Expected '$reason', got ${it.message}" }
+            }
+            refused("uncommitted changes", repeat(candidate))
+            check(Files.readString(file) == "uncommitted") { "Leftover changes must stay" }
+            git("-C", a.git.path.toString(), "checkout", "--", "example.txt")
+            Files.writeString(a.git.path.resolve("new.txt"), "untracked")
+            refused("uncommitted changes", repeat(candidate))
+            Files.delete(a.git.path.resolve("new.txt"))
+            refused("not at $next", repeat(next))
+            check(started == 0)
+            check(repeat(candidate).getOrThrow().command == Command.Handover(evidence) && started == 1)
+            val changed = refused("changed during a read-only turn", repeat(candidate) { Files.writeString(file, "changed") })
+            check(changed.usage == usage && Files.readString(file) == "changed")
+            println("PASS a repeated handover needs the finished commit in an unchanged worktree")
         }
         check(runCatching { workspaces.provision(implementor, Checkout.Detached(commit)) }.isFailure)
         check(runCatching { workspaces.provision(WorkspaceKey("demo", "T-2", "implementor"),

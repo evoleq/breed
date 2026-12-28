@@ -26,13 +26,14 @@ fun main(args: Array<String>) {
 private val roles = listOf("reviewer", "implementor")
 
 /** Only these commands can start an agent. All others also work while the agent settings are refused. */
-private val startingCommands = setOf("run", "run-read-only", "resume-due", "use-credits-once", "run-once-above-limit")
+private val startingCommands = setOf("run", "run-read-only", "resume-due", "use-credits-once", "run-once-above-limit",
+    "repeat-handover")
 
 /** Local operator interface. The deploying project owns access to the config and mission directory. */
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|run-once-above-limit|release-for-retry|approve|close|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|run-once-above-limit|release-for-retry|repeat-handover|approve|close|answer|feedback|disposition|verification|stop [arguments]"
     }
     val executionFile = hostEnvironment["BREED_PILOT_EXECUTION_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
     val config = PilotConfiguration.load(Path.of(args.first()), executionFile)
@@ -150,6 +151,13 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
             expect(1)
             check(runner.releaseForRetry(owner, request[0])) { "No matching dispatch eligible for retry" }
             print(runner.output().render())
+        }
+        "repeat-handover" -> {
+            expect(2)
+            // Check before the turn is claimed, so a wrong commit or leftover changes alter nothing.
+            workspaces.acquireFinished(WorkspaceKey(config.project, mission, implementor.id),
+                Checkout.Branch(config.value("implementationBranch")), request[1])
+            print(runner.repeatHandover(owner, request[0], request[1]).render())
         }
         "approve" -> {
             expect(if (authority == null) 2 else 5)

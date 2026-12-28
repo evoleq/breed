@@ -153,7 +153,8 @@ The host supplies the saved CLI authentication. The implementation branch must a
 Run `pilot CONFIG inventory` to list registered worktrees under the configured `workspaceRoot/project`. This command requires only `repository`, `workspaceRoot` and `project`. It lists entries by mission and participant and shows the registered path, HEAD, full branch ref and detached, locked and prunable flags. Paths are quoted and escaped on one line. A missing workspace root or a project with no matching registrations prints `No managed worktrees.` Inventory does not initialize mission state, provision checkouts or prune stale registrations.
 
 - `run` advances the mission to a gate, an external dependency, a quota wait or a blocked claim and exits.
-- `run-read-only` uses the normal mission transitions but asks the agent CLI to use read-only mode for the invocation. Use it when retrying source evidence for an existing commit after reconciling and releasing the uncertain dispatch.
+- `run-read-only` uses the normal mission transitions but asks the agent CLI to use read-only mode for the invocation.
+- `repeat-handover DISPATCH_ID COMMIT` asks the implementor once more for the handover of a finished commit, without write access. See [Repeat a rejected handover](#repeat-a-rejected-handover).
 - `status` reads the persisted handoff and reports the exact next action without invoking an agent.
 - `wake-at` prints only the UTC time of a pending quota retry, if any. A host scheduler can call `resume-due` periodically. It exits without invoking an agent unless a saved quota wait is due. Competing invocations can consume that wait only once. The pilot command does not install a host scheduler.
 - `approve EVENT_ID TARGET_ID` and `answer EVENT_ID TEXT` enter human decisions. Use `feedback EVENT_ID KIND RECIPIENT GATE TEXT [SOURCE] [REPEATS]` to record a human input and `disposition EVENT_ID FEEDBACK_ID STATUS EXPLANATION [EVIDENCE]` to record its resolution or explicit deferral. `stop EVENT_ID REASON` stops the mission.
@@ -259,8 +260,8 @@ turn was allowed to change something:
 | --- | --- | --- |
 | `REJECTED` in a planning phase | The read-only turn ended, but its reply breaks a rule | Release it, then `run-read-only` |
 | `REJECTED` in `REVIEW` | As above, or the source evidence is invalid | Release it, then `run` |
-| `REJECTED` in `IMPLEMENT` | The work may be done, but the handover breaks a rule | None yet, see [#35](https://github.com/evoleq/breed/issues/35) |
-| `UNCERTAIN` | The agent crashed, timed out or sent an undecodable reply, or the source evidence is invalid in `IMPLEMENT` | First establish that execution has ended and inspect any external effects, then release it |
+| `REJECTED` in `IMPLEMENT` | The work may be done, but the handover breaks a rule or its source evidence is invalid | [Repeat only the handover](#repeat-a-rejected-handover) |
+| `UNCERTAIN` | The agent crashed, timed out or sent an undecodable reply | First establish that execution has ended and inspect any external effects, then release it. In `IMPLEMENT`, repeat only the handover if the work is finished and committed |
 | `STARTED` | The turn is still running, or Breed itself ended during it | None yet if Breed ended. `release-for-retry` refuses it |
 
 To release a turn, find the cause and correct the role instructions if needed. After human
@@ -271,12 +272,35 @@ authorization. An active call cannot be released.
 
 Do not use `run-read-only` after releasing a review. If the new review requests changes, the
 same call continues with `IMPLEMENT`, where the implementor then has no write access. A
-handover it returns without valid evidence can leave the mission stuck. In `IMPLEMENT`, use
-`run-read-only` only to repeat the evidence for an existing commit. Use `run` if work is missing.
+handover it returns without valid evidence is rejected and has to be repeated.
 
 In `REVIEWER_DIALOGUE` and `IMPLEMENTOR_DIALOGUE`, the first joint plan requires `PROPOSE`.
 An `AGREE` must reference the other participant's current joint proposal. An accepting
 `REVIEW` must cover all five aspects if the contract requires a code review.
+
+### Repeat a rejected handover
+
+Breed never repeats implementation work after a rejected handover, because it may already be
+done. The owner asks only for the handover:
+
+1. Read the rejected reply and inspect the implementation branch and worktree. The finished
+   work must be committed, and the worktree must be clean.
+2. Correct the implementor instructions if the agent would repeat the mistake.
+3. Run `pilot CONFIG repeat-handover DISPATCH_ID COMMIT` with the full commit ID.
+
+Breed first checks that the commit is the head of the implementation branch and that the
+worktree has no uncommitted or untracked files. Otherwise nothing starts and the mission stays
+unchanged. Ignored files do not count. Then exactly one turn runs without write access. Breed
+accepts only a handover of that commit and checks the worktree again afterwards. Verification,
+independent review and human approval follow as usual, so continue with `run`.
+
+Breed does not judge whether the commit contains finished work. If work is missing, hand it over
+anyway. The review can then request changes, and a normal implementation turn follows.
+
+A repetition can fail as well. After a rejected reply, a crash or a timeout, use `repeat-handover`
+again with the new dispatch ID. Without provider quota, the earlier dispatch stays in place and
+can be repeated later. No scheduler continues it. Once a handover was rejected, `release-for-retry`
+refuses every further attempt in the same implementation phase.
 
 ### Read a rejected reply
 

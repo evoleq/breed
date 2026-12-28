@@ -169,6 +169,16 @@ class GitWorkspaces(repository: Path, private val layout: WorkspaceLayout,
         return WorkspaceInfo(key, current)
     }
 
+    /** The finished work: [commit] is the head of the branch and the worktree holds nothing else. */
+    fun acquireFinished(key: WorkspaceKey, checkout: Checkout, commit: String): WorkspaceInfo {
+        val workspace = acquire(key, checkout)
+        check(workspace.git.head == commit) { "The implementation branch is at ${workspace.git.head}, not at $commit" }
+        check(call("-C", workspace.git.path.toString(), "status", "--porcelain", "--untracked-files=all").isBlank()) {
+            "The implementation worktree has uncommitted changes"
+        }
+        return workspace
+    }
+
     private fun verifyCommit(commit: String) {
         require(commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}")))
         require(call("rev-parse", "--verify", "${commit}^{commit}").trim() == commit)
@@ -234,8 +244,15 @@ fun managedWorktree(
     environment: (Path) -> Environment
 ): Environment = reporting { task ->
     val key = WorkspaceKey(project, task.mission, task.participant.id)
-    val workspace = workspaces.acquire(key, checkout(task))
+    val target = checkout(task)
+    val finished = task.repeatHandoverOf
+    val workspace = if (finished == null) workspaces.acquire(key, target) else try {
+        workspaces.acquireFinished(key, target, finished)
+    } catch (e: IllegalStateException) { throw ProcessFailed(detail = "No agent was started. ${e.message.orEmpty()}") }
     val report = environment(workspace.git.path).report(task)
+    if (finished != null) try { workspaces.acquireFinished(key, target, finished) } catch (e: IllegalStateException) {
+        throw ProcessFailed(report.usage, "The workspace changed during a read-only turn. ${e.message.orEmpty()}")
+    }
     if (report.codeSelections.isEmpty()) report else {
         try {
             val selections = report.codeSelections.flatMap(CodeSelection::excerpts)
