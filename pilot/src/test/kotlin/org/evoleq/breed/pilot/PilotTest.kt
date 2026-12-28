@@ -382,6 +382,29 @@ fun main() {
         println("PASS a finished reply with invalid evidence stays readable but is not accepted")
 
         run {
+            val endedConfig = directory.resolve("ended.properties")
+            Files.writeString(endedConfig, Files.readString(config)
+                .replace("mission=pilot-fixture", "mission=pilot-fixture-ended")
+                .replace("runtimeDirectory=state", "runtimeDirectory=ended-state"))
+            fun ended(vararg command: String) = buildString {
+                pilot(listOf(endedConfig.toString(), *command),
+                    mapOf("BREED_PILOT_EXECUTION_CONFIG" to "runner/mixed.properties"), { appendLine(it) })
+            }
+            val loaded = PilotConfiguration.load(endedConfig)
+            val genesis = loaded.initialCooperation()
+            val store = FileMissionStore(loaded.runtimeDirectory, genesis)
+            val claim = Claim("interrupted-turn", 0, genesis.participants.getValue(Role.REVIEWER), "review")
+            store.transact { Update(it.copy(claim = claim, usage = listOf(
+                UsageRecord(claim.id, 0, Role.REVIEWER, claim.runnerId, DispatchOutcome.STARTED))), Unit) }
+            check("mark it as ended" in ended("status"))
+            check(runCatching { ended("release-for-retry", claim.id) }.isFailure)
+            store.startTurn(claim.id).use { check(runCatching { ended("mark-ended", claim.id) }.isFailure) }
+            ended("mark-ended", claim.id).let { check("reconcile an uncertain outcome" in it && "Breed found no lock" in it) }
+            check("Next agent turn: REVIEWER_PLAN" in ended("release-for-retry", claim.id))
+            println("PASS the owner can mark an interrupted turn as ended, but not a running one")
+        }
+
+        run {
             git("branch", "feature/repeat")
             val repeatConfig = directory.resolve("repeat.properties")
             Files.writeString(repeatConfig, Files.readString(config)

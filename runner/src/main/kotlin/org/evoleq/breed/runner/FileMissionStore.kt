@@ -5,6 +5,7 @@ import java.time.Instant
 import java.io.*
 import java.nio.channels.FileChannel
 import java.nio.file.*
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Local-filesystem adapter. The directory is trusted, private project runtime data.
@@ -26,6 +27,32 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
                 update.result
             }
         }
+    }
+
+    // The operating system drops this lock when the process ends, however it ends.
+    override fun startTurn(dispatchId: String): AutoCloseable {
+        val path = turnFile(dispatchId)
+        val channel = FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        try { checkNotNull(channel.tryLock()) { "Turn lock is taken" } } catch (e: Exception) { channel.close(); throw e }
+        localTurns.add(path)
+        return AutoCloseable { channel.close(); Files.deleteIfExists(path); localTurns.remove(path) }
+    }
+
+    override fun turnState(dispatchId: String): TurnState {
+        val path = turnFile(dispatchId)
+        // Opening the file a second time in the same process could drop the lock on Linux.
+        if (path in localTurns) return TurnState.RUNNING
+        val free = try {
+            FileChannel.open(path, StandardOpenOption.WRITE).use { it.tryLock() != null }
+        } catch (_: NoSuchFileException) { return TurnState.NO_LOCK }
+        if (!free) return TurnState.RUNNING
+        Files.deleteIfExists(path)
+        return TurnState.ENDED
+    }
+
+    private fun turnFile(dispatchId: String): Path {
+        require(dispatchId.matches(Regex("[A-Za-z0-9-]{1,128}"))) { "Invalid dispatch ID" }
+        return dir.resolve("turn-$dispatchId.lock")
     }
 
     private fun read(): Snapshot = Files.newInputStream(file).use { decodeMissionSnapshot(it, genesis) }
@@ -73,7 +100,10 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
         } finally { Files.deleteIfExists(temp) }
     }
 
-    private companion object { val localLocks = Any() }
+    private companion object {
+        val localLocks = Any()
+        val localTurns: MutableSet<Path> = ConcurrentHashMap.newKeySet()
+    }
 }
 
 /** Decodes an already opened journal. The caller owns the stream and source validation. */
@@ -170,6 +200,12 @@ private fun DataInputStream.evidence(hasCode: Boolean): Evidence {
     } else emptyList()
     return Evidence(commit, references, excerpts)
 }
+/** Uses the real encoder, so every limit of the journal format counts: text length and number of entries. */
+internal fun Event.fitsJournal(): Boolean = try {
+    DataOutputStream(OutputStream.nullOutputStream()).run { writeUTF(id); command(command); messages(messages) }
+    true
+} catch (_: UTFDataFormatException) { false } catch (_: IllegalArgumentException) { false }
+
 private fun DataOutputStream.command(c: Command) {
     when (c) {
         is Command.Propose -> { writeByte(0); writeUTF(c.text) }

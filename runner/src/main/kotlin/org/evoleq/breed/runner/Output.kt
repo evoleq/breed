@@ -140,6 +140,9 @@ fun Snapshot.nextNotice(result: Tick? = null): Notice {
             Notice(OutputKind.BLOCKED, claim.participant.role, Role.HUMAN,
                 "The repeated handover has an uncertain outcome. After establishing that execution has ended, " +
                     "the owner can only ask for a handover of the exact commit.", claim.id, requiresResponse = true)
+        claim != null && usage.lastOrNull { it.dispatchId == claim.id }?.outcome == DispatchOutcome.STARTED ->
+            Notice(OutputKind.PENDING, claim.participant.role, null, "Execution claimed; await completion. " +
+                "If Breed ended during this turn, the owner can mark it as ended. Do not retry blindly.", claim.id)
         claim != null -> Notice(OutputKind.PENDING, claim.participant.role, null,
             "Execution claimed; await completion or reconcile an uncertain outcome. Do not retry blindly.", claim.id)
         blockingFeedback.isNotEmpty() ->

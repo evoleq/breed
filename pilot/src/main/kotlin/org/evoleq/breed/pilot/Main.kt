@@ -33,7 +33,7 @@ private val startingCommands = setOf("run", "run-read-only", "resume-due", "use-
 internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
                    clock: Clock = Clock.systemUTC()) {
     require(args.size >= 2) {
-        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|run-once-above-limit|release-for-retry|repeat-handover|approve|close|answer|feedback|disposition|verification|stop [arguments]"
+        "Usage: pilot CONFIG inventory|status|run|run-read-only|wake-at|resume-due|use-credits-once|run-once-above-limit|mark-ended|release-for-retry|repeat-handover|approve|close|answer|feedback|disposition|verification|stop [arguments]"
     }
     val executionFile = hostEnvironment["BREED_PILOT_EXECUTION_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
     val config = PilotConfiguration.load(Path.of(args.first()), executionFile)
@@ -146,6 +146,12 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         "use-credits-once" -> { expect(1); print(runner.resumeImplementationOnce(owner, request.single()).render()) }
         "run-once-above-limit" -> {
             print(runner.runOnce(owner, Role.valueOf(request[0].uppercase()), request[1].toLong()).render())
+        }
+        "mark-ended" -> {
+            expect(1)
+            if (!runner.markEnded(owner, request[0])) print("Warning: Breed found no lock for this turn and could not check it. " +
+                "A turn started by an older version may still be running. Make sure it has ended before you continue.")
+            print(runner.output().render())
         }
         "release-for-retry" -> {
             expect(1)
