@@ -21,6 +21,9 @@ import kotlin.math.*
 
 internal enum class ConnectionCue { OUTLINE, MARKER }
 
+internal fun connectionInk(normal: Color, drawing: Color, active: Boolean = false): Color =
+    if(active) drawing else normal
+
 /** Local comparison only; the host owns environment selection. */
 internal enum class CaptionVariant { A, B }
 internal data class CaptionContour(val stroke: Float, val tintAlpha: Float, val fillAlpha: Float = 1f)
@@ -143,11 +146,11 @@ internal fun draftCaptionGeometry(caption: ConnectionCaption, route: Pair<Layout
 /** Transient preview decorations are absent from GraphHitScene. Both cues share this renderer. */
 @Composable
 internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene, scope: String,
-    available: Boolean, cue: ConnectionCue, pan: Offset, density: Float, zoom: Float, ink: Color,
+    available: Boolean, cue: ConnectionCue, pan: Offset, density: Float, zoom: Float, ink: Color, drawingAccent: Color,
     tolerance: Float = 7f/(density*zoom), names: Map<String,String> = emptyMap(),
     presentationZoom: Float = zoom, labelSurface: Color = Color.White,
     captions: Map<String,DraftCaptionGeometry> = emptyMap(),
-    captionVariant: CaptionVariant = CaptionVariant.A, hoveredCaption: String? = null) {
+    captionVariant: CaptionVariant = CaptionVariant.B, hoveredCaption: String? = null) {
     val measurer=rememberTextMeasurer()
     val cueScale=1f/presentationZoom
     val gesture=session.gesture
@@ -160,16 +163,16 @@ internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene,
     Canvas(Modifier.fillMaxSize().semantics { contentDescription=description }) {
         fun length(dp: Float)=dp*density*cueScale
         fun screen(p: LayoutPoint)=Offset(p.x,p.y)*(density*zoom)+pan
-        fun line(a: LayoutPoint,b: LayoutPoint, tipOnly: Boolean = false) {
+        fun line(a: LayoutPoint,b: LayoutPoint, tipOnly: Boolean = false, color: Color = connectionInk(ink,drawingAccent)) {
             val start=screen(a);val end=screen(b)
-            if(!tipOnly) drawLine(ink,start,end,length(2f),pathEffect=PathEffect.dashPathEffect(floatArrayOf(length(8f),length(4f))))
+            if(!tipOnly) drawLine(color,start,end,length(2f),pathEffect=PathEffect.dashPathEffect(floatArrayOf(length(8f),length(4f))))
             val angle=atan2(end.y-start.y,end.x-start.x);val r=length(9f)
             val arrow=Path().apply {
                 moveTo(end.x,end.y)
                 lineTo(end.x-r*cos(angle-.5f),end.y-r*sin(angle-.5f))
                 lineTo(end.x-r*cos(angle+.5f),end.y-r*sin(angle+.5f));close()
             }
-            drawPath(arrow,ink)
+            drawPath(arrow,color)
         }
         session.drafts.forEach { draft ->
             val a=endpointBounds(draft.source,scene);val b=endpointBounds(draft.target,scene)
@@ -210,15 +213,15 @@ internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene,
             if(source!=null) {
                 val bounds=candidate?.let { endpointBounds(it,scene) }
                 val end=bounds ?: GraphBounds(gesture.current.x,gesture.current.y,0f,0f)
-                connectionRoute(source,end).let { (a,b) -> line(a,b) }
+                connectionRoute(source,end).let { (a,b) -> line(a,b,color=connectionInk(ink,drawingAccent,active=true)) }
                 if(bounds!=null) {
                     val top=screen(LayoutPoint(bounds.x,bounds.y))
-                    if(cue==ConnectionCue.OUTLINE) drawRect(ink,top,Size(bounds.width*density*zoom,bounds.height*density*zoom),style=Stroke(length(3f)))
+                    if(cue==ConnectionCue.OUTLINE) drawRect(drawingAccent,top,Size(bounds.width*density*zoom,bounds.height*density*zoom),style=Stroke(length(3f)))
                     else {
                         val p=top+Offset(bounds.width*density*zoom-length(12f),length(12f))
-                        drawCircle(ink,length(8f),p,style=Stroke(length(2f)))
-                        drawLine(ink,p-Offset(length(4f),0f),p+Offset(length(4f),0f),length(2f))
-                        drawLine(ink,p-Offset(0f,length(4f)),p+Offset(0f,length(4f)),length(2f))
+                        drawCircle(drawingAccent,length(8f),p,style=Stroke(length(2f)))
+                        drawLine(drawingAccent,p-Offset(length(4f),0f),p+Offset(length(4f),0f),length(2f))
+                        drawLine(drawingAccent,p-Offset(0f,length(4f)),p+Offset(0f,length(4f)),length(2f))
                     }
                 }
             }

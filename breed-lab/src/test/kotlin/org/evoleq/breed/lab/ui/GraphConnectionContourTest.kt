@@ -1,11 +1,12 @@
 package org.evoleq.breed.lab.ui
 
+import androidx.compose.ui.graphics.Color
 import kotlin.test.*
 
 class GraphConnectionContourTest {
-    @Test fun hostDefaultsToAAndOnlyBSelectsTint() {
-        assertEquals(CaptionVariant.A, captionVariant(null))
-        assertEquals(CaptionVariant.A, captionVariant("unknown"))
+    @Test fun hostDefaultsToBAndOnlyASelectsUntintedContour() {
+        assertEquals(CaptionVariant.B, captionVariant(null))
+        assertEquals(CaptionVariant.B, captionVariant("unknown"))
         assertEquals(CaptionVariant.A, captionVariant("A"))
         assertEquals(CaptionVariant.B, captionVariant("B"))
         for(variant in CaptionVariant.entries) {
@@ -17,6 +18,14 @@ class GraphConnectionContourTest {
             assertEquals(1f,hover.fillAlpha)
             assertEquals(variant==CaptionVariant.B,idle.tintAlpha>0f)
         }
+    }
+
+    @Test fun settledInkRemainsNormalWhileAnotherConnectionIsDrawing() {
+        val normal=Color(0xFF667788)
+        val accent=Color(0xFF94006F)
+        assertEquals(normal,connectionInk(normal,accent))
+        assertEquals(accent,connectionInk(normal,accent,active=true))
+        assertEquals(normal,connectionInk(normal,accent,active=false))
     }
 
     @Test fun hoverUsesWinningLabelWithoutPressAndExitClearsIt() {

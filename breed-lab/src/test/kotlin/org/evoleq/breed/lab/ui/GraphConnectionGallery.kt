@@ -5,7 +5,7 @@ import evoleq.toolkit.graph.TypedElement
 import evoleq.toolkit.types.Option
 
 internal fun captionVariant(value: String?): CaptionVariant =
-    if(value=="B") CaptionVariant.B else CaptionVariant.A
+    if(value=="A") CaptionVariant.A else CaptionVariant.B
 
 /** Explicit isolated host context; ordinary mission publication keeps its original scope. */
 internal data class ConnectionGalleryFixture(

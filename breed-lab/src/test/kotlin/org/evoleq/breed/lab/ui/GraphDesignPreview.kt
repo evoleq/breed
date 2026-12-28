@@ -858,7 +858,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                             }
                         }
                         if(connectionEnabled) ConnectionOverlay(connections,scene,connectionScope,connectionAvailable,
-                            ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,if(dark) Color(0xFFFF86DD) else Color(0xFF94006F),
+                            ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,card.secondary,drawingAccent=if(dark) Color(0xFFFF86DD) else Color(0xFF94006F),
                             tolerance=7f/(density*zoom), names=nodeLabels.mapKeys { "node:${it.key}" }+
                                 groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface,captions=draftCaptions,
                             captionVariant=labelVariant,hoveredCaption=hoveredDraftCaption(scene,connections.drafts,captionPointer?.let(::worldPoint)))
