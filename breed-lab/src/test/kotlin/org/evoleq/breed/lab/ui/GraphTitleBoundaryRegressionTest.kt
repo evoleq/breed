@@ -10,6 +10,30 @@ class GraphTitleBoundaryRegressionTest {
     private val scope = "ui004-synthetic-process-v1"
     private val key = PreviewKey(scope, PreviewKind.Node, "review")
 
+    @Test fun matchingMenuWithoutAdmissionCannotObserveIntermediateSourceOrLoseSessionEdit() {
+        val revision = PreviewRevision(syntheticRows(), syntheticGeometry)
+        val source = mutableStateOf(revision)
+        val owner = mutableStateOf(observeTitleSource(TitleOwner(), source, revision, scope))
+        owner.value = beginTitle(owner.value, key, true)
+        owner.value = applyTitle(owner.value, owner.value.active!!, "Session edit", true, scope).owner
+        val before = owner.value
+        var synchronizations = 0
+        var initializations = 0
+        source.value = revision.copy(geometry = emptyMap())
+        titleOpenCallback(owner, key, {
+            synchronizations++
+            owner.value = observeTitleSource(owner.value, source, source.value, scope)
+        }, { false }, { true }) { initializations++ }
+        source.value = revision
+        assertEquals(0, synchronizations, "lost admission must reject before source observation")
+        assertEquals(0, initializations)
+        assertSame(before, owner.value)
+        assertEquals(before.generation, owner.value.generation)
+        assertSame(before.current, owner.value.current)
+        assertEquals("Session edit", owner.value.publication.scene!!.nodes.first { it.id == "review" }.title)
+        assertNull(owner.value.active)
+    }
+
     @Test fun obsoleteFieldCannotSynchronizeIntermediateSourceOrConsumeB() = obsoleteCallback(false)
     @Test fun obsoleteOpenCannotSynchronizeIntermediateSourceOrConsumeB() = obsoleteCallback(true)
     private fun obsoleteCallback(open: Boolean) {

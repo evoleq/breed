@@ -105,7 +105,7 @@ internal fun titleFieldCallback(owner: androidx.compose.runtime.MutableState<Tit
 }
 internal fun titleOpenCallback(owner: androidx.compose.runtime.MutableState<TitleOwner>, key: PreviewKey,
     syncSource: () -> Unit, available: () -> Boolean, currentMenu: () -> Boolean, initialize: (String) -> Unit) {
-    if (!currentMenu() || owner.value.active != null) return
+    if (!currentMenu() || owner.value.active != null || !available()) return
     syncSource()
     openTitleFromMenu(owner, key, available(), currentMenu(), initialize)
 }
