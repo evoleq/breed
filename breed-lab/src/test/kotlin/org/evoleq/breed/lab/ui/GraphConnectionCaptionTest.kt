@@ -172,6 +172,53 @@ class GraphConnectionCaptionTest {
         assertEquals(30f,label.y+label.height/2)
     }
 
+    @Test fun stationaryFloatTangencyPreservesNearestGapAndOwnedPadding() {
+        val route=LayoutPoint(0f,120.4f) to LayoutPoint(600f,120.4f)
+        for(x in listOf(235f,245f)) for(r in listOf(route,route.second to route.first)) {
+            val tangent=GraphBounds(120f,130.4f,180f,66f)
+            val blockers=listOf(5f,x,x+184f).map { GraphBounds(it,60f,180f,66f) }+tangent
+            val label=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f,16f,blockers,1f).label)
+            assertEquals(tangent.y,label.y+label.height,"painted Float bottom is exactly tangent")
+            assertEquals(x-23f,label.x+label.width/2,"nearest clear centre, not midpoint fallback")
+            assertCaptionClear(label,blockers)
+            val id="connection:own"
+            val scene=GraphHitScene(blockers.mapIndexed { i,b -> "node:$i" to b }.toMap(),
+                mapOf("under" to GraphBounds(0f,0f,600f,200f)),
+                mapOf(id to listOf(r.first,r.second)),mapOf(id to label))
+            for(point in listOf(LayoutPoint(label.x+1f,120.4f),
+                LayoutPoint(label.x+label.width-1f,120.4f),
+                LayoutPoint(x-23f,label.y+1f),LayoutPoint(x-23f,label.y+label.height-1f))) {
+                assertEquals(GraphHit.Label(id,id),graphHitsAt(scene,point,0f).first())
+                assertEquals(GraphTarget.Edge(id),graphTargetAt(scene,point,0f))
+                assertNull(connectionTarget("gallery",graphHitsAt(scene,point,0f).first()))
+            }
+        }
+    }
+
+    @Test fun stationaryFloatContactAndActualOverlapRemainDistinctOnBothAxes() {
+        val horizontal=LayoutPoint(0f,120.4f) to LayoutPoint(600f,120.4f)
+        val vertical=LayoutPoint(120.4f,0f) to LayoutPoint(120.4f,600f)
+        for(route in listOf(horizontal,vertical)) for(r in listOf(route,route.second to route.first)) {
+            val midpoint=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f,16f,emptyList(),1f).label)
+            val horizontalAxis=route.first.y==route.second.y
+            val edge=if(horizontalAxis) midpoint.y+midpoint.height else midpoint.x+midpoint.width
+            fun blocker(lower: Float)=if(horizontalAxis) GraphBounds(120f,lower,180f,66f)
+                else GraphBounds(lower,120f,66f,180f)
+            val tangent=blocker(edge)
+            val touching=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f,16f,listOf(tangent),1f).label)
+            assertEquals(midpoint,touching,"strict contact preserves midpoint preference")
+            assertCaptionClear(touching,listOf(tangent))
+            val overlapping=blocker(Math.nextDown(edge))
+            val shifted=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f,16f,listOf(overlapping),1f).label)
+            assertNotEquals(midpoint,shifted,"one Float step into the mask must not be called clear")
+            assertCaptionClear(shifted,listOf(overlapping))
+        }
+    }
+
     private fun assertCaptionClear(label: GraphBounds, blockers: List<GraphBounds>) {
         assertTrue(blockers.none { label.x<it.x+it.width && label.x+label.width>it.x &&
             label.y<it.y+it.height && label.y+label.height>it.y },"real padded bounds must be clear")

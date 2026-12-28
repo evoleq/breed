@@ -144,12 +144,17 @@ internal fun draftCaptionGeometry(caption: ConnectionCaption, route: Pair<Layout
 /** An obstacle forbids an open interval: contact at either end remains legal. */
 private data class CaptionBand(val start: Double, val end: Double)
 
-private fun captionAxisBand(origin: Float, direction: Float, halfSize: Float,
+private fun captionAxisBand(origin: Float, direction: Float, size: Float,
     low: Float, high: Float): CaptionBand? {
+    if(direction==0f) {
+        // Match candidate's rounded lower coordinate and painted Float extent.
+        val coordinate=(origin.toDouble()-size/2).toFloat()
+        return if(coordinate<high && coordinate+size>low)
+            CaptionBand(Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY) else null
+    }
+    val halfSize=size/2
     val lower=low.toDouble()-halfSize
     val upper=high.toDouble()+halfSize
-    if(direction==0f) return if(origin>lower && origin<upper)
-        CaptionBand(Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY) else null
     val a=(lower-origin)/direction
     val b=(upper-origin)/direction
     return CaptionBand(min(a,b),max(a,b))
@@ -166,8 +171,8 @@ private fun nearestClearCaption(middle: LayoutPoint, ux: Float, uy: Float,
     fun overlaps(a: GraphBounds,b: GraphBounds)=a.x<b.x+b.width && a.x+a.width>b.x &&
         a.y<b.y+b.height && a.y+a.height>b.y
     val bands=blocked.mapNotNull { b ->
-        val x=captionAxisBand(middle.x,ux,width/2,b.x,b.x+b.width) ?: return@mapNotNull null
-        val y=captionAxisBand(middle.y,uy,height/2,b.y,b.y+b.height) ?: return@mapNotNull null
+        val x=captionAxisBand(middle.x,ux,width,b.x,b.x+b.width) ?: return@mapNotNull null
+        val y=captionAxisBand(middle.y,uy,height,b.y,b.y+b.height) ?: return@mapNotNull null
         CaptionBand(max(x.start,y.start),min(x.end,y.end)).takeIf { it.start<it.end }
     }
     val limit=travel.toDouble()
