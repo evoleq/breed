@@ -176,11 +176,10 @@ private fun nearestClearCaption(middle: LayoutPoint, ux: Float, uy: Float,
         CaptionBand(max(x.start,y.start),min(x.end,y.end)).takeIf { it.start<it.end }
     }
     val limit=travel.toDouble()
-    fun feasible(offset: Double)=offset>=-limit && offset<=limit &&
-        bands.none { offset>it.start && offset<it.end }
-    // Every non-midpoint optimum is a boundary of the closed feasible set.
+    // Ideal bands locate candidates; only painted Float bounds decide overlap.
+    // Keep boundaries even inside another ideal band: rounding can leave strict contact.
     val boundaries=(listOf(0.0,-limit,limit)+bands.flatMap { listOf(it.start,it.end) })
-        .filter { it.isFinite() && feasible(it) }.distinct()
+        .filter { it.isFinite() && it>=-limit && it<=limit }.distinct()
     fun roundingNeighbours(offset: Double): List<Double> {
         val bounds=candidate(offset)
         fun axis(origin: Float,direction: Float,half: Float,coordinate: Float): List<Double> {

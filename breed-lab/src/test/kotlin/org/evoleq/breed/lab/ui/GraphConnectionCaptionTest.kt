@@ -219,6 +219,32 @@ class GraphConnectionCaptionTest {
         }
     }
 
+    @Test fun movingAxisFloatContactRetainsClearGapAndOwnedPadding() {
+        val route=LayoutPoint(0f,0f) to LayoutPoint(640f,0f)
+        val left=Math.nextUp(220f)
+        val blockers=listOf(left-180f,266f,450f).map { GraphBounds(it,-30f,180f,66f) }
+        for(r in listOf(route,route.second to route.first)) {
+            val label=assertNotNull(draftCaptionGeometry(ConnectionCaption.Text("own"),r,
+                40f,16f,blockers,1f).label)
+            assertEquals(46f,label.width)
+            assertEquals(left,label.x,"nearest painted gap must survive ideal Double rejection")
+            assertEquals(266f,label.x+label.width,"Float rounding permits strict contact on both sides")
+            assertEquals(blockers.first().x+blockers.first().width,label.x)
+            assertCaptionClear(label,blockers)
+            val id="connection:own"
+            val scene=GraphHitScene(blockers.mapIndexed { i,b -> "node:$i" to b }.toMap(),
+                mapOf("under" to GraphBounds(0f,-100f,640f,200f)),
+                mapOf(id to listOf(r.first,r.second)),mapOf(id to label))
+            for(point in listOf(LayoutPoint(label.x+1f,0f),LayoutPoint(label.x+label.width-1f,0f),
+                LayoutPoint(label.x+label.width/2,label.y+1f),
+                LayoutPoint(label.x+label.width/2,label.y+label.height-1f))) {
+                assertEquals(GraphHit.Label(id,id),graphHitsAt(scene,point,0f).first())
+                assertEquals(GraphTarget.Edge(id),graphTargetAt(scene,point,0f))
+                assertNull(connectionTarget("gallery",graphHitsAt(scene,point,0f).first()))
+            }
+        }
+    }
+
     private fun assertCaptionClear(label: GraphBounds, blockers: List<GraphBounds>) {
         assertTrue(blockers.none { label.x<it.x+it.width && label.x+label.width>it.x &&
             label.y<it.y+it.height && label.y+label.height>it.y },"real padded bounds must be clear")
