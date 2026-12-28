@@ -49,7 +49,7 @@ The shared trajectory is Reviewer → Services & MCPs using the FREE assignment 
 remaining free: ready → real right press → interpolated right drag crossing slop → hover pause → release
 (or real Escape followed by release) → assert → result pause → actual Reset click. Repeat outline success,
 outline cancellation, marker success, marker cancellation. Each condition has a 15-second deadline;
-viewing pauses are separate (guided 1800 ms, unattended 350 ms). The discreet cursor is drawn from the
+viewing pauses are separate (guided 3000 ms, unattended 350 ms). The discreet cursor is drawn from the
 positions actually dispatched, never from an alternate animation. No global pointer or Robot is used.
 
 PASS requires the expected scoped directed draft on successful release, no addition on cancellation,
@@ -82,3 +82,18 @@ No owner cue decision, Gate 2 approval, acceptance, commit or delivery is implie
 
 Owner comparison after all four width/theme runs: which cue makes the group destination unmistakable,
 outline or marker, including the cancelled drag?
+
+## Desktop coordinate correction (operator verification pending)
+
+The connection driver now converts Compose physical content pixels to AWT logical window units,
+using the live content-pane origin and device transform for both drag and Reset. The focused
+`desktopPointerConvertsPhysicalContentPixelsBeforeAddingDecoratedOrigin` test was added first;
+it covers undecorated, decorated and 2x coordinates. It has not been executed by the implementor.
+Readiness requires measured/expected geometry agreement and 600 ms of stable endpoint/viewport
+bounds with graph and window focus before pressing. Failures report actual/expected endpoints,
+measured and expected geometry, focus owner, content origin and device transform.
+German guidance introduces A/B, success then Escape, and announces Reset between scenes.
+The decorated-desktop diagnosis and correction still require the operator's real-host validation.
+No build, test execution, git write, network, external input, private-log access or delegation was
+performed for this correction. [USAGE] Implementor request coverage, provider/model receipts,
+tokens, cost and operator effort are unknown. No private evidence was created.

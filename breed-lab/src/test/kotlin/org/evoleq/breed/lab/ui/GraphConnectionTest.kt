@@ -4,6 +4,16 @@ import kotlin.test.*
 
 /** Characterization and new contracts; operator executes these before/after implementation. */
 class GraphConnectionTest {
+    @Test fun desktopPointerConvertsPhysicalContentPixelsBeforeAddingDecoratedOrigin() {
+        // Same endpoint on an undecorated display, decorated desktop, and 2x desktop.
+        val pixel = androidx.compose.ui.geometry.Offset(240f, 160f)
+        assertEquals(pixel, connectionWindowPoint(pixel, androidx.compose.ui.geometry.Offset.Zero, 1f, 1f))
+        val origin = androidx.compose.ui.geometry.Offset(8f, 31f)
+        assertEquals(androidx.compose.ui.geometry.Offset(248f, 191f), connectionWindowPoint(pixel, origin, 1f, 1f))
+        assertEquals(androidx.compose.ui.geometry.Offset(128f, 111f), connectionWindowPoint(pixel, origin, 2f, 2f))
+        assertFailsWith<IllegalArgumentException> { connectionWindowPoint(pixel, origin, 0f, 1f) }
+    }
+
     private val scene = GraphHitScene(
         linkedMapOf("review" to GraphBounds(10f, 10f, 20f, 20f)),
         linkedMapOf("SERVICES" to GraphBounds(60f, 0f, 100f, 100f)),

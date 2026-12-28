@@ -660,7 +660,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         selection()
                     }
                 }
-                if(connectionEnabled) DraftText("${proof?.connectionCue} · ${connections.drafts.size} Entwurf · Schreibversuche $layoutWriteAttempts",card.secondary,12)
+                if(connectionEnabled) DraftText("${proof?.connectionGuidance} · ${proof?.connectionCue} · ${connections.drafts.size} Entwurf · Schreibversuche $layoutWriteAttempts",card.secondary,12)
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .then(proof?.measured("viewport") ?: Modifier)
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }

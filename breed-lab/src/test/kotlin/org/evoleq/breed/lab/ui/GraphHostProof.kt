@@ -125,6 +125,7 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     val scenario: AssignmentScenario? = null, val manual: Boolean = false,
     val pacingMs: Long = 0, val reload: Boolean = false, val widthDp: Int = 1320,
     val connectionMode: ConnectionShowcaseMode? = null) {
+    var connectionGuidance by mutableStateOf("")
     var connectionCue by mutableStateOf(ConnectionCue.OUTLINE)
     var connectionCursor by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
     private val measuredBounds = mutableStateMapOf<String, Rect>()
