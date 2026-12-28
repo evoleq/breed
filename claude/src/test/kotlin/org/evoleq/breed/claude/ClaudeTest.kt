@@ -11,7 +11,7 @@ private val owner = Participant("owner", Role.HUMAN)
 private val reviewer = Participant("reviewer", Role.REVIEWER)
 private val implementor = Participant("implementor", Role.IMPLEMENTOR)
 private val initial = Cooperation.start("claude-fixture", listOf(owner, reviewer, implementor))
-private val codec = ClaudeCodec("Project reviewer instructions")
+private val codec = ClaudeCodec("Project reviewer instructions", readOnly = true)
 
 // Field names and nesting follow a recorded Claude Code 2.1.358 result.
 private val completed = """{"type":"result","subtype":"success","is_error":false,"session_id":"session-fixture",""" +
@@ -67,6 +67,7 @@ private fun subprocessDispatch() {
             check("--allowedTools" !in arguments)
             check("\"Read(/$directory/journal/**)\"" in arguments.option("--settings"))
             check("allow" !in arguments.option("--settings"))
+            check("one denied part denies the whole command" in Files.readString(directory.resolve("prompt")))
         }
         checkReadOnly()
         val implementation: Task = checkNotNull(initial.task()).copy(
@@ -79,6 +80,7 @@ private fun subprocessDispatch() {
         checkReadOnly()
         environment().report(implementation)
         val writing = arguments()
+        check("This turn is read-only" !in Files.readString(directory.resolve("prompt")))
         check(writing.option("--allowedTools") == "Bash,Edit(*),Write(*)")
         val settings = writing.option("--settings")
         check("\"failIfUnavailable\":true" in settings && "\"allowUnsandboxedCommands\":false" in settings)

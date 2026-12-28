@@ -39,7 +39,7 @@ class ClaudeEnvironment(
             "--disable-slash-commands", "--permission-mode", "dontAsk", "--permission-prompts", "none") +
             effort?.let { listOf("--effort", it) }.orEmpty() +
             if (write) writeAccess(workspace, protectedPaths) else readAccess(protectedPaths)
-        return ProcessEnvironment(argv, workspace, environment, ClaudeCodec(instructions),
+        return ProcessEnvironment(argv, workspace, environment, ClaudeCodec(instructions, readOnly = !write),
             timeoutSeconds, maxBytes = 8 * 1024 * 1024).report(task)
     }
 }
@@ -93,9 +93,15 @@ internal fun commitPaths(workspace: Path): List<Path> {
 private const val projectInstructions =
     "Before anything else, read AGENTS.md and CLAUDE.md in the workspace root if they exist and follow them."
 
-internal class ClaudeCodec(private val instructions: String) : TaskCodec {
-    override fun encode(task: Task): ByteArray =
-        taskPrompt("$projectInstructions\n\n$instructions", task)
+/** Claude Code denies a combined command as a whole if one part is not read-only. */
+private const val readOnlyInstructions =
+    "This turn is read-only. Run each read-only shell command on its own, for example git diff. Do not combine it " +
+        "with tests or scripts: one denied part denies the whole command. After such a denial, " +
+        "run the read-only parts separately before you report that access is missing."
+
+internal class ClaudeCodec(private val instructions: String, private val readOnly: Boolean) : TaskCodec {
+    override fun encode(task: Task): ByteArray = taskPrompt(
+        listOfNotNull(projectInstructions, readOnlyInstructions.takeIf { readOnly }, instructions).joinToString("\n\n"), task)
 
     override fun decode(output: ByteArray): Command = decodeReport(output).command
 

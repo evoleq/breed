@@ -47,7 +47,7 @@ The Codex exec error event exposes a message string. A text error alone cannot e
 
 The optional `org.evoleq.breed:claude` module supplies `ClaudeEnvironment` with the same turn prompt, reply schema and decoding as the Codex adapter. Both take them from the `reply` module. Each turn is a fresh `claude -p` process without session persistence, user or repository settings, skills or configured MCP servers. Repository settings could otherwise grant permissions or start hooks. This also skips automatic loading of `AGENTS.md` and `CLAUDE.md`, so the prompt tells the agent to read them.
 
-- Planning, review and `run-read-only` use `dontAsk` without allow rules. Claude Code then admits workspace reads and its read-only shell commands and denies the rest. This is a permission check by the CLI, not an OS sandbox.
+- Planning, review and `run-read-only` use `dontAsk` without allow rules. Claude Code then admits workspace reads and its read-only shell commands and denies the rest. A combined command is denied as a whole if one part is not read-only, so the prompt asks for separate commands. This is a permission check by the CLI, not an OS sandbox.
 - The implementor's implementation phase may edit the workspace and run shell commands inside Claude Code's OS sandbox. The turn fails if the sandbox is unavailable. Outside the worktree, the sandbox may write only the Git data a commit needs. Shared Git configuration and hooks stay excluded. No network domains are allowed, so provide build dependencies in advance.
 
 With separate execution settings, the pilot also denies role commands access to the mission journal and the saved sign-in.

@@ -61,7 +61,9 @@ data class Evidence(val commit: String, val references: List<String>,
         references.isNotEmpty() && references.all { it.isNotBlank() } &&
         code.size <= 10 && code.all(CodeExcerpt::valid)
 
-    fun coversCodeReview(): Boolean = code.map { it.selection.aspect }.toSet() == CodeAspect.entries.toSet()
+    fun missingAspects(): Set<CodeAspect> = CodeAspect.entries.toSet() - code.map { it.selection.aspect }.toSet()
+
+    fun coversCodeReview(): Boolean = missingAspects().isEmpty()
 }
 data class VerificationContract(val repository: String, val id: String, val verifierId: String,
                                 val requireCodeReview: Boolean = false) {
@@ -368,7 +370,7 @@ fun evolve(state: Cooperation, input: Event): Transition {
             state.copy(phase = if (command.receipt.passed) Phase.DONE else Phase.DONE_WITH_ACCEPTED_RISK,
                 closeDecision = decision)
         }
-        else -> return reject("Invalid transition or target")
+        else -> return reject(state.evidenceProblem(command) ?: "Invalid transition or target")
     }
     val turns = state.turns + if (actor.role == Role.HUMAN) 0 else 1
     val bounded = if (turns >= state.turnLimit && next.phase.actor != null &&
@@ -376,6 +378,25 @@ fun evolve(state: Cooperation, input: Event): Transition {
     return Transition.Applied(bounded.copy(
         revision = state.revision + 1, turns = turns, journal = state.journal + event
     ))
+}
+
+/** Names what a handover or review in its own phase lacks. Explains a rejection and never decides one. */
+private fun Cooperation.evidenceProblem(command: Command): String? {
+    val evidence = when {
+        phase == Phase.IMPLEMENT && approved != null && command is Command.Handover -> command.evidence
+        phase == Phase.REVIEW && command is Command.Review -> command.evidence
+        else -> return null
+    }
+    val needsCode = verificationContract?.requireCodeReview == true && (command as? Command.Review)?.accepted != false
+    return when {
+        !evidence.valid() -> "Invalid evidence: provide a full commit id, nonblank references and at most 10 valid code excerpts"
+        command is Command.Review && evidence.commit != handover?.commit ->
+            "The review must name the handed over commit ${handover?.commit}"
+        command is Command.Review && command.explanation.isBlank() -> "The review needs an explanation"
+        needsCode && !evidence.coversCodeReview() ->
+            "Missing code excerpts for: ${evidence.missingAspects().joinToString()}"
+        else -> null
+    }
 }
 
 private fun String.validFeedbackText(): Boolean = isNotBlank() && length <= 10_000
