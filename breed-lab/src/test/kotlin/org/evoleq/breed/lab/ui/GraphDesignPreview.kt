@@ -33,6 +33,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -140,6 +142,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         return@application
     }
     val dark=System.getenv("BREED_GRAPH_THEME")=="dark"
+    val labelVariant=remember { captionVariant(System.getenv("BREED_LABEL_VARIANT")) }
+    var captionPointer by remember { mutableStateOf<Offset?>(null) }
     val palette=if(dark) darkPalette else lightPalette
     val card=palette.card
     val positionFlow = remember { graphPositionFlow() }
@@ -787,6 +791,17 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .then(proof?.measured("viewport") ?: Modifier)
                     .border(1.dp,card.border,RoundedCornerShape(12.dp)).clipToBounds().onSizeChanged { viewport=it }
+                    .pointerInput(Unit) {
+                        try {
+                            awaitPointerEventScope {
+                                while(true) {
+                                    val event=awaitPointerEvent(PointerEventPass.Initial)
+                                    captionPointer=if(event.type==PointerEventType.Exit) null
+                                        else event.changes.firstOrNull()?.position
+                                }
+                            }
+                        } finally { captionPointer=null }
+                    }
                     .pointerInput(gestureEpoch,reloadState.pending,layoutReady,closing,graphPositions.pendingGroupCreation!=null,assignmentBusy) {
                         if(graphEditingAllowed(reloadState) && layoutReady && !closing && graphPositions.pendingGroupCreation==null && !assignmentBusy) detectGraphGestures(
                             { point, secondary -> startGesture(point,secondary) }, { moveGesture(it) }, { commitGesture() },
@@ -845,7 +860,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         if(connectionEnabled) ConnectionOverlay(connections,scene,connectionScope,connectionAvailable,
                             ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,if(dark) Color(0xFFFF86DD) else Color(0xFF94006F),
                             tolerance=7f/(density*zoom), names=nodeLabels.mapKeys { "node:${it.key}" }+
-                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface,captions=draftCaptions)
+                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface,captions=draftCaptions,
+                            captionVariant=labelVariant,hoveredCaption=hoveredDraftCaption(scene,connections.drafts,captionPointer?.let(::worldPoint)))
                         for(edge in preview.edges) {
                             val label=routes.getValue(edge.id).label-boardOrigin
                             DraftText(edge.label,card.secondary,11,modifier=Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}").offset(label.x.dp-28.dp,label.y.dp-9.dp)

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -19,6 +20,20 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.*
 
 internal enum class ConnectionCue { OUTLINE, MARKER }
+
+/** Local comparison only; the host owns environment selection. */
+internal enum class CaptionVariant { A, B }
+internal data class CaptionContour(val stroke: Float, val tintAlpha: Float, val fillAlpha: Float = 1f)
+internal fun captionContour(variant: CaptionVariant, hovered: Boolean) = CaptionContour(
+    stroke=if(hovered) 1.8f else 1f,
+    tintAlpha=if(variant==CaptionVariant.B) .08f else 0f,
+)
+
+/** Use the existing winning hit and draft identity; never invent another picking model. */
+internal fun hoveredDraftCaption(scene: GraphHitScene, drafts: List<ConnectionDraft>, point: LayoutPoint?): String? {
+    val hit=point?.let { graphHitsAt(scene,it,0f).firstOrNull() } as? GraphHit.Label ?: return null
+    return hit.id.takeIf { id -> drafts.any { "connection:${it.id}"==id && it.caption is ConnectionCaption.Text } }
+}
 
 /** Gallery rule for a member inside its group: use the largest exposed side gap.
  * Ties prefer right, bottom, left, top. Reversing the ordered pair uses the other
@@ -131,7 +146,8 @@ internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene,
     available: Boolean, cue: ConnectionCue, pan: Offset, density: Float, zoom: Float, ink: Color,
     tolerance: Float = 7f/(density*zoom), names: Map<String,String> = emptyMap(),
     presentationZoom: Float = zoom, labelSurface: Color = Color.White,
-    captions: Map<String,DraftCaptionGeometry> = emptyMap()) {
+    captions: Map<String,DraftCaptionGeometry> = emptyMap(),
+    captionVariant: CaptionVariant = CaptionVariant.A, hoveredCaption: String? = null) {
     val measurer=rememberTextMeasurer()
     val cueScale=1f/presentationZoom
     val gesture=session.gesture
@@ -166,7 +182,16 @@ internal fun ConnectionOverlay(session: ConnectionSession, scene: GraphHitScene,
                 val caption=draft.caption as? ConnectionCaption.Text ?: return@let
                 val top=screen(LayoutPoint(label.x,label.y))
                 val text=measurer.measure(caption.value,TextStyle(color=ink,fontSize=(12f*cueScale).sp))
-                drawRect(labelSurface.copy(alpha=1f),top,Size(label.width*density*zoom,label.height*density*zoom))
+                val contour=captionContour(captionVariant,hoveredCaption=="connection:${draft.id}")
+                val size=Size(label.width*density*zoom,label.height*density*zoom)
+                // Keep the full rectangular opaque mask and all hit bounds unchanged.
+                drawRect(labelSurface.copy(alpha=contour.fillAlpha),top,size)
+                val inset=length(contour.stroke)/2
+                val contourTop=top+Offset(inset,inset)
+                val contourSize=Size((size.width-2*inset).coerceAtLeast(0f),(size.height-2*inset).coerceAtLeast(0f))
+                val radius=CornerRadius(length(3f),length(3f))
+                if(contour.tintAlpha>0f) drawRoundRect(ink.copy(alpha=contour.tintAlpha),contourTop,contourSize,radius)
+                drawRoundRect(ink,contourTop,contourSize,radius,style=Stroke(length(contour.stroke)))
                 drawText(text,topLeft=top+Offset(length(3f),length(2f)))
             }
             geometry.anchor?.let { anchor ->
