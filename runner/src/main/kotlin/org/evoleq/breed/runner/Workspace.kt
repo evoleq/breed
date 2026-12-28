@@ -258,9 +258,10 @@ fun managedWorktree(
             workspaces.acquireFinished(key, target, finished)
         } catch (e: IllegalStateException) { changed(e) } catch (e: IllegalArgumentException) { changed(e) }
     }
-    val hasEvidence = report.command is Command.Handover || report.command is Command.Review
-    // Selections of any other command prove nothing. They must not turn a valid question into a rejection.
-    if (report.codeSelections.isEmpty()) report else if (!hasEvidence) report.copy(codeSelections = emptyList()) else {
+    if (report.codeSelections.isEmpty()) report
+    // Superfluous selections must not turn a valid question into a rejection.
+    else if (report.command is Command.Ask) report.copy(codeSelections = emptyList())
+    else {
         try {
             val selections = report.codeSelections.flatMap(CodeSelection::excerpts)
             require(selections.size <= 10) { "Too many code selections, at most 10 excerpts including split ranges" }

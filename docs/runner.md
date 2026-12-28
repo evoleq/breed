@@ -300,7 +300,10 @@ Breed does not judge whether the commit contains finished work. If work is missi
 anyway. The review can then request changes, and a normal implementation turn follows. The handover
 and the review each use one turn of the turn limit. A mission that reaches the limit stops for good.
 
-This also applies if Breed rejected another implementation reply, for example a new proposal.
+A question is accepted even with superfluous source selections. After the answer, the implementation
+continues normally. In a repeated handover, a question is rejected like any other reply.
+
+The owner can also only ask for a handover if Breed rejected another implementation reply, for example a new proposal.
 Breed cannot tell whether that turn already did some work.
 
 A repetition can fail as well. After a rejected reply, a crash or a timeout, use `repeat-handover`
