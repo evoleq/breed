@@ -49,7 +49,7 @@ class CopilotEnvironment(
             ?: throw ProcessFailed(detail = "Copilot requires COPILOT_GITHUB_TOKEN; saved sign-in is not supported")
         val home = Files.createTempDirectory("breed-copilot-").toRealPath()
         try {
-            val write = !readOnly && task.participant.role == Role.IMPLEMENTOR && task.phase == Phase.IMPLEMENT
+            val write = !readOnly && task.mayWrite
             Files.writeString(home.resolve("settings.json"), settings(write, home).toString())
             val argv = listOf(executable.toString(), "--model", model, "--no-auto-update", "--no-ask-user",
                 "--disable-builtin-mcps", "--no-custom-instructions", "--disallow-temp-dir", "--sandbox",

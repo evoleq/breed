@@ -42,7 +42,7 @@ class CodexEnvironment(
             val directory = scratch.parent
             val schema = directory.resolve("schema.json")
             Files.writeString(schema, replySchema)
-            val write = !readOnly && task.participant.role == Role.IMPLEMENTOR && task.phase == Phase.IMPLEMENT
+            val write = !readOnly && task.mayWrite
             withCodexSandbox(write, protectedPaths, scratch) { options ->
                 val argv = listOf(executable.toString(), "--ask-for-approval", "never", "exec",
                     "--json", "--ephemeral", "--ignore-user-config", "--color", "never", "--model", model) +

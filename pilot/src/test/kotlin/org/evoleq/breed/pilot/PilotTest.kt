@@ -381,6 +381,71 @@ fun main() {
         check("select at most 40 lines" in notKept && "could not be kept" in notKept) { notKept }
         println("PASS a finished reply with invalid evidence stays readable but is not accepted")
 
+        run {
+            git("branch", "feature/repeat")
+            val repeatConfig = directory.resolve("repeat.properties")
+            Files.writeString(repeatConfig, Files.readString(config)
+                .replace("mission=pilot-fixture", "mission=pilot-fixture-repeat")
+                .replace("runtimeDirectory=state", "runtimeDirectory=repeat-state"))
+            val aspects = CodeAspect.entries.joinToString(",") {
+                """{"path":"example.txt","firstLine":1,"lastLine":1,"aspect":"$it","note":"Example"}""" }
+            val handover = directory.resolve("handover-fixture")
+            Files.writeString(handover, """
+                #!/bin/sh
+                set -eu
+                /bin/cat > "${'$'}{0%/*}/handover-prompt"
+                printf '%s\n' "${'$'}@" > "${'$'}{0%/*}/handover-arguments"
+                /bin/cat <<'JSON'
+                {"type":"result","subtype":"success","is_error":false,"session_id":"repeat","structured_output":{"command":"HANDOVER","commit":"$commit","references":["test:sample"],"messages":[],"codeSelections":[$aspects]},"modelUsage":{"claude-model":{"inputTokens":1,"outputTokens":5,"cacheReadInputTokens":0,"cacheCreationInputTokens":9}}}
+                JSON
+            """.trimIndent())
+            check(handover.toFile().setExecutable(true))
+            Files.writeString(mixedExecution, Files.readString(executionFile).replace("feature/pilot", "feature/repeat") + "\n" + """
+                implementorProvider=claude
+                implementorModel=claude-model
+                claudeExecutable=../handover-fixture
+            """.trimIndent())
+            fun repeat(vararg command: String) = buildString {
+                pilot(listOf(repeatConfig.toString(), *command),
+                    mapOf("BREED_PILOT_EXECUTION_CONFIG" to "runner/mixed.properties"), { appendLine(it) })
+            }
+            val loaded = PilotConfiguration.load(repeatConfig)
+            val genesis = loaded.initialCooperation()
+            fun participant(role: Role) = genesis.participants.getValue(role)
+            // The first handover has no source evidence, which the contract requires.
+            val prepared = Runner(FileMissionStore(loaded.runtimeDirectory, genesis), Herd(
+                RunnerSpec("review", participant(Role.REVIEWER), Environment { Command.Propose("Plan") }),
+                RunnerSpec("implement", participant(Role.IMPLEMENTOR), Environment { task -> when (task.phase) {
+                    Phase.IMPLEMENTOR_PLAN -> Command.Propose("Plan")
+                    Phase.IMPLEMENTOR_DIALOGUE -> Command.Agree(task.proposal!!.id)
+                    else -> Command.Handover(Evidence(commit, listOf("test:sample")))
+                } })))
+            prepared.untilGate(); repeat("approve", "repeat-initial", prepared.status().state.reviewerPlan!!.id)
+            prepared.untilGate(); repeat("approve", "repeat-plan", prepared.status().state.proposal!!.id)
+            val dispatch = (prepared.untilGate() as Tick.Blocked).claim!!.id
+            check("only ask for a handover of the exact commit" in repeat("status"))
+            check(runCatching { repeat("release-for-retry", dispatch) }.isFailure)
+            val before = prepared.status()
+            fun refused(reason: String, commit: String) {
+                val failure = runCatching { repeat("repeat-handover", dispatch, commit) }.exceptionOrNull()
+                check(reason in failure?.message.orEmpty()) { "Expected '$reason', got $failure" }
+                check(prepared.status() == before && !Files.exists(directory.resolve("handover-prompt")))
+            }
+            val worktree = directory.resolve("workspaces/sample/pilot-fixture-repeat/implementor")
+            check(runCatching { repeat("repeat-handover", "nonsense", commit) }.isFailure && !Files.exists(worktree))
+            refused("not at ${"b".repeat(40)}", "b".repeat(40))
+            val leftover = directory.resolve("workspaces/sample/pilot-fixture-repeat/implementor/leftover.txt")
+            Files.writeString(leftover, "not committed")
+            refused("uncommitted changes", commit)
+            Files.delete(leftover)
+            val result = repeat("repeat-handover", dispatch, commit)
+            check(prepared.status().state.phase == Phase.VERIFICATION && prepared.status().claim == null) { result }
+            check(prepared.status().state.handover!!.commit == commit)
+            check("only repeats the handover of the finished commit $commit" in Files.readString(directory.resolve("handover-prompt")))
+            check("--allowedTools" !in Files.readAllLines(directory.resolve("handover-arguments")))
+            println("PASS the owner can have a rejected handover repeated for the exact commit")
+        }
+
         val copilot = directory.resolve("copilot-fixture")
         Files.writeString(copilot, """
             #!/bin/sh

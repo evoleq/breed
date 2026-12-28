@@ -84,6 +84,9 @@ internal fun workspaceManagement() {
             fun rejected(vararg selections: CodeSelection) =
                 runCatching { review(*selections) }.exceptionOrNull() as EvidenceRejected
 
+            fun rejectedPlan() =
+                runCatching { review(range(1, 1), command = Command.Propose("Plan")) }.exceptionOrNull() as EvidenceRejected
+
             // The observed case: 43 lines instead of at most 40.
             val split = excerpts(range(81, 123))
             check(split.map { it.selection.firstLine to it.selection.lastLine } == listOf(81 to 120, 121 to 123))
@@ -108,6 +111,73 @@ internal fun workspaceManagement() {
             check(excerpts(*nine, range(1, 40)).size == 10)
             check("including split ranges" in rejected(*nine, range(1, 41)).message.orEmpty())
             println("PASS a range slightly too long is split visibly, other invalid evidence is still rejected")
+
+            // A repeated handover needs exactly the finished commit and nothing else in the worktree.
+            val branch = Checkout.Branch("feature/ticket")
+            val file = a.git.path.resolve("example.txt")
+            var started = 0
+            fun repeat(commit: String, during: () -> Unit = {}) = runCatching {
+                managedWorktree("demo", workspaces, { branch }) { reporting { started++; during()
+                    AgentOutput(Command.Handover(evidence), usage = usage) } }.report(checkNotNull(state.task()).copy(
+                    phase = Phase.IMPLEMENT, participant = Participant("implementor", Role.IMPLEMENTOR), repeatHandoverOf = commit))
+            }
+            fun refused(reason: String, result: Result<AgentOutput>) = (result.exceptionOrNull() as ProcessFailed).also {
+                check(it !is EvidenceRejected && reason in it.message.orEmpty()) { "Expected '$reason', got ${it.message}" }
+            }
+            refused("uncommitted changes", repeat(candidate))
+            check(Files.readString(file) == "uncommitted") { "Leftover changes must stay" }
+            git("-C", a.git.path.toString(), "checkout", "--", "example.txt")
+            Files.writeString(a.git.path.resolve("new.txt"), "untracked")
+            refused("uncommitted changes", repeat(candidate))
+            Files.delete(a.git.path.resolve("new.txt"))
+            refused("not at $next", repeat(next))
+            check(started == 0)
+            check(repeat(candidate).getOrThrow().command == Command.Handover(evidence) && started == 1)
+            val changed = refused("changed during a read-only turn", repeat(candidate) { Files.writeString(file, "changed") })
+            check(changed.usage == usage && Files.readString(file) == "changed")
+            val moved = temp.resolve("moved")
+            val gone = refused("changed during a read-only turn", run {
+                git("-C", a.git.path.toString(), "checkout", "--", "example.txt")
+                repeat(candidate) { Files.move(a.git.path, moved); Files.createSymbolicLink(a.git.path, moved) }
+            })
+            check(gone.usage == usage)
+            Files.delete(a.git.path); Files.move(moved, a.git.path)
+            val removed = refused("worktree is missing", repeat(candidate) { git("worktree", "remove", a.git.path.toString()) })
+            check(removed.usage == usage && !Files.exists(a.git.path))
+            workspaces.provision(implementor, branch)
+            println("PASS a repeated handover needs the finished commit in an unchanged worktree")
+
+            // Superfluous selections do not reject a question, but a repeated handover still accepts no question.
+            val question = AgentOutput(Command.Ask("Which rule?"), usage = usage, codeSelections = listOf(range(1, 200)))
+            val replies = ArrayDeque(listOf(question, AgentOutput(Command.Handover(evidence), codeSelections = listOf(range(1, 200))),
+                question, AgentOutput(Command.Handover(evidence), codeSelections = listOf(range(1, 40)))))
+            val writes = mutableListOf<Boolean>()
+            val mission = Runner(FileMissionStore(temp.resolve("question-journal"), state), Herd(
+                RunnerSpec("review", reviewerParticipant, Environment { Command.Propose("Plan") }),
+                RunnerSpec("implement", Participant("implementor", Role.IMPLEMENTOR),
+                    managedWorktree("demo", workspaces, { branch }) { reporting { task -> when (task.phase) {
+                        Phase.IMPLEMENTOR_PLAN -> AgentOutput(Command.Propose("Plan"))
+                        Phase.IMPLEMENTOR_DIALOGUE -> AgentOutput(Command.Agree(task.proposal!!.id))
+                        else -> { writes += task.mayWrite
+                            check(task.answers.map { it.text } == if (writes.size == 1) emptyList() else listOf("Rule A"))
+                            replies.removeFirst() }
+                    } } })))
+            fun decide(command: Command) = mission.status().state.let {
+                check(mission.human(Event(it.mission, "human-${it.revision}", it.revision, owner, command)) is Transition.Applied) }
+            mission.untilGate(); decide(Command.Approve(mission.status().state.reviewerPlan!!.id))
+            mission.untilGate(); decide(Command.Approve(mission.status().state.proposal!!.id))
+            check((mission.untilGate() as Tick.Gate).state.question?.text == "Which rule?" && mission.status().claim == null)
+            check(mission.status().usage.last().let { it.outcome == DispatchOutcome.APPLIED && it.report == usage })
+            decide(Command.Resolve("Rule A"))
+            val rejectedHandover = (mission.next() as Tick.Blocked).claim!!.id
+            val refusedQuestion = mission.repeatHandover(owner, rejectedHandover, candidate)
+            check("Only a handover of commit $candidate" in refusedQuestion.next.text)
+            check(mission.status().state.phase == Phase.IMPLEMENT && mission.status().usage.last().outcome == DispatchOutcome.REJECTED)
+            mission.repeatHandover(owner, mission.status().claim!!.id, candidate)
+            check(mission.status().state.phase == Phase.REVIEW && writes == listOf(true, true, false, false))
+            // Other replies still need valid evidence or none at all.
+            check("require a handover or review" in rejectedPlan().message.orEmpty())
+            println("PASS a question with superfluous selections is accepted, but not in a repeated handover")
         }
         check(runCatching { workspaces.provision(implementor, Checkout.Detached(commit)) }.isFailure)
         check(runCatching { workspaces.provision(WorkspaceKey("demo", "T-2", "implementor"),

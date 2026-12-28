@@ -134,8 +134,12 @@ fun Snapshot.nextNotice(result: Tick? = null): Notice {
         claim != null && usage.lastOrNull { it.dispatchId == claim.id }?.outcome == DispatchOutcome.REJECTED ->
             Notice(OutputKind.BLOCKED, claim.participant.role, Role.HUMAN,
                 "Command rejected in ${s.phase}. Inspect before recovery. " +
-                    if (s.phase.mayHaveEffects) "This turn cannot be released for retry."
+                    if (s.phase.mayHaveEffects) "This turn cannot be released for retry. The owner can only ask for a handover of the exact commit."
                     else "The owner can release this dispatch for one new turn.", claim.id, requiresResponse = true)
+        claim != null && handoverRejected && usage.lastOrNull { it.dispatchId == claim.id }?.outcome == DispatchOutcome.UNCERTAIN ->
+            Notice(OutputKind.BLOCKED, claim.participant.role, Role.HUMAN,
+                "The repeated handover has an uncertain outcome. After establishing that execution has ended, " +
+                    "the owner can only ask for a handover of the exact commit.", claim.id, requiresResponse = true)
         claim != null -> Notice(OutputKind.PENDING, claim.participant.role, null,
             "Execution claimed; await completion or reconcile an uncertain outcome. Do not retry blindly.", claim.id)
         blockingFeedback.isNotEmpty() ->
