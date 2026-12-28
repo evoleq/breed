@@ -32,6 +32,9 @@ OUTCOME: NO_BLOCKING_FINDINGS, CHANGES_REQUESTED or INCOMPLETE. ORDER: 8 to 64 o
 /** Includes the TLS handshake. Five seconds were too short on a host with very little CPU time. */
 private val connectTimeout = Duration.ofSeconds(15)
 
+/** The server answers these with the target of the stored order. An older server answers with nothing. */
+private val targetCommands = setOf("send", "follow-up")
+
 /** One request per call and no polling. Received text goes to standard output and nowhere else. */
 internal class HandoverClient(identity: BridgeIdentity, private val server: URI, private val clock: Clock) {
     private val http = HttpClient.newBuilder().sslContext(identity.tls)
@@ -63,7 +66,10 @@ internal class HandoverClient(identity: BridgeIdentity, private val server: URI,
             errors.println("No confirmed answer from the server. Repeating the same command is safe.")
             return 4
         }
-        return show(response, output, errors)
+        val status = show(response, output, errors)
+        if (response.statusCode() == 200 && response.body().isEmpty() && arguments.first() in targetCommands)
+            errors.println("Accepted, but the server did not say where the order went. Ask the reviewer to check with inbox.")
+        return status
     }
 
     private fun request(arguments: List<String>, input: InputStream): HttpRequest.Builder? = when {

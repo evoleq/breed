@@ -170,7 +170,8 @@ internal data class Mailbox(val handovers: List<Handover> = emptyList()) {
 
     fun without(expiredAt: Instant): Mailbox = Mailbox(handovers.filter { it.order.expiresAt > expiredAt })
 
-    private fun sent(sender: ClientId, id: OrderId) = handovers.find { it.sender == sender && it.order.id == id }
+    /** An order identifier belongs to its sender, so `sender` must come from verified credentials. */
+    fun sent(sender: ClientId, id: OrderId) = handovers.find { it.sender == sender && it.order.id == id }
 }
 
 internal data class OpenOrder(val reference: Reference, val order: ReviewOrder)

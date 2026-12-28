@@ -82,11 +82,13 @@ private class HandoverHttp(
             when {
                 requestMethod == "POST" && path == "/v1/orders" -> {
                     val order = readOrder(readBody())
-                    acknowledge(store.change { box, now -> box.submit(identity.roster, participant, order, newReference(), now) })
+                    val result = store.change { box, now -> box.submit(identity.roster, participant, order, newReference(), now) }
+                    acknowledgeOrder(result, participant, order.id)
                 }
                 requestMethod == "POST" && path == "/v1/follow-ups" -> {
                     val next = readFollowUp(readBody())
-                    acknowledge(store.change { box, now -> box.followUp(identity.roster, participant, next, newReference(), now) })
+                    val result = store.change { box, now -> box.followUp(identity.roster, participant, next, newReference(), now) }
+                    acknowledgeOrder(result, participant, next.id)
                 }
                 requestMethod == "GET" && path == "/v1/orders" ->
                     publish(openOrders(participant)) { orders -> orders.joinToString("") { it.summary() }.toByteArray() }
@@ -132,6 +134,13 @@ private class HandoverHttp(
 
     private fun HttpExchange.acknowledge(result: HandoverResult<Mailbox>) = publish(result) { ByteArray(0) }
 
+    /** Names the target of the stored order, not of the request, so that the sender can notice a mistake. */
+    private fun HttpExchange.acknowledgeOrder(result: HandoverResult<Mailbox>, participant: ClientId, id: OrderId) =
+        publish(result) { box ->
+            // The order is already stored, so a missing one is a defect here and not an invalid message.
+            checkNotNull(box.sent(participant, id)) { "An accepted order must be in the mailbox" }.order.target().toByteArray()
+        }
+
     private fun HttpExchange.publishStatus(result: HandoverResult<HandoverStatus>) {
         if (result is HandoverResult.Accepted) {
             responseHeaders.set("Superseded", result.value.superseded.toString())
@@ -161,6 +170,9 @@ private fun newReference() = Reference(HexFormat.of().formatHex(ByteArray(16).al
 
 private fun OpenOrder.summary() =
     "${reference.value} ${order.pullRequest.repository}#${order.pullRequest.number} ${order.commit.value}\n"
+
+private fun ReviewOrder.target() =
+    "${pullRequest.repository}#${pullRequest.number} ${reviewer.value} ${commit.value}\n"
 
 private fun <T> HandoverResult<List<T>>.single(matches: (T) -> Boolean): HandoverResult<T> = when (this) {
     is HandoverResult.Rejected -> this

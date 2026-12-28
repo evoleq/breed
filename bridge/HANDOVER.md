@@ -28,6 +28,30 @@ and `follow-up` set the expiry by the UTC date, so repeat them on the same day.
 If a repeated `follow-up` is refused with `UNKNOWN_ORDER`, the previous order may have
 expired after the first attempt was accepted. Check with `result` and the new order first.
 
+## Check where the order went
+
+After the server stored an order, `send` and `follow-up` print its repository, pull
+request, reviewer and full commit:
+
+```text
+example/project#7 claude <full commit>
+```
+
+Compare this line with the pull request you meant. It comes from the stored order, so
+it also reveals a `follow-up` that named the wrong previous order. It appears after the
+order was stored and prevents nothing. A repeated command prints the same line, even if
+a newer order has replaced this one. A refused command prints no target.
+
+To correct a wrong `follow-up`:
+
+1. Send another `follow-up` with a **new order identifier** and the right previous order.
+   The same identifier would be refused with `CONFLICTING_REPEAT`.
+2. The wrong `follow-up` has replaced the open order of the other pull request. If that
+   review is still needed, send a new `follow-up` for it with its own commit.
+
+An older server accepts an order without naming the target. The client then says so on
+standard error and ends with exit code 0. Ask the reviewer to check with `inbox`.
+
 ## Where decisions are made
 
 - [Handover](src/main/kotlin/org/evoleq/breed/bridge/Handover.kt) holds all rules without I/O.
@@ -72,6 +96,6 @@ independent security review and an owner decision.
 `gradle :bridge:check` runs the rules and real mutual TLS on loopback.
 `bash scripts/test-handover-containers.sh` runs one handover between three
 containers. The two participants share neither network nor directory. It covers a
-server restart, a wrong role, stalled connections and a removed participant.
-No agent or model takes part. Separate hosts, real identities, operation behind
-an ingress and load beyond 40 stalled connections remain untested.
+server restart, the printed targets, a wrong role, stalled connections and a removed
+participant. No agent or model takes part. Separate hosts, real identities, operation
+behind an ingress and load beyond 40 stalled connections remain untested.

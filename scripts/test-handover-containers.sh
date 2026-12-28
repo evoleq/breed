@@ -70,6 +70,7 @@ start_server() {
 commit=$(printf 'a%.0s' {1..40})
 start_server
 expect 0 'copilot sends an order' copilot send order-0001 claude example/project 7 "$commit" <<<'Bitte prüfen. Nur lesen.'
+[[ $output == "example/project#7 claude $commit" ]]
 expect 3 'copilot sees that the report is missing' copilot result order-0001 </dev/null
 start_server
 expect 0 'claude finds the order after a server restart' claude inbox </dev/null
@@ -84,6 +85,10 @@ expect 0 'copilot receives the report' copilot result order-0001 </dev/null
 [[ $output == *'outcome: CHANGES_REQUESTED'*'Ein Befund.' ]]
 next=$(printf 'b%.0s' {1..40})
 expect 0 'copilot sends a follow-up' copilot follow-up order-0002 order-0001 "$next" <<<'Behoben.'
+[[ $output == "example/project#7 claude $next" ]]
+expect 1 'a changed repeat is refused without a target' copilot follow-up order-0002 order-0001 "$commit" <<<'Behoben.'
+refused CONFLICTING_REPEAT
+[[ -z $output ]]
 expect 0 'the follow-up keeps the pull request' claude inbox </dev/null
 [[ $output == *" example/project#7 $next" && $output != *$'\n'* ]]
 
