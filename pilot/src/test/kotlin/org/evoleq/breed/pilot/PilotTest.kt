@@ -423,7 +423,7 @@ fun main() {
             prepared.untilGate(); repeat("approve", "repeat-initial", prepared.status().state.reviewerPlan!!.id)
             prepared.untilGate(); repeat("approve", "repeat-plan", prepared.status().state.proposal!!.id)
             val dispatch = (prepared.untilGate() as Tick.Blocked).claim!!.id
-            check("ask for its handover again" in repeat("status"))
+            check("only ask for a handover of the exact commit" in repeat("status"))
             check(runCatching { repeat("release-for-retry", dispatch) }.isFailure)
             val before = prepared.status()
             fun refused(reason: String, commit: String) {
@@ -431,6 +431,8 @@ fun main() {
                 check(reason in failure?.message.orEmpty()) { "Expected '$reason', got $failure" }
                 check(prepared.status() == before && !Files.exists(directory.resolve("handover-prompt")))
             }
+            val worktree = directory.resolve("workspaces/sample/pilot-fixture-repeat/implementor")
+            check(runCatching { repeat("repeat-handover", "nonsense", commit) }.isFailure && !Files.exists(worktree))
             refused("not at ${"b".repeat(40)}", "b".repeat(40))
             val leftover = directory.resolve("workspaces/sample/pilot-fixture-repeat/implementor/leftover.txt")
             Files.writeString(leftover, "not committed")

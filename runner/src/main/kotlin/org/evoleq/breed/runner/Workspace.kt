@@ -250,10 +250,17 @@ fun managedWorktree(
         workspaces.acquireFinished(key, target, finished)
     } catch (e: IllegalStateException) { throw ProcessFailed(detail = "No agent was started. ${e.message.orEmpty()}") }
     val report = environment(workspace.git.path).report(task)
-    if (finished != null) try { workspaces.acquireFinished(key, target, finished) } catch (e: IllegalStateException) {
-        throw ProcessFailed(report.usage, "The workspace changed during a read-only turn. ${e.message.orEmpty()}")
+    if (finished != null) {
+        fun changed(e: Exception): Nothing =
+            throw ProcessFailed(report.usage, "The workspace changed during a read-only turn. ${e.message.orEmpty()}")
+        try {
+            check(Files.isDirectory(workspace.git.path, NOFOLLOW_LINKS)) { "The worktree is missing" }
+            workspaces.acquireFinished(key, target, finished)
+        } catch (e: IllegalStateException) { changed(e) } catch (e: IllegalArgumentException) { changed(e) }
     }
-    if (report.codeSelections.isEmpty()) report else {
+    val hasEvidence = report.command is Command.Handover || report.command is Command.Review
+    // Selections of any other command prove nothing. They must not turn a valid question into a rejection.
+    if (report.codeSelections.isEmpty()) report else if (!hasEvidence) report.copy(codeSelections = emptyList()) else {
         try {
             val selections = report.codeSelections.flatMap(CodeSelection::excerpts)
             require(selections.size <= 10) { "Too many code selections, at most 10 excerpts including split ranges" }

@@ -77,10 +77,10 @@ private fun Snapshot.repeatable(dispatchId: String): Replaced? {
 }
 
 /**
- * A handover was rejected since the mission entered this implementation phase. From then on only the
+ * An implementation reply was rejected since the mission entered this phase. From then on only the
  * handover may be repeated, also if a repetition itself fails.
  */
-private val Snapshot.handoverRejected: Boolean get() {
+internal val Snapshot.handoverRejected: Boolean get() {
     val entered = state.journal.lastOrNull {
         it.command !is Command.SubmitFeedback && it.command !is Command.AddressFeedback
     }?.let { it.revision + 1 } ?: 0
@@ -125,12 +125,14 @@ class Runner(private val store: MissionStore, private val herd: Herd,
     /**
      * Exactly one read-only turn that may only hand over [commit]. The implementation work never starts again.
      * The caller establishes that the earlier turn has ended and that [commit] is its finished work.
+     * [inspect] runs after the authorization is checked and before the turn is claimed. It may refuse by throwing.
      */
-    fun repeatHandover(operator: Participant, dispatchId: String, commit: String): RunOutput {
+    fun repeatHandover(operator: Participant, dispatchId: String, commit: String, inspect: () -> Unit = {}): RunOutput {
         val before = status()
         require(before.state.participants[Role.HUMAN] == operator) { "Only the owner may ask for a handover again" }
         require(before.repeatable(dispatchId) != null) { "No matching implementation turn with a repeatable handover" }
         require(commit.matches(Regex("[0-9a-f]{40}|[0-9a-f]{64}"))) { "The full commit ID is required" }
+        inspect()
         val result = next(expectedWait = null, repeat = Repeat(dispatchId, commit))
         return status().output(before.state.revision, result)
     }
@@ -215,10 +217,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             when {
                 snapshot.claim != claim -> Update(snapshot, Tick.Blocked("Claim changed", claim))
                 state.phase == Phase.HALTED -> Update(snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, report.usage), Tick.Revoked(state))
-                else -> when (val result = repeat?.commit?.takeIf { it != (report.command as? Command.Handover)?.evidence?.commit }
-                    ?.let { Transition.Rejected("Only a handover of commit $it is allowed in this turn") }
-                    ?: evolve(state, Event(state.mission, claim.id,
-                        state.revision, claim.participant, report.command, report.messages))) {
+                else -> when (val result = complete(state, claim, report, repeat)) {
                     is Transition.Applied -> Update(snapshot.copy(state = result.state, claim = null).recordUsage(claim, DispatchOutcome.APPLIED, report.usage), Tick.Advanced(result.state))
                     is Transition.Rejected -> {
                         rejection = result.reason
@@ -229,6 +228,13 @@ class Runner(private val store: MissionStore, private val herd: Herd,
             }
         }
         return rejection?.let { Tick.Blocked(keeping(claim, report, it, it), claim) } ?: tick
+    }
+
+    private fun complete(state: Cooperation, claim: Claim, report: AgentOutput, repeat: Repeat?): Transition {
+        val handedOver = (report.command as? Command.Handover)?.evidence?.commit
+        return if (repeat != null && handedOver != repeat.commit)
+            Transition.Rejected("Only a handover of commit ${repeat.commit} is allowed in this turn")
+        else evolve(state, Event(state.mission, claim.id, state.revision, claim.participant, report.command, report.messages))
     }
 
     /** The agent ended normally, so the outcome is known even if the turn changed the workspace. */

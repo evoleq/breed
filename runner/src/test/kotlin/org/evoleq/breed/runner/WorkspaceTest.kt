@@ -132,6 +132,18 @@ internal fun workspaceManagement() {
             check(repeat(candidate).getOrThrow().command == Command.Handover(evidence) && started == 1)
             val changed = refused("changed during a read-only turn", repeat(candidate) { Files.writeString(file, "changed") })
             check(changed.usage == usage && Files.readString(file) == "changed")
+            val moved = temp.resolve("moved")
+            val gone = refused("changed during a read-only turn", run {
+                git("-C", a.git.path.toString(), "checkout", "--", "example.txt")
+                repeat(candidate) { Files.move(a.git.path, moved); Files.createSymbolicLink(a.git.path, moved) }
+            })
+            check(gone.usage == usage)
+            Files.delete(a.git.path); Files.move(moved, a.git.path)
+            val removed = refused("worktree is missing", repeat(candidate) { git("worktree", "remove", a.git.path.toString()) })
+            check(removed.usage == usage && !Files.exists(a.git.path))
+            workspaces.provision(implementor, branch)
+            // Superfluous selections must not turn a question into a rejection.
+            check(review(range(1, 200), command = Command.Ask("Which rule?")) == AgentOutput(Command.Ask("Which rule?"), usage = usage))
             println("PASS a repeated handover needs the finished commit in an unchanged worktree")
         }
         check(runCatching { workspaces.provision(implementor, Checkout.Detached(commit)) }.isFailure)

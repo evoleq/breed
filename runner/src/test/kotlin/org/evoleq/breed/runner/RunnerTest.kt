@@ -211,6 +211,7 @@ private fun repeatedHandover() {
         reopen().repeat(first)
         val crashed = reopen().status().claim!!.id
         check(reopen().outcome() == DispatchOutcome.UNCERTAIN && !reopen().releaseForRetry(human, crashed))
+        check("can only ask for a handover" in reopen().output().next.text)
         check("No provider quota" in reopen().repeat(crashed).next.text)
         reopen().status().let { check(it.claim!!.id == crashed && it.quotaWait == null && it.usage.last().outcome == DispatchOutcome.UNCERTAIN) }
         check(reopen().resumeDueQuota() == null && reopen().next() is Tick.Pending && writes.size == 3)
@@ -223,6 +224,16 @@ private fun repeatedHandover() {
         check(reopen().releaseForRetry(human, reopen().blockedId()))
         reopen().repeat(reopen().blockedId())
         check(reopen().status().state.phase == Phase.REVIEW && writes == listOf(true, true, false))
+    }
+    // The lock ends with its implementation phase. A crash after the review requested changes can be released.
+    mission({ invalid() }, { Command.Handover(evidence) }, { error("crash") }) { reopen, writes ->
+        reopen().repeat(reopen().blockedId())
+        check(reopen().next() is Tick.Advanced && reopen().status().state.phase == Phase.IMPLEMENT)
+        check(reopen().releaseForRetry(human, reopen().blockedId()) && writes == listOf(true, false, true))
+    }
+    // Stopped by the owner during an implementation whose evidence is invalid.
+    mission({ dir -> Runner(FileMissionStore(dir, initial()), Herd()).decide(Command.Stop("Withdraw")); invalid() }) { reopen, _ ->
+        check(reopen().next() is Tick.Revoked && reopen().status().claim == null && reopen().outcome() == DispatchOutcome.REVOKED)
     }
     // Stopped by the owner during the repetition.
     mission({ invalid() }, { dir ->

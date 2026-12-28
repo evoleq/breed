@@ -149,15 +149,16 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         }
         "release-for-retry" -> {
             expect(1)
-            check(runner.releaseForRetry(owner, request[0])) { "No matching dispatch eligible for retry" }
+            check(runner.releaseForRetry(owner, request[0])) { "No matching dispatch eligible for retry. See status for the permitted action" }
             print(runner.output().render())
         }
         "repeat-handover" -> {
             expect(2)
-            // Check before the turn is claimed, so a wrong commit or leftover changes alter nothing.
-            workspaces.acquireFinished(WorkspaceKey(config.project, mission, implementor.id),
-                Checkout.Branch(config.value("implementationBranch")), request[1])
-            print(runner.repeatHandover(owner, request[0], request[1]).render())
+            print(runner.repeatHandover(owner, request[0], request[1]) {
+                // Before the turn is claimed, so a wrong commit or leftover changes alter nothing.
+                workspaces.acquireFinished(WorkspaceKey(config.project, mission, implementor.id),
+                    Checkout.Branch(config.value("implementationBranch")), request[1])
+            }.render())
         }
         "approve" -> {
             expect(if (authority == null) 2 else 5)

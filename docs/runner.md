@@ -56,7 +56,7 @@ To keep the pilot off the host system, use the [Claude container](bees-n-drones-
 
 Sign in once with `claude auth login` under the account that runs the pilot, or supply `CLAUDE_CODE_OAUTH_TOKEN`. The pilot does not forward `ANTHROPIC_API_KEY`, which would otherwise replace the subscription. Usage is recorded as partial, with one receipt per model and turn. Input counts include cached tokens. The CLI's list-price estimate is not recorded as credits.
 
-Claude Code has no documented quota query without a model turn. The pilot therefore cannot defer a Claude turn in advance. A turn that hits a usage limit stays `UNCERTAIN`. Inspect the worktree, then use `release-for-retry` after the limit resets.
+Claude Code has no documented quota query without a model turn. The pilot therefore cannot defer a Claude turn in advance. A turn that hits a usage limit stays `UNCERTAIN`. Inspect the worktree, then use `release-for-retry` after the limit resets. After a rejected handover, use `repeat-handover` instead.
 
 ## Claim and execution contract
 
@@ -146,7 +146,7 @@ changeReason=Small documentation change
 - `status` shows the choice and the limit of both roles, or why they are refused. `status`, `stop` and the other commands that start no agent keep working in that case.
 - A role without a limit is not restricted.
 - To exceed a limit once, the owner runs `run-once-above-limit ROLE REVISION PROVIDER:MODEL:EFFORT REASON`, for example `run-once-above-limit implementor 4 claude:opus:high "Difficult migration"`. It starts exactly one turn, only if that role is next at that revision. The model must be listed. No approval is stored, so the next `run` uses the configured choice again. The command is not available with signed decisions. Like the other operator commands it must be out of reach for agents.
-- `role-settings.log` in `runtimeDirectory` records time, role, mission revision, old and new choice and `changeReason` when a turn starts with a different choice than the role's previous turn. If the log cannot be written, no agent starts and the turn waits for `release-for-retry`. It shows what Breed requested. A provider or a wrapper around its CLI can still use something else.
+- `role-settings.log` in `runtimeDirectory` records time, role, mission revision, old and new choice and `changeReason` when a turn starts with a different choice than the role's previous turn. If the log cannot be written, no agent starts and the turn waits for `release-for-retry`, or for `repeat-handover` after a rejected handover. It shows what Breed requested. A provider or a wrapper around its CLI can still use something else.
 
 The host supplies the saved CLI authentication. The implementation branch must already exist and be available for a worktree.
 
@@ -290,17 +290,24 @@ done. The owner asks only for the handover:
 
 Breed first checks that the commit is the head of the implementation branch and that the
 worktree has no uncommitted or untracked files. Otherwise nothing starts and the mission stays
-unchanged. Ignored files do not count. Then exactly one turn runs without write access. Breed
-accepts only a handover of that commit and checks the worktree again afterwards. Verification,
+unchanged. Then exactly one turn runs without write access. Breed
+accepts only a handover of that commit and checks the worktree again afterwards. The check does not
+find ignored or hidden files, changes that were undone, or other branches and Git settings. The
+source shown for review is not affected, because Breed reads it from the commit. Verification,
 independent review and human approval follow as usual, so continue with `run`.
 
 Breed does not judge whether the commit contains finished work. If work is missing, hand it over
-anyway. The review can then request changes, and a normal implementation turn follows.
+anyway. The review can then request changes, and a normal implementation turn follows. The handover
+and the review each use one turn of the turn limit. A mission that reaches the limit stops for good.
+
+This also applies if Breed rejected another implementation reply, for example a new proposal.
+Breed cannot tell whether that turn already did some work.
 
 A repetition can fail as well. After a rejected reply, a crash or a timeout, use `repeat-handover`
-again with the new dispatch ID. Without provider quota, the earlier dispatch stays in place and
-can be repeated later. No scheduler continues it. Once a handover was rejected, `release-for-retry`
-refuses every further attempt in the same implementation phase.
+again with the new dispatch ID. If Codex reports missing quota, the earlier dispatch stays in place
+and can be repeated later. No scheduler continues it, and `status` does not show the time. Other
+providers end such a turn as `UNCERTAIN`. Once an implementation reply was
+rejected, `release-for-retry` refuses every further attempt in the same implementation phase.
 
 ### Read a rejected reply
 
