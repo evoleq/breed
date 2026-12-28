@@ -340,7 +340,11 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     var groupEditor by remember { mutableStateOf(false) }
     var groupName by remember { mutableStateOf("") }
     var awaitingGroupId by remember { mutableStateOf<String?>(null) }
+    var captionEditing by remember { mutableStateOf(false) }
+    var captionText by remember { mutableStateOf("") }
     fun dismissContext() {
+        captionEditing=false
+        captionText=""
         context=null
         assignmentChoices=false
         assignmentExpected=null
@@ -458,15 +462,26 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             val b=endpointBounds(draft.target,baseScene)
             if(a==null || b==null) null else "connection:${draft.id}" to draftConnectionRoute(a,b)
         }.toMap()
-        val draftLabelSize=textMeasurer.measure("◇ Entwurf",TextStyle(fontSize=(12f/zoom).sp)).size
         val draftLabels=linkedMapOf<String,GraphBounds>()
+        val draftCaptions=linkedMapOf<String,DraftCaptionGeometry>()
+        val draftLabelOwners=linkedMapOf<String,String>()
         draftRoutes.forEach { (id,route) ->
-            draftLabels[id]=draftConnectionLabel(route,draftLabelSize.width/density,draftLabelSize.height/density,
-                baseScene.labels.values.toList()+baseScene.nodes.values+draftLabels.values,zoom)
+            val draft=connections.drafts.first { "connection:${it.id}"==id }
+            val text=(draft.caption as? ConnectionCaption.Text)?.value.orEmpty()
+            val size=textMeasurer.measure(text,TextStyle(fontSize=(12f/zoom).sp)).size
+            val geometry=draftCaptionGeometry(draft.caption,route,size.width/density,size.height/density,
+                baseScene.labels.values.toList()+draftLabels.values,zoom)
+            draftCaptions[id]=geometry
+            geometry.label?.let { draftLabels[id]=it }
+            geometry.anchor?.let {
+                draftLabels["$id:anchor"]=it
+                draftLabelOwners["$id:anchor"]=id
+            }
         }
         val scene=baseScene.copy(
             edges=baseScene.edges+draftRoutes.mapValues { (_,route) -> listOf(route.first,route.second) },
             labels=draftLabels+baseScene.labels,
+            labelOwners=baseScene.labelOwners+draftLabelOwners,
         )
         SideEffect { proof?.connectionScene=scene }
         fun hit(point: Offset): GraphTarget {
@@ -607,6 +622,14 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             dismissContext()
             focusRequester.requestFocus()
             val target=hit(point)
+            val draft=(target as? GraphTarget.Edge)?.let { edge ->
+                connections.drafts.firstOrNull { "connection:${it.id}"==edge.id }
+            }
+            if(draft!=null) {
+                if(secondary && connectionEnabled && connectionAvailable)
+                    context=GraphContext(target,IntOffset(point.x.roundToInt(),point.y.roundToInt()))
+                return@click
+            }
             if(target is GraphTarget.Edge && target.id !in routes) return@click
             if(System.getenv("BREED_GRAPH_TRACE")=="1") println("Graph click secondary=$secondary target=$target")
             select(target)
@@ -624,6 +647,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         }
         LaunchedEffect(connectionAvailable,scene.nodes.keys,scene.groups.keys) {
+            if(!connectionAvailable && (context?.target as? GraphTarget.Edge)?.id?.let { it in draftRoutes }==true) dismissContext()
             connections.gesture?.let { gesture ->
                 if(!connectionAvailable || endpointBounds(gesture.source,scene)==null)
                     dispatchConnection(ConnectionAction.Cancel(gesture.id))
@@ -715,6 +739,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         if(connectionEnabled) {
                         DraftAction("Reset",card.text,card.surface,Modifier.then(proof?.measured("connection:reset") ?: Modifier),enabled=graphEditingAllowed(reloadState)) {
                             if(!graphEditingAllowed(reloadState)) return@DraftAction
+                            dismissContext()
                             dispatchConnection(ConnectionAction.Reset)
                             gestureEpoch++
                         }
@@ -820,7 +845,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                         if(connectionEnabled) ConnectionOverlay(connections,scene,connectionScope,connectionAvailable,
                             ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,if(dark) Color(0xFFFF86DD) else Color(0xFF94006F),
                             tolerance=7f/(density*zoom), names=nodeLabels.mapKeys { "node:${it.key}" }+
-                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface)
+                                groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface,captions=draftCaptions)
                         for(edge in preview.edges) {
                             val label=routes.getValue(edge.id).label-boardOrigin
                             DraftText(edge.label,card.secondary,11,modifier=Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}").offset(label.x.dp-28.dp,label.y.dp-9.dp)
@@ -1057,14 +1082,56 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         }
                                     }
                                     is GraphTarget.Edge -> {
-                                        val edge=preview.edges.first { it.id==target.id }
-                                        DraftText(edge.label,card.secondary,12,true,Modifier.padding(10.dp))
-                                        DraftText("${preview.nodes.first { it.id==edge.from }.title} → ${preview.nodes.first { it.id==edge.to }.title}",card.text,13,modifier=Modifier.padding(10.dp))
-                                        DraftAction("Verbindung einpassen",card.text,card.surface) {
-                                            val path=routes.getValue(target.id).points + listOf(positions.getValue(edge.from),positions.getValue(edge.to))
-                                            val x=path.minOf { it.x }-32f;val y=path.minOf { it.y }-32f
-                                            context=null
-                                            fitBounds(GraphBounds(x,y,path.maxOf { it.x }+212f-x,path.maxOf { it.y }+98f-y))
+                                        val draft=connections.drafts.firstOrNull { "connection:${it.id}"==target.id }
+                                        if(draft!=null) {
+                                            DraftText("◇ Entwurf",card.secondary,12,true,Modifier.padding(10.dp))
+                                            fun endpointName(endpoint: ConnectionEndpoint)=when(endpoint) {
+                                                is ConnectionEndpoint.Node -> nodeLabels[endpoint.id] ?: endpoint.id
+                                                is ConnectionEndpoint.Group -> groups.firstOrNull { it.id==endpoint.id }?.title ?: endpoint.id
+                                            }
+                                            DraftText("${endpointName(draft.source)} → ${endpointName(draft.target)}",card.text,13,
+                                                modifier=Modifier.padding(10.dp))
+                                            if(captionEditing) {
+                                                val captionFocus=remember { FocusRequester() }
+                                                BasicTextField(captionText,{ captionText=it },Modifier.fillMaxWidth()
+                                                    .padding(8.dp).focusRequester(captionFocus)
+                                                    .semantics { contentDescription="Verbindungslabel" }
+                                                    .border(1.dp,card.border,RoundedCornerShape(6.dp)).padding(8.dp),
+                                                    enabled=connectionAvailable,singleLine=true,
+                                                    textStyle=TextStyle(color=card.text,fontSize=14.sp))
+                                                LaunchedEffect(draft.id) { captionFocus.requestFocus() }
+                                                DraftAction("Speichern",card.text,card.surface,
+                                                    enabled=connectionAvailable && captionText.isNotBlank()) {
+                                                    if(connectionAvailable && captionText.isNotBlank()) {
+                                                        dispatchConnection(ConnectionAction.Caption(draft.id,
+                                                            ConnectionCaption.Text(captionText.trim()),true))
+                                                        dismissContext();focusRequester.requestFocus()
+                                                    }
+                                                }
+                                                DraftAction("Abbrechen",card.text,card.surface) {
+                                                    dismissContext();focusRequester.requestFocus()
+                                                }
+                                            } else {
+                                                DraftAction("Ohne Label",card.text,card.surface,enabled=connectionAvailable) {
+                                                    dispatchConnection(ConnectionAction.Caption(draft.id,ConnectionCaption.Hidden,connectionAvailable))
+                                                    dismissContext();focusRequester.requestFocus()
+                                                }
+                                                DraftAction(if(draft.caption is ConnectionCaption.Text) "Label bearbeiten" else "Label hinzufügen",
+                                                    card.text,card.surface,enabled=connectionAvailable) {
+                                                    captionText=(draft.caption as? ConnectionCaption.Text)?.value.orEmpty()
+                                                    captionEditing=true
+                                                }
+                                            }
+                                        } else {
+                                            val edge=preview.edges.first { it.id==target.id }
+                                            DraftText(edge.label,card.secondary,12,true,Modifier.padding(10.dp))
+                                            DraftText("${preview.nodes.first { it.id==edge.from }.title} → ${preview.nodes.first { it.id==edge.to }.title}",card.text,13,modifier=Modifier.padding(10.dp))
+                                            DraftAction("Verbindung einpassen",card.text,card.surface) {
+                                                val path=routes.getValue(target.id).points + listOf(positions.getValue(edge.from),positions.getValue(edge.to))
+                                                val x=path.minOf { it.x }-32f;val y=path.minOf { it.y }-32f
+                                                context=null
+                                                fitBounds(GraphBounds(x,y,path.maxOf { it.x }+212f-x,path.maxOf { it.y }+98f-y))
+                                            }
                                         }
                                     }
                                     GraphTarget.Area -> {

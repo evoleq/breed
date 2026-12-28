@@ -10,7 +10,13 @@ internal sealed interface ConnectionEndpoint {
     data class Node(override val scope: String, override val id: String) : ConnectionEndpoint
     data class Group(override val scope: String, override val id: String) : ConnectionEndpoint
 }
-internal data class ConnectionDraft(val id: String, val source: ConnectionEndpoint, val target: ConnectionEndpoint)
+internal sealed interface ConnectionCaption {
+    data object Anchor : ConnectionCaption
+    data object Hidden : ConnectionCaption
+    data class Text(val value: String) : ConnectionCaption
+}
+internal data class ConnectionDraft(val id: String, val source: ConnectionEndpoint, val target: ConnectionEndpoint,
+    val caption: ConnectionCaption = ConnectionCaption.Anchor)
 internal data class ConnectionGesture(val id: Long, val source: ConnectionEndpoint, val press: LayoutPoint, val current: LayoutPoint)
 internal data class ConnectionSession(val drafts: List<ConnectionDraft> = emptyList(), val gesture: ConnectionGesture? = null)
 internal fun connectionTarget(scope: String, hit: GraphHit?): ConnectionEndpoint? = when(hit) {
@@ -36,6 +42,7 @@ internal sealed interface ConnectionAction {
     data class Release(val id: Long, val draftId: String, val point: LayoutPoint,
         val scene: GraphHitScene, val scope: String, val available: Boolean, val tolerance: Float) : ConnectionAction
     data class Cancel(val id: Long) : ConnectionAction
+    data class Caption(val draftId: String, val caption: ConnectionCaption, val available: Boolean) : ConnectionAction
     data object Reset : ConnectionAction
 }
 /** One command-free ToolKit transition owns consume-and-append; stale callbacks are identities only. */
@@ -64,6 +71,13 @@ internal fun graphConnectionFlow() = Flow<ConnectionSession,ConnectionAction,Not
     }
     on<ConnectionAction.Cancel> { state, action ->
         Evolution<ConnectionSession,Nothing>(if(state.gesture?.id==action.id) state.copy(gesture=null) else state,emptyList())
+    }
+    on<ConnectionAction.Caption> { state, action ->
+        val valid=action.available && state.gesture==null &&
+            (action.caption !is ConnectionCaption.Text || action.caption.value.isNotBlank())
+        Evolution<ConnectionSession,Nothing>(if(valid) state.copy(drafts=state.drafts.map {
+            if(it.id==action.draftId) it.copy(caption=action.caption) else it
+        }) else state,emptyList())
     }
     on<ConnectionAction.Reset> { _, _ -> Evolution<ConnectionSession,Nothing>(ConnectionSession(),emptyList()) }
     otherwise(IdTransition())
