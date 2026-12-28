@@ -10,6 +10,7 @@ no ports. Ping is unchanged and runs as a separate service.
 2. The server gives the order a random reference. The reviewer lists open orders and reads one. Reading does not consume it.
 3. The reviewer sends a report for exactly that reference and commit.
 4. The implementor collects the report. The human still decides about approval and merge.
+5. After changes, a follow-up names the previous order and the new commit. The server keeps pull request and reviewer.
 
 ```sh
 send order-0001 claude example/project 7 <full commit> < assignment.txt
@@ -17,12 +18,13 @@ inbox
 show <reference>
 report <reference> <full commit> CHANGES_REQUESTED < findings.txt
 result order-0001
+follow-up order-0002 order-0001 <new commit> < changes.txt
 ```
 
 Each command sends one request and ends. Nothing polls, so no agent or model call
 starts by itself. Exit code 0 means success, 1 refused, 2 wrong usage, 3 no report
 yet and 4 no confirmed answer. Repeating an identical command is safe. `send`
-sets the expiry by the UTC date, so repeat it on the same day.
+and `follow-up` set the expiry by the UTC date, so repeat them on the same day.
 
 ## Where decisions are made
 
@@ -37,6 +39,7 @@ sets the expiry by the UTC date, so repeat it on the same day.
 | Visibility | Only the named reviewer sees an order, only its sender sees the report |
 | Commit | A report for another commit is refused |
 | Newer order | Replaces older ones for the same pull request and reviewer |
+| Follow-up | Needs an own, unexpired previous order. After it expires, use `send` |
 | Identity | An order identifier belongs to its sender. Reports name the reference, which is never reused, so a late report cannot reach a later order |
 | Limits | 7 days, 20 orders per sender, 8 KiB per assignment, 64 KiB per report |
 

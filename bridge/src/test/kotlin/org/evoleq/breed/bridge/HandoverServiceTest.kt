@@ -43,6 +43,23 @@ internal class HandoverServiceTest {
         }
     }
 
+    fun followUpKeepsThePullRequestAcrossARestart() = inDirectory { data ->
+        val next = "b".repeat(40)
+        fun followUp(port: Int, previous: String = id) =
+            call(port, implementor, "follow-up", "order-0002", previous, next, input = "Behoben.")
+        serving(data) { port ->
+            followUp(port).expect(1, "UNKNOWN_ORDER")
+            send(port).expect(0)
+            followUp(port).expect(0)
+            followUp(port).expect(0)
+            call(port, reviewer, "follow-up", "order-0003", id, next, input = "ok").expect(1, "WRONG_ROLE")
+        }
+        serving(data) { port ->
+            check(Regex("[0-9a-f]{32} example/project#7 $next\n").matches(call(port, reviewer, "inbox").output))
+            check("replaced by a newer one" in call(port, implementor, "result", id).expect(3).errors)
+        }
+    }
+
     fun certificateDecidesTheRole() = inDirectory { data ->
         serving(data) { port ->
             send(port).expect(0)
@@ -124,6 +141,10 @@ internal class HandoverServiceTest {
         ).forEach { invalid { readOrder(it.toByteArray()) } }
         invalid { readOrder(order.toByteArray() + byteArrayOf(-1)) }
         call(1, implementor, "report", "f".repeat(32), commit, "APPROVED", input = "ok").expect(2)
+        val next = "order: $id\nprevious: order-0000\ncommit: $commit\nexpires-at: 2026-01-01T00:00:00Z\n\nText"
+        check(readFollowUp(next.toByteArray()).toDocument().encode().contentEquals(next.toByteArray()))
+        invalid { readFollowUp(next.replace("\n\n", "\npull-request: 2\n\n").toByteArray()) }
+        call(1, implementor, "follow-up", id, "order-0000", "abc", input = "ok").expect(2)
         call(1, implementor, "merge", id).expect(2)
     }
 
@@ -164,7 +185,7 @@ internal class HandoverServiceTest {
     }
 
     val scenarios = listOf(
-        ::reviewCompletesAcrossARestart, ::certificateDecidesTheRole, ::removedParticipantIsBlockedAndOthersContinue,
+        ::reviewCompletesAcrossARestart, ::followUpKeepsThePullRequestAcrossARestart, ::certificateDecidesTheRole, ::removedParticipantIsBlockedAndOthersContinue,
         ::clientRefusesAnotherServer, ::stalledConnectionsDoNotBlockParticipants, ::damagedOrSharedMailboxStopsTheStart,
         ::failedSaveIsNeitherAcknowledgedNorVisible, ::participantFilesAreChecked, ::malformedMessagesAreRefused
     )

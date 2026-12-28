@@ -63,7 +63,7 @@ internal class HandoverServer(
     }
 }
 
-/** Translates four actions into the mailbox rules. It neither decides nor starts anything itself. */
+/** Translates each action into the mailbox rules. It neither decides nor starts anything itself. */
 private class HandoverHttp(
     private val identity: HandoverIdentity, private val store: MailboxStore, private val clock: Clock
 ) : HttpHandler {
@@ -83,6 +83,10 @@ private class HandoverHttp(
                 requestMethod == "POST" && path == "/v1/orders" -> {
                     val order = readOrder(readBody())
                     acknowledge(store.change { box, now -> box.submit(identity.roster, participant, order, newReference(), now) })
+                }
+                requestMethod == "POST" && path == "/v1/follow-ups" -> {
+                    val next = readFollowUp(readBody())
+                    acknowledge(store.change { box, now -> box.followUp(identity.roster, participant, next, newReference(), now) })
                 }
                 requestMethod == "GET" && path == "/v1/orders" ->
                     publish(openOrders(participant)) { orders -> orders.joinToString("") { it.summary() }.toByteArray() }

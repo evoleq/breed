@@ -21,7 +21,8 @@ import java.time.temporal.ChronoUnit
 import javax.net.ssl.SSLParameters
 
 private const val usage = """Usage:
-  send ORDER REVIEWER OWNER/REPOSITORY PULL_REQUEST COMMIT   assignment on standard input
+  send ORDER REVIEWER OWNER/REPOSITORY PULL_REQUEST COMMIT   first assignment on standard input
+  follow-up ORDER PREVIOUS_ORDER COMMIT                     next assignment for the same pull request and reviewer
   result ORDER                                              report, or exit code 3 while it is missing
   inbox                                                     reference, pull request and commit of open orders
   show REFERENCE                                            one open order
@@ -69,9 +70,11 @@ internal class HandoverClient(identity: BridgeIdentity, private val server: URI,
         arguments.firstOrNull() == "send" && arguments.size == 6 -> {
             val (id, reviewer, repository, number, commit) = arguments.drop(1)
             val pullRequest = PullRequest(repository, requireNotNull(number.toIntOrNull()) { "Invalid pull request number" })
-            // Midnight in three to four days, so that repeating the command on the same day sends the same order.
-            val expiresAt = clock.instant().truncatedTo(ChronoUnit.DAYS).plus(Duration.ofDays(4))
-            post("/v1/orders", ReviewOrder(OrderId(id), ClientId(reviewer), pullRequest, Commit(commit), input.text(), expiresAt).toDocument())
+            post("/v1/orders", ReviewOrder(OrderId(id), ClientId(reviewer), pullRequest, Commit(commit), input.text(), expiry()).toDocument())
+        }
+        arguments.firstOrNull() == "follow-up" && arguments.size == 4 -> {
+            val (id, previous, commit) = arguments.drop(1)
+            post("/v1/follow-ups", FollowUp(OrderId(id), OrderId(previous), Commit(commit), input.text(), expiry()).toDocument())
         }
         arguments.firstOrNull() == "report" && arguments.size == 4 -> {
             val (reference, commit, outcome) = arguments.drop(1)
@@ -83,6 +86,9 @@ internal class HandoverClient(identity: BridgeIdentity, private val server: URI,
         arguments.firstOrNull() == "result" && arguments.size == 2 -> get("/v1/reports/${OrderId(arguments[1]).value}")
         else -> null
     }
+
+    /** Midnight in three to four days, so that repeating a command on the same day sends the same order. */
+    private fun expiry() = clock.instant().truncatedTo(ChronoUnit.DAYS).plus(Duration.ofDays(4))
 
     private fun get(path: String) = HttpRequest.newBuilder(server.resolve(path)).GET()
     private fun post(path: String, document: Document) =

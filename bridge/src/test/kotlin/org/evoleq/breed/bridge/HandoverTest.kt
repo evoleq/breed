@@ -89,6 +89,37 @@ private fun newerOrderReplacesTheOlderOne() {
     check(done(otherPullRequest.openOrders(roster, reviewer, now)).size == 2)
 }
 
+private fun followUp(id: String = "order-0002", previous: String = "order-0001") =
+    FollowUp(OrderId(id), OrderId(previous), secondCommit, "Findings fixed.", now + Duration.ofDays(1))
+
+private fun Mailbox.followUp(participant: ClientId, next: FollowUp, now: Instant = org.evoleq.breed.bridge.now) =
+    followUp(roster, participant, next, reference(next.id.value), now)
+
+private fun followUpStaysWithThePullRequestAndReviewer() {
+    val next = done(withOrder().followUp(implementor, followUp()))
+    val expected = order("order-0002", secondCommit).copy(assignment = "Findings fixed.")
+    check(done(next.openOrders(roster, reviewer, now)) == listOf(OpenOrder(reference("order-0002"), expected)))
+    refused(next.report(roster, reviewer, report(), now), SUPERSEDED)
+    val third = done(next.followUp(implementor, followUp("order-0003", previous = "order-0002")))
+    check(done(third.openOrders(roster, reviewer, now)).single().order.pullRequest == order().pullRequest)
+}
+
+private fun followUpNeedsAnOwnUnexpiredOrder() {
+    val sent = withOrder()
+    refused(sent.followUp(implementor, followUp(previous = "order-0009")), UNKNOWN_ORDER)
+    refused(sent.followUp(secondImplementor, followUp()), UNKNOWN_ORDER)
+    refused(sent.followUp(implementor, followUp(), order().expiresAt), UNKNOWN_ORDER)
+    refused(sent.followUp(reviewer, followUp()), WRONG_ROLE)
+    refused(sent.followUp(stranger, followUp()), UNKNOWN_PARTICIPANT)
+}
+
+private fun repeatedFollowUpIsSafeButCannotChangeContent() {
+    val next = done(withOrder().followUp(implementor, followUp()))
+    check(done(next.followUp(implementor, followUp())) == next)
+    refused(next.followUp(implementor, followUp().copy(commit = firstCommit)), CONFLICTING_REPEAT)
+    refused(next.followUp(implementor, followUp(id = "order-0001")), CONFLICTING_REPEAT)
+}
+
 private fun replacedOrderDoesNotReturnWhenTheNewerOneExpires() {
     val brief = order("order-0002", secondCommit).copy(expiresAt = now + Duration.ofHours(1))
     val both = done(withOrder().submit(roster, implementor, brief, now))
@@ -172,6 +203,7 @@ private fun malformedContentCannotBeBuilt() {
     listOf("", " \n", "x".repeat(8193), "ä".repeat(4097), "\u001b[2J", "a\u0000", "a\u202eb", "a\r\nb")
         .forEach { invalid { order().copy(assignment = it) } }
     order().copy(assignment = "ä".repeat(4096))
+    invalid { followUp().copy(assignment = "x".repeat(8193)) }
     invalid { report(findings = "x".repeat(65537)) }
     report(findings = "x".repeat(65536))
 }
@@ -183,6 +215,9 @@ internal val handoverScenarios = listOf(
     ::othersNeitherSeeNorAnswerAHandover,
     ::reportMustNameTheOrderedCommit,
     ::newerOrderReplacesTheOlderOne,
+    ::followUpStaysWithThePullRequestAndReviewer,
+    ::followUpNeedsAnOwnUnexpiredOrder,
+    ::repeatedFollowUpIsSafeButCannotChangeContent,
     ::replacedOrderDoesNotReturnWhenTheNewerOneExpires,
     ::existingReportIsMarkedOnceANewCommitIsOrdered,
     ::repetitionIsSafeButCannotChangeContent,
