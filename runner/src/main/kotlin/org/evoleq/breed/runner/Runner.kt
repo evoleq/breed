@@ -68,7 +68,10 @@ private sealed interface Dispatch {
     data class Idle(val tick: Tick) : Dispatch
 }
 
-/** One mission, one persisted claim at a time. Multiple projects need no shared service. */
+/**
+ * One mission, one persisted claim at a time. Multiple projects need no shared service.
+ * Without [rejectedReplies], the text of a rejected reply is lost.
+ */
 class Runner(private val store: MissionStore, private val herd: Herd,
              private val clock: Clock = Clock.systemUTC(),
              private val rejectedReplies: RejectedReplies? = null) {

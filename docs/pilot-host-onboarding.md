@@ -145,8 +145,10 @@ pilot approve initial-plan TARGET
 pilot run-read-only
 ```
 
-`run-read-only` never starts an implementation. After approving the
-implementation plan on a host that passed the sandbox check, use `pilot run`.
+`run-read-only` never gives an agent write access. It can still start the
+implementor's turn after the plan is approved or a review requests changes, and
+that turn then cannot change anything. After approving the implementation plan
+on a host that passed the sandbox check, use `pilot run`.
 Verify the resulting commit outside the pilot.
 
 If a turn fails or hits the usage limit, its claim can stay open. Do not start

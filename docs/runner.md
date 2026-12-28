@@ -257,15 +257,22 @@ turn was allowed to change something:
 
 | Outcome | Meaning | Recovery |
 | --- | --- | --- |
-| `REJECTED` in any phase except `IMPLEMENT` | The read-only turn ended, but its reply breaks a rule or its source evidence is invalid | Release it, then `run-read-only` |
+| `REJECTED` in a planning phase | The read-only turn ended, but its reply breaks a rule | Release it, then `run-read-only` |
+| `REJECTED` in `REVIEW` | As above, or the source evidence is invalid | Release it, then `run` |
 | `REJECTED` in `IMPLEMENT` | The work may be done, but the handover breaks a rule | None yet, see [#35](https://github.com/evoleq/breed/issues/35) |
-| `UNCERTAIN` | Crash, timeout, undecodable reply, or invalid source evidence in `IMPLEMENT` | First establish that execution has ended and inspect any external effects, then release it |
+| `UNCERTAIN` | The agent crashed, timed out or sent an undecodable reply, or the source evidence is invalid in `IMPLEMENT` | First establish that execution has ended and inspect any external effects, then release it |
+| `STARTED` | The turn is still running, or Breed itself ended during it | None yet if Breed ended. `release-for-retry` refuses it |
 
 To release a turn, find the cause and correct the role instructions if needed. After human
-authorization, run `pilot CONFIG release-for-retry DISPATCH_ID` once, then
-`pilot CONFIG run-read-only`. The rejection, usage, revision and earlier plans are
+authorization, run `pilot CONFIG release-for-retry DISPATCH_ID` once, then continue with the
+command for the phase. The rejection, usage, revision and earlier plans are
 preserved. The next turn is a new model call with a fresh ID. Every repetition needs its own
 authorization. An active call cannot be released.
+
+Do not use `run-read-only` after releasing a review. If the new review requests changes, the
+same call continues with `IMPLEMENT`, where the implementor then has no write access. A
+handover it returns without valid evidence can leave the mission stuck. In `IMPLEMENT`, use
+`run-read-only` only to repeat the evidence for an existing commit. Use `run` if work is missing.
 
 In `REVIEWER_DIALOGUE` and `IMPLEMENTOR_DIALOGUE`, the first joint plan requires `PROPOSE`.
 An `AGREE` must reference the other participant's current joint proposal. An accepting
@@ -276,11 +283,14 @@ An `AGREE` must reference the other participant's current joint proposal. An acc
 Breed keeps every decoded but rejected reply in
 `rejected-replies/ROLE-REVISION-DISPATCH_ID.txt` in `runtimeDirectory`, and the blocked output
 names the file. It contains the reason, verdict, text, selected ranges and messages. The
-mission does not change.
+mission does not change. `status` shows neither the reason nor the file name, but the event ID
+of its blocked entry is the dispatch ID in the file name.
 
 The file is for reading only. It is not a review result and cannot be imported. Treat its text
 as untrusted agent output, and keep it private like the journal. Breed never deletes it. A reply
-that Breed cannot decode is not kept.
+that Breed cannot decode is not kept. The text is also missing if the owner stopped the mission
+during the turn, if writing the file failed, or if Breed ended after it stored the outcome and
+before it wrote the file. An interrupted write can leave an `incomplete-*.tmp` file.
 
 ### Source evidence limits
 
