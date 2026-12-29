@@ -62,17 +62,22 @@ internal sealed interface GraphPositionCommand {
 
 private fun LayoutPoint.finite() = x.isFinite() && y.isFinite()
 
+/** Single Install authority, also used by correlated storage recovery. Null means refused. */
+internal fun installGraphPositionLayout(state: GraphPositionState, action: GraphPositionAction.Install): GraphPositionState? {
+    if (state.groupTitleBusy()) return null
+    if (state.pendingAssignment != null || state.pendingGroupCreation != null || state.pendingDetaches.isNotEmpty()) return null
+    require(action.positions.values.all { it.finite() })
+    require(action.memberships.keys.all { it in action.positions })
+    require(action.groupBounds.values.all { it.finiteGeometry() })
+    require(action.groupTitles.all { (id,title) -> id.isNotBlank() && title.isNotBlank() && id in action.groupBounds })
+    return GraphPositionState(action.positions.toMap(), action.memberships.toMap(),
+        groupBounds=action.groupBounds.toMap(),groupTitles=action.groupTitles.toMap(), assignmentReady=true,
+        completedGroupTitleRequests=state.completedGroupTitleRequests)
+}
+
 private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Install> { state, action ->
-        if (state.groupTitleBusy()) return@on Evolve(state)
-        if (state.pendingAssignment != null || state.pendingGroupCreation != null || state.pendingDetaches.isNotEmpty()) return@on Evolve(state)
-        require(action.positions.values.all { it.finite() })
-        require(action.memberships.keys.all { it in action.positions })
-        require(action.groupBounds.values.all { it.finiteGeometry() })
-        require(action.groupTitles.all { (id,title) -> id.isNotBlank() && title.isNotBlank() && id in action.groupBounds })
-        Evolve(GraphPositionState(action.positions.toMap(), action.memberships.toMap(),
-            groupBounds=action.groupBounds.toMap(),groupTitles=action.groupTitles.toMap(), assignmentReady=true,
-            completedGroupTitleRequests=state.completedGroupTitleRequests))
+        Evolve(installGraphPositionLayout(state, action) ?: state)
     }
     on<GraphPositionAction.Translate> { state, action ->
         if (state.groupTitleBusy()) return@on Evolve(state)

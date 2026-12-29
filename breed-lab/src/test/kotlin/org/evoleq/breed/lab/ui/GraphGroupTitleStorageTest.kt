@@ -1,0 +1,133 @@
+package org.evoleq.breed.lab.ui
+
+import java.nio.file.Files
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
+import java.io.IOException
+import kotlinx.serialization.json.*
+import kotlin.test.*
+
+class GraphGroupTitleStorageTest {
+    private val dir = Files.createTempDirectory("title-storage")
+    private val path = dir.resolve("view.json")
+    private val env = GroupTitleEnvironment("view", emptySet(), setOf("custom"))
+    private val layout = GraphLayout("view", mapOf("n" to LayoutPoint(2f, 3f)),
+        mapOf("n" to LayoutMembership.Group("custom")),
+        mapOf("custom" to GraphBounds(0f,0f,300f,200f), "other" to GraphBounds(400f,0f,300f,200f)),
+        mapOf("custom" to "Old", "other" to "Other"))
+    private val state = GraphPositionState(layout.positions, layout.memberships, groupBounds=layout.groupBounds,
+        groupTitles=layout.groupTitles, assignmentReady=true)
+    private val intent = GroupTitleIntent(GroupTitleRequestId("r"),
+        GroupTitleChange(GroupTitleTarget("view", "custom", "Old"), "New"), state.assignmentContext())
+    private val store = JsonGraphLayoutStore(path, "view")
+    private fun seed(): JsonObject {
+        val root = Json.parseToJsonElement(encodeGraphLayout(layout)).jsonObject
+        val extended = JsonObject(root + ("extension" to buildJsonObject { put("opaque", "keep"); put("count", 9) }))
+        Files.writeString(path, extended.toString())
+        return extended
+    }
+    private fun settled(i: GroupTitleIntent = intent) = store.renameGroupTitle(i,emptySet()) {
+        if(it==GroupTitleWritePhase.MoveStarted) throw IOException("move may start")
+    }
+    private fun uncertain() = state.copy(pendingGroupTitle=PendingGroupTitle(intent, true))
+    @Test fun titleOnlyPreservesEntireJsonAndFreshStore() {
+        val before = seed()
+        assertEquals(GroupTitleOutcome.Saved, store.renameGroupTitle(intent, emptySet()).outcome)
+        val expected = JsonObject(before + ("groupTitles" to JsonObject(before.getValue("groupTitles").jsonObject + ("custom" to JsonPrimitive("New")))))
+        assertEquals(expected, Json.parseToJsonElement(Files.readString(path)))
+        assertEquals(layout.copy(groupTitles=layout.groupTitles+("custom" to "New")),
+            assertIs<LayoutRead.Loaded>(JsonGraphLayoutStore(path,"view").read()).layout)
+    }
+    @Test fun rejectedDocumentsAndDefinitionsNeverReplace() {
+        val valid = seed().toString()
+        val documents = listOf(valid.replace("\"Old\"", "\"Third\""), valid.replace("\"view\"", "\"foreign\""),
+            valid.replace("\"schemaVersion\":4", "\"schemaVersion\":3"), "{broken",
+            encodeGraphLayout(layout.copy(groupTitles=mapOf("other" to "Other"))),
+            // Deliberately corrupt document: valid fixtures elsewhere have every custom frame.
+            encodeGraphLayout(layout.copy(groupBounds=layout.groupBounds - "custom")))
+        for (text in documents) {
+            Files.writeString(path,text)
+            assertEquals(GroupTitleOutcome.DefiniteFailure, store.renameGroupTitle(intent,emptySet()).outcome)
+            assertEquals(text, Files.readString(path))
+        }
+        Files.delete(path)
+        assertEquals(GroupTitleOutcome.DefiniteFailure, store.renameGroupTitle(intent,emptySet()).outcome)
+        assertFalse(Files.exists(path))
+        seed()
+        assertEquals(GroupTitleOutcome.DefiniteFailure,store.renameGroupTitle(intent,setOf("custom")).outcome)
+        assertEquals(GroupTitleOutcome.DefiniteFailure,store.renameGroupTitle(intent.copy(change=intent.change.copy(title="bad\n")),emptySet()).outcome)
+    }
+    @Test fun lockRefusalAndPreMoveFailureAreDefiniteAndLeaveNoTemp() {
+        val before=seed().toString()
+        FileChannel.open(dir.resolve("view.json.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use { assertEquals(GroupTitleOutcome.DefiniteFailure,store.renameGroupTitle(intent,emptySet()).outcome) }
+        }
+        assertEquals(GroupTitleOutcome.DefiniteFailure,store.renameGroupTitle(intent,emptySet()) {
+            if(it==GroupTitleWritePhase.BeforeMove) throw IOException("before")
+        }.outcome)
+        assertEquals(before,Files.readString(path))
+        Files.list(dir).use { files -> assertFalse(files.anyMatch { it.toString().endsWith(".tmp") }) }
+    }
+    @Test fun actualMoveUncertaintyRequiresExplicitFreshReadAndCorrelatedInstall() {
+        seed()
+        val written=store.renameGroupTitle(intent,emptySet()) { if(it==GroupTitleWritePhase.AfterMove) throw IOException("ack") }
+        assertEquals(GroupTitleOutcome.Uncertain,written.outcome)
+        val pending=state.copy(pendingGroupTitle=PendingGroupTitle(intent))
+        val uncertain=graphPositionFlow(env).evolve(pending,written.receipt()).state
+        assertEquals(uncertain(),uncertain)
+        assertEquals("Old",uncertain.groupTitles["custom"])
+        assertEquals(uncertain,graphPositionFlow(env).evolve(uncertain,GraphPositionAction.Install(emptyMap())).state)
+        val fresh=store.readGroupTitleRecovery(written)
+        val recovered=recoverGroupTitle(uncertain,fresh,env)
+        assertEquals(GroupTitleObservation.RequestedTitle,recovered.observation)
+        assertNull(recovered.state.pendingGroupTitle)
+        assertEquals("New",recovered.state.groupTitles["custom"])
+        assertTrue(intent.requestId in recovered.state.completedGroupTitleRequests)
+        assertEquals(layout.positions,recovered.state.positions)
+    }
+    @Test fun cancellationPreservesControlFlowAndCorrelatedPhase() {
+        for (phase in listOf(GroupTitleWritePhase.BeforeMove,GroupTitleWritePhase.AfterMove)) {
+            seed()
+            val cancelled=assertFailsWith<GroupTitleWriteCancelled> {
+                store.renameGroupTitle(intent,emptySet()) { if(it==phase) throw kotlinx.coroutines.CancellationException("cancel") }
+            }
+            assertIs<kotlinx.coroutines.CancellationException>(cancelled.cause)
+            assertEquals(if(phase==GroupTitleWritePhase.BeforeMove) GroupTitleOutcome.DefiniteFailure else GroupTitleOutcome.Uncertain,
+                cancelled.result.outcome)
+            assertEquals(if(phase==GroupTitleWritePhase.BeforeMove) "Old" else "New",
+                assertIs<LayoutRead.Loaded>(store.read()).layout.groupTitles["custom"])
+            Files.list(dir).use { files -> assertFalse(files.anyMatch { it.toString().endsWith(".tmp") }) }
+        }
+    }
+    @Test fun recoveryReadRefusesBusyLockAndDefiniteResults() {
+        seed()
+        val settlement=settled()
+        FileChannel.open(dir.resolve("view.json.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use { assertIs<LayoutRead.Failed>(store.readGroupTitleRecovery(settlement).read) }
+        }
+        assertIs<LayoutRead.Failed>(store.readGroupTitleRecovery(settlement.copy(outcome=GroupTitleOutcome.DefiniteFailure)).read)
+        assertIs<LayoutRead.Failed>(store.readGroupTitleRecovery(settlement.copy(outcome=GroupTitleOutcome.Saved)).read)
+    }
+    @Test fun explicitRecoveryDistinguishesOldConflictAndRetainsUncertaintyOnBadReads() {
+        seed()
+        val settlement=settled()
+        assertEquals(GroupTitleOutcome.Uncertain,settlement.outcome)
+        val old=recoverGroupTitle(uncertain(),store.readGroupTitleRecovery(settlement),env)
+        assertEquals(GroupTitleObservation.OldTitle,old.observation)
+        assertNull(old.state.pendingGroupTitle)
+        Files.writeString(path,encodeGraphLayout(layout.copy(groupTitles=layout.groupTitles+("custom" to "Third"))))
+        val conflict=recoverGroupTitle(uncertain(),store.readGroupTitleRecovery(settlement),env)
+        assertEquals(GroupTitleObservation.Conflict,conflict.observation)
+        assertEquals(uncertain(),conflict.state)
+        assertEquals(uncertain(),graphPositionFlow(env).evolve(uncertain(),GraphPositionAction.Move("n",LayoutPoint(1f,1f))).state)
+        val reads=listOf(LayoutRead.Missing,LayoutRead.Failed("read"),LayoutRead.Loaded(layout.copy(positions=emptyMap())),
+            LayoutRead.Loaded(layout.copy(viewId="foreign")))
+        for(read in reads) assertEquals(uncertain(),recoverGroupTitle(uncertain(),GroupTitleFreshRead(intent,read),env).state)
+        seed()
+        val stale=store.readGroupTitleRecovery(settlement.copy(intent=intent.copy(requestId=GroupTitleRequestId("stale"))))
+        assertEquals(uncertain(),recoverGroupTitle(uncertain(),stale,env).state)
+        assertEquals(state,recoverGroupTitle(state,store.readGroupTitleRecovery(settlement),env).state)
+        Files.writeString(path,"{bad")
+        assertIs<LayoutRead.Failed>(store.readGroupTitleRecovery(settlement).read)
+    }
+}

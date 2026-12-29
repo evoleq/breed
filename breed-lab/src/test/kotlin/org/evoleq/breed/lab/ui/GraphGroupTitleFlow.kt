@@ -19,7 +19,7 @@ internal fun unsupportedGroupTitleCommand(command: GraphPositionCommand.PersistG
  * Environment is current caller evidence (including settled external write queues); absent evidence
  * disables requests. Completed identities are retained for this state owner's lifetime, including
  * Install. A fresh owner requires a fresh host identity namespace; this is not global exactly-once.
- * Uncertainty is sticky: explicit storage reconciliation/reopen is deliberately a future boundary.
+ * Uncertainty is sticky for ordinary receipts; only explicit recoverGroupTitle may retire it.
  */
 internal fun groupTitleFlow(environment: GroupTitleEnvironment?) = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.RenameGroup> { state, action ->

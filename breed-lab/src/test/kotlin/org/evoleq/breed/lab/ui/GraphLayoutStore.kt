@@ -145,6 +145,57 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
         if (Files.notExists(path)) LayoutRead.Missing
         else LayoutRead.Loaded(decodeGraphLayout(Files.readString(path), viewId))
 
+    /** Synchronous effect: return/throw settles the write before explicit recovery may start.
+     * Only the title JSON member changes. No UI positions are accepted at this boundary. */
+    fun renameGroupTitle(intent: GroupTitleIntent, declaredIds: Set<String>,
+        fault: (GroupTitleWritePhase) -> Unit = {}): GroupTitleWriteResult = synchronized(writeMonitor) {
+        var phase = GroupTitleWritePhase.BeforeMove
+        fun result() = GroupTitleWriteResult(intent, if (phase == GroupTitleWritePhase.BeforeMove)
+            GroupTitleOutcome.DefiniteFailure else GroupTitleOutcome.Uncertain)
+        try {
+            require(intent.change.target.viewId == viewId)
+            require(intent.requestId.value.isNotBlank())
+            withLayoutLock {
+                val root = Json.parseToJsonElement(Files.readString(path)).jsonObject
+                val patched = patchGroupTitle(root, viewId, intent.change, declaredIds)
+                replaceAtomically(patched.toString()) { next ->
+                    phase = next
+                    fault(next)
+                }
+            }
+            GroupTitleWriteResult(intent, GroupTitleOutcome.Saved)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            // Carry the settled observation through control flow; never report non-write after move.
+            throw GroupTitleWriteCancelled(result(), cancelled)
+        } catch (failure: Exception) {
+            result()
+        }
+    }
+
+    /** Caller must first settle the accepted writer and deliver its uncertain receipt.
+     * This read takes the identical monitor and sibling lock; it never creates a document. */
+    fun readGroupTitleRecovery(settled: GroupTitleWriteResult): GroupTitleFreshRead = synchronized(writeMonitor) {
+        val intent = settled.intent
+        val loaded = try {
+            require(settled.outcome == GroupTitleOutcome.Uncertain)
+            require(intent.change.target.viewId == viewId)
+            withLayoutLock { readDocument() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LayoutRead.Failed(failure.message ?: "Layout kann nicht gelesen werden")
+        }
+        GroupTitleFreshRead(intent, loaded)
+    }
+
+    private fun <T> withLayoutLock(block: () -> T): T {
+        val lockPath = path.resolveSibling(path.fileName.toString() + ".lock")
+        return FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            val lock = channel.tryLock() ?: throw IOException("Layout wird gerade von einem anderen Fenster gespeichert")
+            lock.use { block() }
+        }
+    }
+
     fun saveNode(id: String, point: LayoutPoint): LayoutWrite = saveNodes(mapOf(id to point))
 
     fun saveNodes(positions: Map<String, LayoutPoint>, groupBounds: Map<String, GraphBounds> = emptyMap()): LayoutWrite =
@@ -168,10 +219,7 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
             require(groupBounds.all { (id,bounds) -> id.isNotBlank() && bounds.finiteGeometry() }) { "Ungültige Gruppengrenze" }
             require(groupTitles.all { (id,title) -> id.isNotBlank() && title.isNotBlank() && id in groupBounds }) { "Ungültige Gruppendefinition" }
             Files.createDirectories(path.parent)
-            val lockPath = path.resolveSibling(path.fileName.toString() + ".lock")
-            FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-                val lock = channel.tryLock() ?: throw IOException("Layout wird gerade von einem anderen Fenster gespeichert")
-                lock.use {
+            withLayoutLock {
                     val current = when (val loaded = readDocument()) {
                         LayoutRead.Missing -> GraphLayout(viewId, emptyMap())
                         is LayoutRead.Loaded -> loaded.layout
@@ -185,7 +233,6 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
                         groupTitles = current.groupTitles + groupTitles,
                     )
                     replaceAtomically(encodeGraphLayout(updated))
-                }
             }
             LayoutWrite.Saved
         } catch (error: OverlappingFileLockException) {
@@ -197,17 +244,29 @@ internal class JsonGraphLayoutStore(path: Path, val viewId: String) {
         }
     }
 
-    private fun replaceAtomically(text: String) {
+    private fun replaceAtomically(text: String, phase: (GroupTitleWritePhase) -> Unit = {}) {
         val temporary = Files.createTempFile(path.parent, path.fileName.toString(), ".tmp")
+        var primaryFailure: Throwable? = null
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { output ->
                 val bytes = ByteBuffer.wrap(text.toByteArray(Charsets.UTF_8))
                 while (bytes.hasRemaining()) output.write(bytes)
                 output.force(true)
             }
+            phase(GroupTitleWritePhase.BeforeMove)
+            phase(GroupTitleWritePhase.MoveStarted)
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            phase(GroupTitleWritePhase.AfterMove)
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            Files.deleteIfExists(temporary)
+            try {
+                Files.deleteIfExists(temporary)
+            } catch (cleanup: Throwable) {
+                val primary = primaryFailure
+                if (primary == null) throw cleanup else primary.addSuppressed(cleanup)
+            }
         }
     }
 
