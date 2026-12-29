@@ -2,13 +2,6 @@ package org.evoleq.breed.lab.ui
 
 import kotlin.math.*
 
-internal sealed interface GraphTarget {
-    data class Node(val id: String) : GraphTarget
-    data class Group(val id: String) : GraphTarget
-    data class Edge(val id: String) : GraphTarget
-    data object Area : GraphTarget
-    data object Background : GraphTarget
-}
 internal data class GraphBounds(val x: Float,val y: Float,val width: Float,val height: Float) {
     fun contains(point: LayoutPoint) = point.x >= x && point.x <= x+width && point.y >= y && point.y <= y+height
 }
