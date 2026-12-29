@@ -130,4 +130,93 @@ class GraphGroupTitleStorageTest {
         Files.writeString(path,"{bad")
         assertIs<LayoutRead.Failed>(store.readGroupTitleRecovery(settlement).read)
     }
+    @Test fun acceptedOldAndRequestedRecoveryRetiresHostReloadPrompt() {
+        for (requested in listOf(false, true)) {
+            seed()
+            val result = store.renameGroupTitle(intent, emptySet()) {
+                if (it == (if (requested) GroupTitleWritePhase.AfterMove else GroupTitleWritePhase.MoveStarted))
+                    throw IOException("uncertain")
+            }
+            val fresh = store.readGroupTitleRecovery(result)
+            var installed = uncertain()
+            var storage = "Speicherstatus unklar · explizit Reload verwenden"
+            var rename: String? = storage
+            val scope = "ui004-synthetic-process-v1"
+            val titles = observeTitleSource(TitleOwner(), Any(), PreviewRevision(syntheticRows(), syntheticGeometry), scope)
+            completeTitleReload(GraphReloadState(pending = 7), 7,
+                GraphReloadCompletion.Success(assertIs<LayoutRead.Loaded>(fresh.read).layout), titles, scope) { _, _, layout ->
+                val positions = layout?.let { prepareGroupTitleHostRecovery(installed, fresh, it, env) }
+                if (positions != null) {
+                    installed = positions
+                    publishInstalledLayoutFeedback { s, r -> storage = s; rename = r }
+                }
+            }
+            assertNull(installed.pendingGroupTitle)
+            assertFalse(installed.groupTitleBusy())
+            assertEquals(if (requested) "New" else "Old", installed.groupTitles["custom"])
+            assertEquals("Layout abgeglichen", hostGraphFeedback(installed, null, storage, rename))
+        }
+    }
+
+    @Test fun unsuccessfulReloadsKeepUncertaintyAndFeedback() {
+        seed()
+        val fresh = store.readGroupTitleRecovery(settled())
+        val loaded = assertIs<LayoutRead.Loaded>(fresh.read).layout
+        val scope = "ui004-synthetic-process-v1"
+        val titles = observeTitleSource(TitleOwner(), Any(), PreviewRevision(syntheticRows(), syntheticGeometry), scope)
+        for (mode in listOf("failed", "cancelled", "stale", "omitted", "invalid")) {
+            val before = uncertain()
+            var installed = before
+            val message = "Speicherstatus unklar · explizit Reload verwenden"
+            var storage = message
+            var rename: String? = message
+            var publications = 0
+            val completion = when (mode) {
+                "failed" -> GraphReloadCompletion.Failure
+                "cancelled" -> GraphReloadCompletion.Cancelled
+                "invalid" -> GraphReloadCompletion.Success(loaded.copy(positions = emptyMap()))
+                else -> GraphReloadCompletion.Success(loaded)
+            }
+            val flow = if (mode == "omitted")
+                evoleq.toolkit.evolution.Flow<GraphReloadState, GraphReloadAction, GraphReloadCommand> {
+                    on<GraphReloadAction.Finished> { _, _ ->
+                        evoleq.toolkit.evolution.Evolution(GraphReloadState(), emptyList())
+                    }
+                } else graphReloadFlow()
+            completeTitleReload(GraphReloadState(pending = 7), if (mode == "stale") 8 else 7,
+                completion, titles, scope, flow) { _, _, layout ->
+                val positions = layout?.let { prepareGroupTitleHostRecovery(installed, fresh, it, env) }
+                if (positions != null) {
+                    installed = positions
+                    publishInstalledLayoutFeedback { s, r -> storage = s; rename = r; publications++ }
+                }
+            }
+            assertSame(before, installed, mode)
+            assertTrue(installed.groupTitleBusy(), mode)
+            assertEquals(0, publications, mode)
+            assertEquals(message, storage, mode)
+            assertEquals(message, rename, mode)
+            assertEquals(message, hostGraphFeedback(installed, null, storage, rename), mode)
+        }
+    }
+
+    @Test fun ordinaryAcceptedReloadPublishesReconciledFeedback() {
+        val scope = "ui004-synthetic-process-v1"
+        val titles = observeTitleSource(TitleOwner(), Any(), PreviewRevision(syntheticRows(), syntheticGeometry), scope)
+        var installed = state
+        var storage = "Speicherstatus unklar · explizit Reload verwenden"
+        var rename: String? = storage
+        completeTitleReload(GraphReloadState(pending = 9), 9, GraphReloadCompletion.Success(layout), titles, scope) { _, _, emitted ->
+            val positions = emitted?.let { installGraphPositionLayout(installed,
+                GraphPositionAction.Install(it.positions, it.memberships, it.groupBounds, it.groupTitles)) }
+            if (positions != null) {
+                installed = positions
+                publishInstalledLayoutFeedback { s, r -> storage = s; rename = r }
+            }
+        }
+        assertFalse(installed.groupTitleBusy())
+        assertNull(rename)
+        assertEquals("Layout abgeglichen", hostGraphFeedback(installed, null, storage, rename))
+    }
+
 }

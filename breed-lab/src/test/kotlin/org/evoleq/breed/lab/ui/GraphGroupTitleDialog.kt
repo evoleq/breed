@@ -45,7 +45,8 @@ internal fun groupTitleOpenCallback(owner: androidx.compose.runtime.MutableState
     state: () -> GraphPositionState, environment: () -> GroupTitleEnvironment, target: GroupTitleTarget,
     generation: Long, syncSource: () -> Unit, available: () -> Boolean, currentMenu: () -> Boolean,
     initialize: (String) -> Unit) {
-    if (owner.value.generation != generation || owner.value.active != null || !currentMenu() || !available() ||
+    if (owner.value.generation != generation || owner.value.active != null ||
+        owner.value.sourceFailure != null || owner.value.publication.failure != null || !currentMenu() || !available() ||
         !groupTitleLayoutAvailable(state(), environment(), target)) return
     syncSource()
     if (owner.value.generation != generation || !currentMenu() || !available()) return

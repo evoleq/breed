@@ -100,4 +100,39 @@ class GraphGroupTitleDialogTest {
         assertNull(owner.value.active)
     }
 
+    @Test fun rejectedOwnerCannotObserveWaitingValidSource() {
+        val scope = "ui004-synthetic-process-v1"
+        val revision = PreviewRevision(syntheticRows(), syntheticGeometry)
+        val source = mutableStateOf(revision)
+        val accepted = observeTitleSource(TitleOwner(), source, revision, scope)
+        val rejected = observeTitleSource(accepted, source, revision.copy(geometry = emptyMap()), scope)
+        assertNotNull(rejected.publication.scene)
+        assertNotNull(rejected.sourceFailure)
+        for (blocked in listOf(rejected.copy(publication = rejected.publication.copy(failure = null)),
+            rejected.copy(sourceFailure = null))) {
+            val owner = mutableStateOf(blocked)
+            var syncs = 0
+            var initializations = 0
+            val commands = mutableListOf<GraphPositionCommand>()
+            groupTitleOpenCallback(owner, { state() }, { environment }, target, blocked.generation, {
+                syncs++
+                owner.value = observeTitleSource(owner.value, source, revision, scope)
+            }, { true }, { true }) {
+                initializations++
+                commands += graphPositionFlow(environment).evolve(state(), GraphPositionAction.RenameGroup(
+                    GroupTitleRequestId("unexpected"), target, "New", state().assignmentContext())).commands
+            }
+            assertEquals(0, syncs)
+            assertEquals(0, initializations)
+            assertTrue(commands.isEmpty())
+            assertSame(blocked, owner.value)
+            owner.value = observeTitleSource(owner.value, source, revision, scope)
+            groupTitleOpenCallback(owner, { state() }, { environment }, target, owner.value.generation,
+                { syncs++ }, { true }, { true }) { initializations++ }
+            assertEquals(1, syncs)
+            assertEquals(1, initializations)
+            assertNotNull(owner.value.active)
+        }
+    }
+
 }

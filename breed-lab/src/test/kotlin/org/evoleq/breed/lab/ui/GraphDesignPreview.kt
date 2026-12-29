@@ -279,7 +279,10 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     graphPositions = positions
                     connections = resetConnections!!
                     titleOwner.value = titles
-                    groupTitleMessage = null
+                    publishInstalledLayoutFeedback { storage, rename ->
+                        layoutMessage = storage
+                        groupTitleMessage = rename
+                    }
                     connectionReloads++
                 }
                 reloadState = if (layout != null && positions == null) receipt.copy(problem="Reload-Abgleich fehlgeschlagen") else receipt

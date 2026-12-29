@@ -38,3 +38,8 @@ internal fun renameFeedbackAfterAction(message: String?, before: GraphPositionSt
 internal fun <T : Any> assignmentMenuAdmitted(origin: T, current: T?, capturedTarget: GraphTarget,
     visibleIds: Set<String>): Boolean =
     origin === current && (capturedTarget !is GraphTarget.Group || capturedTarget.id in visibleIds)
+
+/** Feedback publication runs only inside the host's accepted Install transaction. */
+internal fun publishInstalledLayoutFeedback(publish: (String, String?) -> Unit) {
+    publish("Layout abgeglichen", null)
+}
