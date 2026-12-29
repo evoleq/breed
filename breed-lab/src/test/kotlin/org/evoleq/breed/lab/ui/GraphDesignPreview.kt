@@ -206,9 +206,16 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val evolved = positionFlow.evolve(graphPositions, action)
         graphPositions = evolved.state
         evolved.commands.forEach { command ->
+            // Pure fragment only: rename storage/UI integration is a later authorized slice.
+            if (command is GraphPositionCommand.PersistGroupTitle) {
+                graphPositions = positionFlow.evolve(graphPositions, unsupportedGroupTitleCommand(command)).state
+                layoutMessage = "Gruppentitel-Speicherung wird noch nicht unterstützt"
+                return@forEach
+            }
             layoutWriteAttempts++
             proof?.recordConnectionState(connections, layoutWriteAttempts)
             layoutMessage = when (command) {
+                is GraphPositionCommand.PersistGroupTitle -> "Gruppentitel-Speicherung wird noch nicht unterstützt"
                 is GraphPositionCommand.PersistNode, is GraphPositionCommand.PersistNodes -> "Layout wird gespeichert …"
                 is GraphPositionCommand.PersistAssignment -> "Gruppenzuordnung wird gespeichert …"
                 is GraphPositionCommand.PersistDetach -> "Gruppenzuordnung wird gespeichert …"
@@ -257,6 +264,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
             val result = try { withContext(Dispatchers.IO) {
                 when (command) {
+                    is GraphPositionCommand.PersistGroupTitle -> LayoutWrite.Failed("Gruppentitel-Speicherung wird noch nicht unterstützt")
                     // Authorized isolated single-writer fixture: preserve all pinned geometry with
                     // the existing merge operation. This does not claim multi-writer conflict safety.
                     is GraphPositionCommand.PersistAssignment -> command.assignment.let { pending ->

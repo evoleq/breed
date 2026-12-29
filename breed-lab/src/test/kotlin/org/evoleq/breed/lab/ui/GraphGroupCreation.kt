@@ -13,6 +13,7 @@ internal fun nextGroupName(titles: Collection<String>): String =
 
 internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,GraphPositionCommand> {
     on<GraphPositionAction.CreateGroup> { state,action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null) return@on Evolve(state)
         val problem=when {
             state.pendingGroupCreation!=null -> GroupCreationProblem.BUSY
@@ -48,6 +49,7 @@ internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,G
         }
     }
     on<GraphPositionAction.GroupCreationWritten> { state,action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         val pending=state.pendingGroupCreation
         if(pending==null || pending.requestId!=action.requestId) Evolve(state)
         else Evolve(state.copy(
@@ -59,6 +61,7 @@ internal fun groupCreationFlow() = Flow<GraphPositionState,GraphPositionAction,G
         ))
     }
     on<GraphPositionAction.GroupCreationFailed> { state,action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         Evolve(if(state.pendingGroupCreation?.requestId==action.requestId)
             state.copy(pendingGroupCreation=null,groupCreationProblem=GroupCreationProblem.STORAGE_FAILURE) else state)
     }

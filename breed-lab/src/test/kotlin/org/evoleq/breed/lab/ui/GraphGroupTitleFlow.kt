@@ -1,0 +1,55 @@
+package org.evoleq.breed.lab.ui
+
+import evoleq.toolkit.evolution.Evolve
+import evoleq.toolkit.evolution.Flow
+
+internal data class GroupTitleRequestId(val value: String)
+internal data class GroupTitleEnvironment(val viewId: String, val declaredIds: Set<String>, val visibleIds: Set<String>, val available: Boolean = true)
+internal data class GroupTitleIntent(val requestId: GroupTitleRequestId, val change: GroupTitleChange, val context: AssignmentContext)
+internal enum class GroupTitleOutcome { Saved, DefiniteFailure, Uncertain }
+internal data class PendingGroupTitle(val intent: GroupTitleIntent, val uncertain: Boolean = false)
+internal fun GraphPositionState.groupTitleBusy() = pendingGroupTitle != null
+
+/** Host integration is deferred: this bridge explicitly refuses the description without IO. */
+internal fun unsupportedGroupTitleCommand(command: GraphPositionCommand.PersistGroupTitle) =
+    GraphPositionAction.GroupTitleCompleted(command.intent, GroupTitleOutcome.DefiniteFailure)
+
+/**
+ * Admit with the existing pure decision, describe one write, then accept only an exact receipt.
+ * Environment is current caller evidence (including settled external write queues); absent evidence
+ * disables requests. Completed identities are retained for this state owner's lifetime, including
+ * Install. A fresh owner requires a fresh host identity namespace; this is not global exactly-once.
+ * Uncertainty is sticky: explicit storage reconciliation/reopen is deliberately a future boundary.
+ */
+internal fun groupTitleFlow(environment: GroupTitleEnvironment?) = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
+    on<GraphPositionAction.RenameGroup> { state, action ->
+        val id = action.requestId
+        if (environment == null || id == null || id.value.isBlank() ||
+            id in state.completedGroupTitleRequests || state.groupTitleBusy() ||
+            !state.assignmentReady || state.pendingAssignment != null || state.assignmentConfirmation != null ||
+            state.pendingGroupCreation != null || state.pendingDetaches.isNotEmpty() ||
+            action.expected != state.assignmentContext()) return@on Evolve(state)
+        when (val decision = decideGroupTitle(state, environment.viewId, action.target, action.text,
+            environment.declaredIds, environment.visibleIds, environment.available)) {
+            is GroupTitleDecision.Accepted -> {
+                val intent = GroupTitleIntent(id, decision.change, state.assignmentContext())
+                Evolve(state.copy(pendingGroupTitle = PendingGroupTitle(intent)),
+                    GraphPositionCommand.PersistGroupTitle(intent))
+            }
+            else -> Evolve(state)
+        }
+    }
+    on<GraphPositionAction.GroupTitleCompleted> { state, action ->
+        val pending = state.pendingGroupTitle
+        if (pending == null || pending.uncertain || pending.intent != action.intent ||
+            pending.intent.context != state.assignmentContext()) return@on Evolve(state)
+        when (action.outcome) {
+            GroupTitleOutcome.Uncertain -> Evolve(state.copy(pendingGroupTitle = pending.copy(uncertain = true)))
+            GroupTitleOutcome.DefiniteFailure -> Evolve(state.copy(pendingGroupTitle = null,
+                completedGroupTitleRequests = state.completedGroupTitleRequests + pending.intent.requestId))
+            GroupTitleOutcome.Saved -> Evolve(state.copy(pendingGroupTitle = null,
+                completedGroupTitleRequests = state.completedGroupTitleRequests + pending.intent.requestId,
+                groupTitles = state.groupTitles + (pending.intent.change.target.groupId to pending.intent.change.title)))
+        }
+    }
+}

@@ -19,8 +19,12 @@ internal data class GraphPositionState(
     val pendingAssignment: PendingAssignment? = null,
     val assignmentConfirmation: GraphPositionAction.Assign? = null,
     val assignmentProblem: AssignmentProblem? = null,
+    val pendingGroupTitle: PendingGroupTitle? = null,
+    val completedGroupTitleRequests: Set<GroupTitleRequestId> = emptySet(),
 )
 internal sealed interface GraphPositionAction {
+    data class RenameGroup(val requestId: GroupTitleRequestId?, val target: GroupTitleTarget, val text: String, val expected: AssignmentContext) : GraphPositionAction
+    data class GroupTitleCompleted(val intent: GroupTitleIntent, val outcome: GroupTitleOutcome) : GraphPositionAction
     data class Assign(val node: String, val target: String, val requestId: String,
         val expected: AssignmentContext) : GraphPositionAction
     data class ConfirmAssignment(val requestId: String) : GraphPositionAction
@@ -47,6 +51,7 @@ internal sealed interface GraphPositionAction {
     data class DetachFailed(val id: String, val requestId: String) : GraphPositionAction
 }
 internal sealed interface GraphPositionCommand {
+    data class PersistGroupTitle(val intent: GroupTitleIntent) : GraphPositionCommand
     data class PersistAssignment(val assignment: PendingAssignment) : GraphPositionCommand
     data class PersistGroupCreation(val creation: PendingGroupCreation) : GraphPositionCommand
     data class PersistNodes(val positions: Map<String, LayoutPoint>, val groupBounds: Map<String, GraphBounds> = emptyMap()) : GraphPositionCommand
@@ -59,15 +64,18 @@ private fun LayoutPoint.finite() = x.isFinite() && y.isFinite()
 
 private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Install> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null || state.pendingGroupCreation != null || state.pendingDetaches.isNotEmpty()) return@on Evolve(state)
         require(action.positions.values.all { it.finite() })
         require(action.memberships.keys.all { it in action.positions })
         require(action.groupBounds.values.all { it.finiteGeometry() })
         require(action.groupTitles.all { (id,title) -> id.isNotBlank() && title.isNotBlank() && id in action.groupBounds })
         Evolve(GraphPositionState(action.positions.toMap(), action.memberships.toMap(),
-            groupBounds=action.groupBounds.toMap(),groupTitles=action.groupTitles.toMap(), assignmentReady=true))
+            groupBounds=action.groupBounds.toMap(),groupTitles=action.groupTitles.toMap(), assignmentReady=true,
+            completedGroupTitleRequests=state.completedGroupTitleRequests))
     }
     on<GraphPositionAction.Translate> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val translated = action.origins.mapValues { (_, p) -> LayoutPoint(p.x+action.delta.x,p.y+action.delta.y) }
         val boundaries=action.groupOrigins.mapValues { (_,b) -> b.copy(x=b.x+action.delta.x,y=b.y+action.delta.y) }
@@ -77,12 +85,14 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
                 positions=state.positions+translated,groupBounds=state.groupBounds+boundaries,dropProblem=null,assignmentProblem=null) else state)
     }
     on<GraphPositionAction.Move> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val origin = state.positions[action.id]
         val destination = origin?.let { LayoutPoint(it.x + action.delta.x, it.y + action.delta.y) }
         Evolve(if (destination?.finite() == true) state.copy(positions = state.positions + (action.id to destination), dropProblem=null, assignmentProblem=null) else state)
     }
     on<GraphPositionAction.Cancel> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         Evolve(if (action.id in state.positions && action.origin.finite())
             state.copy(positions = state.positions + (action.id to action.origin)) else state)
@@ -91,6 +101,7 @@ private fun positionChanges() = Flow<GraphPositionState, GraphPositionAction, Gr
 
 private fun positionPersistence() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.DropSet> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         if (action.ids.isEmpty() || action.ids.any { it !in state.positions }) Evolve(state)
         else Evolve(state.copy(dropProblem=null,assignmentProblem=null), GraphPositionCommand.PersistNodes(
@@ -98,6 +109,7 @@ private fun positionPersistence() = Flow<GraphPositionState, GraphPositionAction
             state.groupBounds))
     }
     on<GraphPositionAction.Drop> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val point = state.positions[action.id]
         if (point == null) Evolve(state)
@@ -107,6 +119,7 @@ private fun positionPersistence() = Flow<GraphPositionState, GraphPositionAction
 
 private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Detach> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val point = state.positions[action.id]
         val membership = state.memberships[action.id]
@@ -119,6 +132,7 @@ private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, 
         )
     }
     on<GraphPositionAction.DetachWritten> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         val pending = state.pendingDetaches[action.id]
         if (pending?.requestId != action.requestId) Evolve(state)
         else Evolve(state.copy(
@@ -128,6 +142,7 @@ private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, 
         ))
     }
     on<GraphPositionAction.DetachFailed> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         Evolve(if (state.pendingDetaches[action.id]?.requestId == action.requestId)
             state.copy(pendingDetaches = state.pendingDetaches - action.id) else state)
     }
@@ -135,6 +150,7 @@ private fun membershipChanges() = Flow<GraphPositionState, GraphPositionAction, 
 
 private fun constrainedNodeDrops() = Flow<GraphPositionState,GraphPositionAction,GraphPositionCommand> {
     on<GraphPositionAction.FinishNode> { state,action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.pendingAssignment != null || state.pendingGroupCreation != null) return@on Evolve(state)
         val point=state.positions[action.drag.id]
         if(point==null) Evolve(state)
@@ -147,7 +163,8 @@ private fun constrainedNodeDrops() = Flow<GraphPositionState,GraphPositionAction
 }
 
 /** Domain transitions return immutable state and descriptions; the host interprets writes. */
-internal fun graphPositionFlow() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
+internal fun graphPositionFlow(titleEnvironment: GroupTitleEnvironment? = null) = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
+    include(groupTitleFlow(titleEnvironment))
     include(positionChanges())
     include(positionPersistence())
     include(constrainedNodeDrops())

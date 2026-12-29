@@ -30,6 +30,7 @@ internal fun assignmentSlots(frame: GraphBounds): Sequence<LayoutPoint> =
  */
 internal fun decideAssignment(state: GraphPositionState, action: GraphPositionAction.Assign): AssignmentDecision {
     fun reject(problem: AssignmentProblem) = AssignmentDecision.Rejected(problem)
+    if (state.groupTitleBusy()) return reject(AssignmentProblem.BUSY)
     if (!state.assignmentReady) return reject(AssignmentProblem.NOT_READY)
     if (state.pendingAssignment != null || state.pendingGroupCreation != null || state.pendingDetaches.isNotEmpty()) return reject(AssignmentProblem.BUSY)
     if (action.requestId.isBlank()) return reject(AssignmentProblem.INVALID_REQUEST)
@@ -68,6 +69,7 @@ internal fun assignmentTransition(state: GraphPositionState, action: GraphPositi
 /** One shared decision, then one host-owned write, then atomic accepted membership + point. */
 internal fun assignmentFlow() = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.Assign> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         if (state.assignmentConfirmation != null) Evolve(state)
         else assignmentTransition(state.copy(dropProblem=null), action).let { transition ->
             val command=transition.command
@@ -75,6 +77,7 @@ internal fun assignmentFlow() = Flow<GraphPositionState, GraphPositionAction, Gr
         }
     }
     on<GraphPositionAction.ConfirmAssignment> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         val request = state.assignmentConfirmation
         if (request?.requestId != action.requestId) Evolve(state)
         else assignmentTransition(state.copy(dropProblem=null), request, confirmed = true).let { transition ->
@@ -83,10 +86,12 @@ internal fun assignmentFlow() = Flow<GraphPositionState, GraphPositionAction, Gr
         }
     }
     on<GraphPositionAction.CancelAssignment> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         Evolve(if (state.assignmentConfirmation?.requestId == action.requestId)
             state.copy(assignmentConfirmation = null, assignmentRequests = state.assignmentRequests + action.requestId) else state)
     }
     on<GraphPositionAction.AssignmentWritten> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         val pending = state.pendingAssignment
         if (pending == null || pending.requestId != action.requestId) Evolve(state)
         else Evolve(state.copy(positions = state.positions + (pending.node to pending.point),
@@ -94,6 +99,7 @@ internal fun assignmentFlow() = Flow<GraphPositionState, GraphPositionAction, Gr
             pendingAssignment = null, assignmentProblem = null))
     }
     on<GraphPositionAction.AssignmentFailed> { state, action ->
+        if (state.groupTitleBusy()) return@on Evolve(state)
         Evolve(if (state.pendingAssignment?.requestId == action.requestId)
             state.copy(pendingAssignment = null, assignmentProblem = AssignmentProblem.STORAGE_FAILURE) else state)
     }
