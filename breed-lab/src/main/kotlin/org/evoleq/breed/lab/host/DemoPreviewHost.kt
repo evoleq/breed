@@ -83,6 +83,10 @@ internal class DemoPreviewHost : Disposable {
         }
     }
 
+    val observationGeneration: Long get() = lifetime.observationGeneration()
+
+    fun viewport(captured: DemoPreviewLifetime.Token?) = lifetime.viewportAction(captured)
+
     override fun dispose() {
         lifetime.dispose() // Synchronous even when disposal originates off EDT.
         val clear = Runnable {

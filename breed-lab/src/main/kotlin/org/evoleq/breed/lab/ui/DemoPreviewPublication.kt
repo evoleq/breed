@@ -56,6 +56,7 @@ internal class DemoPreviewLifetime {
     private var observation = 0L
     private var current: Token? = null
     private var disposed = false
+    @get:Synchronized
     var publication = DemoPreviewPublication()
         private set
     @Synchronized fun activate(source: Any): Token = replace(source)
@@ -96,6 +97,15 @@ internal class DemoPreviewLifetime {
     }
     @Synchronized private fun selectObserved(token: Token, captured: Long, key: PreviewKey?) {
         if (observation == captured) select(token, key)
+    }
+    @Synchronized fun observationGeneration(): Long = observation
+    @Synchronized fun viewportAction(token: Token?): DemoPreviewViewport {
+        val captured = observation
+        return DemoPreviewViewport { change -> viewportObserved(token, captured, change) }
+    }
+    @Synchronized private fun viewportObserved(token: Token?, captured: Long, change: () -> Unit) {
+        // Admission and mutation share the disposal lock: no check-then-dispose race.
+        if (token != null && admits(token) && observation == captured) change()
     }
     private fun admits(token: Token) = !disposed && current === token &&
         current?.source === token.source && current?.generation == token.generation
