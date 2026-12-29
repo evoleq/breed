@@ -18,6 +18,9 @@ import java.nio.file.StandardOpenOption.WRITE
 import java.time.Clock
 import java.time.Instant
 
+/** The change is not acknowledged. The sender can repeat it. */
+internal class StorageFailure(cause: IOException) : IOException("The mailbox could not be saved", cause)
+
 /**
  * Owns the only copy of the mailbox. A change is on disk before it is visible or acknowledged.
  * An unreadable file stops the start, because continuing empty would silently lose handovers.
@@ -45,12 +48,19 @@ internal class MailboxStore(directory: Path, private val clock: Clock) : AutoClo
     @Synchronized
     fun change(step: (Mailbox, Instant) -> HandoverResult<Mailbox>): HandoverResult<Mailbox> {
         val result = step(mailbox, clock.instant())
-        if (result is HandoverResult.Accepted && result.value != mailbox) save(result.value)
+        if (result is HandoverResult.Accepted && result.value != mailbox) {
+            try { save(result.value) } catch (failure: IOException) { throw StorageFailure(failure) }
+        }
         return result
     }
 
+    /** Expired handovers are invisible anyway, so a full disk must not stop the server or its start. */
     fun removeExpired() {
-        change { current, now -> HandoverResult.Accepted(current.without(expiredAt = now)) }
+        try {
+            change { current, now -> HandoverResult.Accepted(current.without(expiredAt = now)) }
+        } catch (_: StorageFailure) {
+            System.err.println("Expired handovers could not be removed. Check the free disk space.")
+        }
     }
 
     private fun save(next: Mailbox) {

@@ -32,11 +32,13 @@ OUTCOME: NO_BLOCKING_FINDINGS, CHANGES_REQUESTED or INCOMPLETE. ORDER: 8 to 64 o
 /** Includes the TLS handshake. Five seconds were too short on a host with very little CPU time. */
 private val connectTimeout = Duration.ofSeconds(15)
 
+private val expiryNotice = Duration.ofDays(30)
+
 /** The server answers these with the target of the stored order. An older server answers with nothing. */
 private val targetCommands = setOf("send", "follow-up")
 
 /** One request per call and no polling. Received text goes to standard output and nowhere else. */
-internal class HandoverClient(identity: BridgeIdentity, private val server: URI, private val clock: Clock) {
+internal class HandoverClient(private val identity: BridgeIdentity, private val server: URI, private val clock: Clock) {
     private val http = HttpClient.newBuilder().sslContext(identity.tls)
         .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.3") })
         .version(HttpClient.Version.HTTP_1_1).connectTimeout(connectTimeout)
@@ -54,6 +56,7 @@ internal class HandoverClient(identity: BridgeIdentity, private val server: URI,
             errors.println(usage)
             return 2
         }
+        if (!certificatesAreValid(errors)) return 4
         val response = try {
             http.send(request.timeout(Duration.ofSeconds(30)).build(), BodyHandlers.ofByteArray())
         } catch (_: ConnectException) {
@@ -63,13 +66,26 @@ internal class HandoverClient(identity: BridgeIdentity, private val server: URI,
             errors.println("The connection to the server timed out. Repeating the same command is safe.")
             return 4
         } catch (_: IOException) {
-            errors.println("No confirmed answer from the server. Repeating the same command is safe.")
+            errors.println("No confirmed answer from the server. Repeating the same command is safe. " +
+                "If this happens every time, ask the operator whether your certificate is blocked.")
             return 4
         }
         val status = show(response, output, errors)
         if (response.statusCode() == 200 && response.body().isEmpty() && arguments.first() in targetCommands)
             errors.println("Accepted, but the server did not say where the order went. Ask the reviewer to check with inbox.")
         return status
+    }
+
+    /** TLS accepts a pinned server certificate even after it expired, so the dates are checked here. */
+    private fun certificatesAreValid(errors: PrintStream): Boolean {
+        val now = clock.instant()
+        return listOf("server" to identity.peer, "own" to identity.local).all { (owner, certificate) ->
+            val end = certificate.notAfter.toInstant()
+            certificate.isValidAt(now).also { valid ->
+                if (!valid) errors.println("The $owner certificate is not valid now. It is valid from ${certificate.notBefore.toInstant()} to $end. Nothing was sent.")
+                else if (end < now + expiryNotice) errors.println("The $owner certificate expires at $end. Ask the operator for a new one.")
+            }
+        }
     }
 
     private fun request(arguments: List<String>, input: InputStream): HttpRequest.Builder? = when {
@@ -126,8 +142,9 @@ internal object HandoverService {
         val status = try {
             val credentials = Path.of("/run/bridge")
             if (arguments.toList() == listOf("server")) {
-                val server = HandoverServer(HandoverIdentity.load(credentials), Path.of("/var/lib/bridge-handover"),
-                    Clock.systemUTC(), InetSocketAddress(9444))
+                val log = HandoverLog(Clock.systemUTC(), ::println)
+                val server = HandoverServer(HandoverIdentity.load(credentials, log), Path.of("/var/lib/bridge-handover"),
+                    Clock.systemUTC(), InetSocketAddress(9444), log)
                 Runtime.getRuntime().addShutdownHook(Thread { server.close() })
                 Thread.currentThread().join()
                 0

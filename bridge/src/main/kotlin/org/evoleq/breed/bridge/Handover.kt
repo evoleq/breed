@@ -189,11 +189,24 @@ private fun Roster.refuse(participant: ClientId, required: HandoverRole): Handov
         else -> WRONG_ROLE
     }
 
-/** Control characters could disguise text in a terminal, so only line breaks and tabs are allowed. */
+/** Characters that show nothing although their Unicode category does not say so, for example variation selectors. */
+private val invisibleCharacters = listOf(
+    0x034F..0x034F, 0x115F..0x1160, 0x17B4..0x17B5, 0x180B..0x180F, 0x2065..0x2065, 0x3164..0x3164,
+    0xFE00..0xFE0D, 0xFFA0..0xFFA0, 0xFFF0..0xFFF8, 0xE0000..0xE0FFF
+)
+
+private fun isHidden(character: Int) = when (Character.getType(character).toByte()) {
+    Character.CONTROL -> character != '\n'.code && character != '\t'.code
+    Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.SURROGATE -> true
+    else -> invisibleCharacters.any { character in it }
+}
+
+/**
+ * Control characters could disguise text in a terminal. Invisible ones could hide instructions that only a model reads.
+ * U+FE0E and U+FE0F stay allowed, because common symbols contain them.
+ */
 private fun requireText(text: String, maximumBytes: Int) {
     require(text.isNotBlank()) { "Text is required" }
     require(text.length <= maximumBytes && text.toByteArray().size <= maximumBytes) { "Text is too long" }
-    require(text.none { it != '\n' && it != '\t' && (it.isISOControl() || it.category == CharCategory.FORMAT) }) {
-        "Text contains control characters"
-    }
+    require(text.codePoints().noneMatch(::isHidden)) { "Text contains control or invisible characters" }
 }

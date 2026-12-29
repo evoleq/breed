@@ -48,6 +48,8 @@ private fun validatePins(at: Instant, vararg pins: X509Certificate) {
     pins.forEach { it.checkValidity(Date.from(at)) }
 }
 
+internal fun X509Certificate.isValidAt(at: Instant) = !at.isBefore(notBefore.toInstant()) && !at.isAfter(notAfter.toInstant())
+
 /** Takes a fresh, connected socket from the host, before any handshake or application I/O. */
 internal fun SSLSocket.authenticate(
     local: X509Certificate, peer: X509Certificate, outbound: Boolean, clock: Clock

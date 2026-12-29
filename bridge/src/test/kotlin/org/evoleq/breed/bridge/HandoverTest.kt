@@ -212,6 +212,10 @@ private fun malformedContentCannotBeBuilt() {
     listOf("", " \n", "x".repeat(8193), "ä".repeat(4097), "\u001b[2J", "a\u0000", "a\u202eb", "a\r\nb")
         .forEach { invalid { order().copy(assignment = it) } }
     order().copy(assignment = "ä".repeat(4096))
+    val hidden = listOf(0xE0072, 0xE0100, 0xE0002, 0x2028, 0x2029, 0x200B, 0x034F, 0x3164, 0xFE00, 0xFE0D)
+    hidden.forEach { invalid { order().copy(assignment = "Hallo" + Character.toString(it)) } }
+    invalid { report(findings = "Hallo" + Character.toString(0xE0072)) }
+    order().copy(assignment = "Prüfen \u26a0\ufe0f \ud83d\ude80 \u4e2d\u6587\tOK\n")
     invalid { followUp().copy(assignment = "x".repeat(8193)) }
     invalid { report(findings = "x".repeat(65537)) }
     report(findings = "x".repeat(65536))

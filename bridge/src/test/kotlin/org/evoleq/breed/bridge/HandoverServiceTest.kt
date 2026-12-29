@@ -11,8 +11,14 @@ import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Collections
+import java.util.HexFormat
 
 private const val id = "order-0001"
 private val commit = "a".repeat(40)
@@ -195,6 +201,69 @@ internal class HandoverServiceTest {
         }
     }
 
+    fun startSucceedsWhenExpiredOrdersCannotBeRemoved() = inDirectory { data ->
+        serving(data) { port ->
+            send(port).expect(0)
+            // Stands for a full disk: the new file cannot be written.
+            Files.createDirectory(data.resolve("mailbox.pending"))
+        }
+        val stored = Files.readAllBytes(data.resolve("mailbox"))
+        MailboxStore(data, Clock.offset(Clock.systemUTC(), Duration.ofDays(5))).use { store ->
+            val open = store.read { box, now -> box.openOrders(identity(everyone).roster, ClientId("claude"), now) }
+            check(open == HandoverResult.Accepted(emptyList<OpenOrder>())) { "An expired order is visible" }
+        }
+        check(Files.readAllBytes(data.resolve("mailbox")).contentEquals(stored))
+    }
+
+    fun logNamesParticipantActionAndOutcomeButNoContent() = inDirectory { data ->
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        serving(data, log = lines::add) { port ->
+            send(port).expect(0)
+            call(port, implementor, "result", id).expect(3)
+            call(port, implementor, "inbox").expect(1, "WRONG_ROLE")
+            call(port, reviewer, "show", "f".repeat(32)).expect(1, "UNKNOWN_ORDER")
+            Files.createDirectory(data.resolve("mailbox.pending"))
+            send(port, "order-0002", "8").expect(4)
+            Files.delete(data.resolve("mailbox.pending"))
+            call(port, stranger, "inbox").expect(4)
+        }
+        val fingerprint = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(stranger.certificate.encoded))
+        val expected = listOf(
+            "copilot send OK", "copilot result NO_REPORT", "copilot inbox WRONG_ROLE", "claude show UNKNOWN_ORDER",
+            "copilot send STORAGE_FAILED", "- refused UNKNOWN_CERTIFICATE $fingerprint"
+        )
+        check(lines.map { it.substringAfter(' ') }.distinct() == expected) { "Unexpected log: $lines" }
+    }
+
+    fun strangersCannotFillTheLog() {
+        var now = Instant.parse("2026-01-01T00:00:00Z")
+        val clock = object : Clock() {
+            override fun instant() = now
+            override fun getZone() = ZoneOffset.UTC
+            override fun withZone(zone: ZoneId) = this
+        }
+        val lines = mutableListOf<String>()
+        val log = HandoverLog(clock, lines::add)
+        repeat(500) { log.refused(stranger.certificate) }
+        check(lines.size == 10)
+        log.answered(ClientId("claude"), "inbox", "OK")
+        check(lines.last() == "2026-01-01T00:00:00Z claude inbox OK")
+        now += Duration.ofMinutes(1)
+        log.refused(stranger.certificate)
+        check(lines.size == 13 && lines[11].endsWith("- refused 490 more"))
+    }
+
+    fun expiredCertificatesAreNamed() = inDirectory { data ->
+        val inHundredDays = Clock.offset(Clock.systemUTC(), Duration.ofDays(100))
+        serving(data) { port ->
+            call(port, reviewer, "inbox", clock = inHundredDays).expect(4, "The server certificate is not valid now").printed("")
+            call(port, reviewer, "inbox", clock = Clock.offset(Clock.systemUTC(), Duration.ofDays(70)))
+                .expect(0, "The own certificate expires at")
+            check(call(port, reviewer, "inbox").expect(0).errors.isEmpty())
+        }
+        serving(data, clock = inHundredDays) { port -> call(port, reviewer, "inbox").expect(1, "CERTIFICATE_NOT_VALID_NOW") }
+    }
+
     fun participantFilesAreChecked() {
         invalid { identity(emptyMap()) }
         invalid { identity(mapOf("claude.admin" to reviewer)) }
@@ -238,18 +307,24 @@ internal class HandoverServiceTest {
         }
     }
 
-    private fun call(port: Int, participant: Identity, vararg command: String, input: String = "", trusting: Identity = server): Outcome {
+    private fun call(port: Int, participant: Identity, vararg command: String, input: String = "", trusting: Identity = server,
+        clock: Clock = Clock.systemUTC()): Outcome {
         val credentials = inDirectory { participant.mount(it, trusting.certificate); BridgeIdentity.load(it) }
         val output = ByteArrayOutputStream()
         val errors = ByteArrayOutputStream()
-        val status = HandoverClient(credentials, URI("https://127.0.0.1:$port"), Clock.systemUTC())
+        val status = HandoverClient(credentials, URI("https://127.0.0.1:$port"), clock)
             .run(command.toList(), input.byteInputStream(), PrintStream(output), PrintStream(errors))
         return Outcome(status, output.toString(Charsets.UTF_8), errors.toString(Charsets.UTF_8))
     }
 
-    private fun serving(data: Path, participants: Map<String, Identity> = everyone, scenario: (Int) -> Unit) =
-        HandoverServer(identity(participants), data, Clock.systemUTC(), InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
+    private fun serving(
+        data: Path, participants: Map<String, Identity> = everyone, clock: Clock = Clock.systemUTC(),
+        log: (String) -> Unit = {}, scenario: (Int) -> Unit
+    ) {
+        val lines = HandoverLog(clock, log)
+        HandoverServer(identity(participants, lines), data, clock, InetSocketAddress(InetAddress.getLoopbackAddress(), 0), lines)
             .use { scenario(it.port) }
+    }
 
     /** Accepts everything with an empty answer, as servers did before they named the target. */
     private fun servingWithoutTargets(scenario: (Int) -> Unit) {
@@ -264,11 +339,11 @@ internal class HandoverServiceTest {
         try { scenario(older.address.port) } finally { older.stop(0) }
     }
 
-    private fun identity(participants: Map<String, Identity>) = inDirectory { directory ->
+    private fun identity(participants: Map<String, Identity>, log: HandoverLog = HandoverLog(Clock.systemUTC()) {}) = inDirectory { directory ->
         server.mount(directory, server.certificate)
         val files = Files.createDirectory(directory.resolve("participants"))
         participants.forEach { (name, participant) -> Files.write(files.resolve("$name.pem"), participant.certificate.encoded) }
-        HandoverIdentity.load(directory)
+        HandoverIdentity.load(directory, log)
     }
 
     private fun <T> inDirectory(use: (Path) -> T): T {
@@ -282,6 +357,8 @@ internal class HandoverServiceTest {
         ::targetsOfOtherSendersStayHidden, ::missingTargetIsStatedClearly,
         ::certificateDecidesTheRole, ::removedParticipantIsBlockedAndOthersContinue,
         ::clientRefusesAnotherServer, ::stalledConnectionsDoNotBlockParticipants, ::damagedOrSharedMailboxStopsTheStart,
-        ::failedSaveIsNeitherAcknowledgedNorVisible, ::participantFilesAreChecked, ::malformedMessagesAreRefused
+        ::failedSaveIsNeitherAcknowledgedNorVisible, ::startSucceedsWhenExpiredOrdersCannotBeRemoved,
+        ::logNamesParticipantActionAndOutcomeButNoContent, ::strangersCannotFillTheLog, ::expiredCertificatesAreNamed,
+        ::participantFilesAreChecked, ::malformedMessagesAreRefused
     )
 }
