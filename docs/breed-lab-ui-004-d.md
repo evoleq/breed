@@ -1,6 +1,14 @@
 # Breed Lab UI 004.d — Contextual group editing
 
-**PREPARED / HOLD** · Product baseline `a31b97620da7618783783d2499467a95001969cb` · Branch `feature/breed-lab-ui-004-d` · Parent `feature/breed-lab-ui-004` · [Breed #37](https://github.com/evoleq/breed/issues/37).
+**DONE** · Accepted candidate `96fa5b13a8e9e2125d3f21a354829e0c3ae1e664` · Runtime revision64 · Branch `feature/breed-lab-ui-004-d` · Integrated by fast-forward into `feature/breed-lab-ui-004` · [Breed #37](https://github.com/evoleq/breed/issues/37).
+
+Accepted outcome: custom synthetic layout-group title editing through the own-group/shared title dialog, pure ToolKit-backed transition, locked atomic title-only JSON write, correlated receipt and explicit uncertainty recovery. Ordinary title-enabled Reload works without connection presentation while protected connection-fixture rules remain.358green headless tests, accepted independent whole-slice final review and exact candidate packaging/Plugin Verifier/IDEA Tool Window smoke. Parent CI: [Core SUCCESS](https://github.com/evoleq/breed/actions/runs/52491207408) and [Lab SUCCESS](https://github.com/evoleq/breed/actions/runs/52491207421), exact `96fa5b1`.
+
+Thirteen historical feedback observations were individually reconciled at their original evidence scope. Nonblocking follow-ups: title-only ordinary Reload failure feedback, receipt/context noise, nullable/obsolete helper maintenance and targeted native evidence. Earlier52native8+2 and historical Mission004 TDD gap remain scoped; no full current-candidate matrix/lifecycle/accessibility claim. No source change or main merge was part of closure.
+
+## Historical preparation proposal
+
+The remaining sections record the original preparation and proposed boundaries, not current runtime state or a new execution authorization.
 
 Preparation only. No runtime, role dispatch, implementation, installation or merge is authorized. This is a proposed successor slice, not a previously approved implementation plan. A separate start first permits independent Reviewer planning to INITIAL_GATE.
 
