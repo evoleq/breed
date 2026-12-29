@@ -10,6 +10,15 @@ internal enum class GroupTitleOutcome { Saved, DefiniteFailure, Uncertain }
 internal data class PendingGroupTitle(val intent: GroupTitleIntent, val uncertain: Boolean = false)
 internal fun GraphPositionState.groupTitleBusy() = pendingGroupTitle != null
 
+/** Request ownership and layout transaction prerequisites, shared with the host before observation. */
+internal fun currentGroupTitleRequest(state: GraphPositionState, action: GraphPositionAction.RenameGroup): Boolean {
+    val id = action.requestId ?: return false
+    return id.value.isNotBlank() && id !in state.completedGroupTitleRequests && !state.groupTitleBusy() &&
+        state.assignmentReady && state.pendingAssignment == null && state.assignmentConfirmation == null &&
+        state.pendingGroupCreation == null && state.pendingDetaches.isEmpty() &&
+        action.expected == state.assignmentContext()
+}
+
 /** Host integration is deferred: this bridge explicitly refuses the description without IO. */
 internal fun unsupportedGroupTitleCommand(command: GraphPositionCommand.PersistGroupTitle) =
     GraphPositionAction.GroupTitleCompleted(command.intent, GroupTitleOutcome.DefiniteFailure)
@@ -23,12 +32,8 @@ internal fun unsupportedGroupTitleCommand(command: GraphPositionCommand.PersistG
  */
 internal fun groupTitleFlow(environment: GroupTitleEnvironment?) = Flow<GraphPositionState, GraphPositionAction, GraphPositionCommand> {
     on<GraphPositionAction.RenameGroup> { state, action ->
-        val id = action.requestId
-        if (environment == null || id == null || id.value.isBlank() ||
-            id in state.completedGroupTitleRequests || state.groupTitleBusy() ||
-            !state.assignmentReady || state.pendingAssignment != null || state.assignmentConfirmation != null ||
-            state.pendingGroupCreation != null || state.pendingDetaches.isNotEmpty() ||
-            action.expected != state.assignmentContext()) return@on Evolve(state)
+        if (environment == null || !currentGroupTitleRequest(state, action)) return@on Evolve(state)
+        val id = action.requestId!!
         when (val decision = decideGroupTitle(state, environment.viewId, action.target, action.text,
             environment.declaredIds, environment.visibleIds, environment.available)) {
             is GroupTitleDecision.Accepted -> {

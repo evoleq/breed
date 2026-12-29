@@ -62,3 +62,18 @@ internal fun prepareGroupTitleHostRecovery(state: GraphPositionState, fresh: Gro
     return recovered.state.takeIf { it.pendingGroupTitle == null &&
         recovered.observation in setOf(GroupTitleObservation.OldTitle, GroupTitleObservation.RequestedTitle) }
 }
+
+/** Wired RenameGroup prelude; Flow remains the final mutation authority. */
+internal fun admitGroupTitleHostRequest(
+    action: GraphPositionAction.RenameGroup,
+    state: () -> GraphPositionState,
+    environment: () -> GroupTitleEnvironment,
+    available: () -> Boolean,
+    syncSource: () -> Unit,
+): Boolean {
+    fun current(): Boolean = currentGroupTitleRequest(state(), action) &&
+        action.target.viewId == environment().viewId
+    if (!available() || !current()) return false
+    syncSource()
+    return available() && current()
+}

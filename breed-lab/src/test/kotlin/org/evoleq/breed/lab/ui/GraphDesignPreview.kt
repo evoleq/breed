@@ -209,12 +209,15 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             action !is GraphPositionAction.GroupTitleCompleted) return
         if(!graphEditingAllowed(reloadState)) return
         val currentFlow = if (action is GraphPositionAction.RenameGroup) {
-            if (!renameAdmission.available()) return
-            syncTitleSource()
-            if (!renameAdmission.available()) return
-            val liveGroups = activeLayoutGroups(declaredGroups, graphPositions.memberships, graphPositions.groupTitles)
-            val visible = projectGroupRegions(liveGroups, graphPositions.positions, graphPositions.groupBounds).map { it.group.id }.toSet()
-            graphPositionFlow(GroupTitleEnvironment(layoutStore.viewId, declaredGroups.map { it.id }.toSet(), visible))
+            fun environment(): GroupTitleEnvironment {
+                val liveGroups = activeLayoutGroups(declaredGroups, graphPositions.memberships, graphPositions.groupTitles)
+                val visible = projectGroupRegions(liveGroups, graphPositions.positions, graphPositions.groupBounds).map { it.group.id }.toSet()
+                return GroupTitleEnvironment(layoutStore.viewId, declaredGroups.map { it.id }.toSet(), visible)
+            }
+            if (!admitGroupTitleHostRequest(action, { graphPositions }, ::environment,
+                    { hostLifetime.valid && !closing && graphEditingAllowed(reloadState) && renameAdmission.available() },
+                    ::syncTitleSource)) return
+            graphPositionFlow(environment())
         } else positionFlow
         val evolved = currentFlow.evolve(graphPositions, action)
         graphPositions = evolved.state
