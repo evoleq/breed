@@ -26,6 +26,7 @@ import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
 import androidx.compose.foundation.text.input.TextFieldState
 import com.intellij.ide.util.PropertiesComponent
+import org.evoleq.breed.lab.ui.DemoPreviewPanel
 import org.evoleq.breed.lab.ui.DemoPanel
 import org.jetbrains.jewel.bridge.addComposeTab
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
@@ -97,6 +98,17 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
             MissionPanel(catalog.cards, catalog.message, catalog.busy, catalog::refresh, catalog.approvalAction(), stale = catalog.stale)
         }
         toolWindow.addComposeTab("Synthetic Demo") { DemoPanel() }
+        val demoPreview = DemoPreviewHost()
+        val beforePreview = contentManager.contents
+        toolWindow.addComposeTab("Demo Preview (read only)") {
+            val captured = demoPreview.token
+            DemoPreviewPanel(demoPreview.publication, demoPreview.selection(captured))
+        }
+        val previewContent = contentManager.contents.singleOrNull { candidate ->
+            beforePreview.none { it === candidate }
+        }
+        if (previewContent != null) demoPreview.bind(contentManager, previewContent)
+        else demoPreview.dispose()
         val externalFolder = TextFieldState()
         val externalProject = TextFieldState()
         val externalMission = TextFieldState()
