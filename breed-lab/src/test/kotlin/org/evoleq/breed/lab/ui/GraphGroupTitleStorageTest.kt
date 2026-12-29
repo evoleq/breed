@@ -219,4 +219,58 @@ class GraphGroupTitleStorageTest {
         assertEquals("Layout abgeglichen", hostGraphFeedback(installed, null, storage, rename))
     }
 
+    @Test fun manualRouteAWithoutConnectionsHasRecoveryForAdmittedRename() {
+        val scenario = AssignmentScenario(AssignmentRoute.A, AssignmentCase.CREATE)
+        assertTrue(scenario.createsGroup)
+        assertFalse(connectionInputEnabled(null))
+        val base = assignmentFixture(scenario.case)
+        val oldTitle = nextGroupName(base.groupTitles.values)
+        val created = base.copy(
+            positions = base.positions + ("owner" to LayoutPoint(24f, 461f)),
+            memberships = base.memberships + ("owner" to LayoutMembership.Group("custom")),
+            groupBounds = base.groupBounds + ("custom" to GraphBounds(0f, 409f, 228f, 142f)),
+            groupTitles = mapOf("custom" to oldTitle))
+        verifyAssignment(created, scenario)
+        val before = GraphPositionState(created.positions, created.memberships,
+            groupBounds = created.groupBounds, groupTitles = created.groupTitles, assignmentReady = true)
+        val environment = GroupTitleEnvironment(created.viewId, setOf("ROLES", "SERVICES", "RESOURCES"), setOf("custom"))
+        val flow = graphPositionFlow(environment)
+        val accepted = flow.evolve(before, GraphPositionAction.RenameGroup(GroupTitleRequestId("manual"),
+            GroupTitleTarget(created.viewId, "custom", oldTitle), "New", before.assignmentContext()))
+        val command = assertIs<GraphPositionCommand.PersistGroupTitle>(accepted.commands.single())
+        val manualStore = JsonGraphLayoutStore(dir.resolve("manual.json"), created.viewId)
+        Files.writeString(dir.resolve("manual.json"), encodeGraphLayout(created))
+        val result = manualStore.renameGroupTitle(command.intent, environment.declaredIds) {
+            if (it == GroupTitleWritePhase.AfterMove) throw IOException("lost acknowledgement")
+        }
+        val blocked = flow.evolve(accepted.state, result.receipt()).state
+        assertTrue(blocked.pendingGroupTitle!!.uncertain)
+        assertEquals(oldTitle, blocked.groupTitles["custom"])
+        assertTrue(hostReloadVisible(connectionInputEnabled(null), titleEnabled = true),
+            "Admitted manual rename requires a visible recovery control without connection presentation")
+        val request = graphReloadFlow().evolve(GraphReloadState(), GraphReloadAction.Request(41, GraphReloadAdmission.Ready))
+        assertIs<GraphReloadCommand.Read>(request.commands.single())
+        val fresh = manualStore.readGroupTitleRecovery(result)
+        val titles = observeTitleSource(TitleOwner(), Any(), PreviewRevision(syntheticRows(), syntheticGeometry), created.viewId)
+        var installed = blocked
+        completeTitleReload(request.state, 41,
+            GraphReloadCompletion.Success(assertIs<LayoutRead.Loaded>(fresh.read).layout), titles, created.viewId) { _, _, layout ->
+            layout?.let { prepareGroupTitleHostRecovery(installed, fresh, it, environment) }?.let { installed = it }
+        }
+        assertNull(installed.pendingGroupTitle)
+        assertEquals("New", installed.groupTitles["custom"])
+        assertEquals(before.positions, installed.positions)
+        assertEquals(before.memberships, installed.memberships)
+    }
+
+    @Test fun reloadProjectionPreservesConnectionModesAndUngatedHost() {
+        assertFalse(hostReloadVisible(connectionInputEnabled(null), titleEnabled = false))
+        assertTrue(hostReloadVisible(connectionInputEnabled(null), titleEnabled = true))
+        for (mode in ConnectionShowcaseMode.entries) {
+            assertTrue(connectionInputEnabled(mode))
+            for (titles in listOf(false, true))
+                assertTrue(hostReloadVisible(connectionInputEnabled(mode), titles))
+        }
+    }
+
 }

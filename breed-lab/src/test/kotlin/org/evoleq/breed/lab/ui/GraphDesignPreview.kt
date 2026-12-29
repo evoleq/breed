@@ -970,7 +970,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                             dispatchConnection(ConnectionAction.Reset)
                             gestureEpoch++
                         }
-                        DraftAction("Reload",card.text,card.surface,Modifier.then(proof?.measured("connection:reload") ?: Modifier),enabled=connectionAvailable) {
+                        }
+                        if (hostReloadVisible(connectionEnabled, titleEnabled)) {
+                        DraftAction("Reload",card.text,card.surface,Modifier.then(proof?.measured("connection:reload") ?: Modifier),enabled=connectionAvailable && hostLifetime.valid && pendingLayoutWrites == 0 && graphPositions.pendingGroupTitle?.uncertain != false) {
                             requestReload()
                         }
                     }

@@ -43,3 +43,6 @@ internal fun <T : Any> assignmentMenuAdmitted(origin: T, current: T?, capturedTa
 internal fun publishInstalledLayoutFeedback(publish: (String, String?) -> Unit) {
     publish("Layout abgeglichen", null)
 }
+
+/** Toolbar capability projection only; requestReload retains execution admission. */
+internal fun hostReloadVisible(connectionEnabled: Boolean, titleEnabled: Boolean): Boolean = connectionEnabled || titleEnabled
