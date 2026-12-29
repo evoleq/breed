@@ -12,6 +12,83 @@ import kotlin.test.assertTrue
 import androidx.compose.ui.geometry.Rect
 
 class GraphHostProofTest {
+    @Test fun ordinaryRouteAReloadReadsLegitimateSaveWithoutConnectionMode() {
+        val directory = Files.createTempDirectory("breed-ui004-host-")
+        val path = directory.resolve("layout.json")
+        val fixture = assignmentFixture()
+        val original = encodeGraphLayout(fixture)
+        try {
+            Files.writeString(path, original)
+            val proof = GraphHostProof(path, original, AssignmentScenario(AssignmentRoute.A), manual = true,
+                connectionMode = null)
+            val store = JsonGraphLayoutStore(path, fixture.viewId)
+            val saved = LayoutPoint(225f, 400f)
+            assertEquals(LayoutWrite.Saved, store.saveNode("owner", saved))
+            assertTrue(Files.readString(path) != original)
+            assertTrue(Files.exists(path.resolveSibling("layout.json.lock")))
+            assertEquals(LayoutRead.Loaded(fixture.copy(positions = fixture.positions + ("owner" to saved))),
+                readOrdinaryHostReload(proof, store))
+        } finally {
+            Files.deleteIfExists(path)
+            Files.deleteIfExists(path.resolveSibling("layout.json.lock"))
+            Files.delete(directory)
+        }
+    }
+
+    @Test fun ordinaryReloadBoundaryRetainsProtectedFixtureAndLockPolicy() {
+        val directory = Files.createTempDirectory("breed-ui004-host-")
+        val path = directory.resolve("layout.json")
+        val lock = path.resolveSibling("layout.json.lock")
+        val fixture = assignmentFixture()
+        val original = encodeGraphLayout(fixture)
+        val store = JsonGraphLayoutStore(path, fixture.viewId)
+        try {
+            for (mode in listOf(ConnectionShowcaseMode.UNATTENDED, ConnectionShowcaseMode.GUIDED)) {
+                Files.writeString(path, original)
+                val proof = GraphHostProof(path, original, connectionMode = mode)
+                assertEquals(LayoutRead.Loaded(fixture), readOrdinaryHostReload(proof, store))
+                Files.writeString(lock, "")
+                assertFailsWith<IllegalStateException> { readOrdinaryHostReload(proof, store) }
+                Files.delete(lock)
+                Files.writeString(path, encodeGraphLayout(fixture.copy(
+                    positions = fixture.positions + ("owner" to LayoutPoint(225f, 400f)))))
+                assertFailsWith<IllegalStateException> { readOrdinaryHostReload(proof, store) }
+            }
+        } finally {
+            Files.deleteIfExists(lock)
+            Files.deleteIfExists(path)
+            Files.delete(directory)
+        }
+    }
+
+    @Test fun ordinaryReloadBoundaryAllowsManualConnectionSaveAndNullProof() {
+        val directory = Files.createTempDirectory("breed-ui004-host-")
+        val path = directory.resolve("layout.json")
+        val fixture = irrigationConnectionFixture()
+        val original = encodeGraphLayout(fixture.layout)
+        val store = JsonGraphLayoutStore(path, fixture.scope)
+        try {
+            Files.writeString(path, original)
+            val proof = GraphHostProof(path, original, connectionMode = ConnectionShowcaseMode.MANUAL)
+            val saved = LayoutPoint(225f, 400f)
+            assertEquals(LayoutWrite.Saved, store.saveNode("tank", saved))
+            val expected = LayoutRead.Loaded(fixture.layout.copy(
+                positions = fixture.layout.positions + ("tank" to saved)))
+            assertEquals(expected, readOrdinaryHostReload(proof, store))
+            assertEquals(expected, readOrdinaryHostReload(null, store))
+            proof.recordConnectionState(ConnectionSession(), 0)
+            val active = ConnectionSession(gesture = ConnectionGesture(1,
+                ConnectionEndpoint.Node(fixture.scope, "tank"), saved, saved))
+            proof.recordConnectionState(active, 0)
+            assertFailsWith<IllegalStateException> { proof.recordConnectionState(ConnectionSession(), 1) }
+            assertFailsWith<IllegalStateException> { readOrdinaryHostReload(proof, store) }
+        } finally {
+            Files.deleteIfExists(path.resolveSibling("layout.json.lock"))
+            Files.deleteIfExists(path)
+            Files.delete(directory)
+        }
+    }
+
     @Test fun manualConnectionsAllowPriorSavePersistentLockAndNextGesture() {
         val directory = Files.createTempDirectory("breed-ui004-host-")
         val path = directory.resolve("layout.json")

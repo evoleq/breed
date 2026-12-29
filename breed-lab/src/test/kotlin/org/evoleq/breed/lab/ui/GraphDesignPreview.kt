@@ -408,8 +408,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         // are handled by the matching transaction owner, outside this catch.
         val completion = try {
             val loaded=withContext(Dispatchers.IO) {
-                proof?.verifyConnectionFixture()
-                layoutStore.read()
+                readOrdinaryHostReload(proof, layoutStore)
             }
             if (loaded is LayoutRead.Loaded &&
                 validReloadLayout(loaded.layout,layoutStore.viewId,preview.nodes.map { it.id }.toSet(),
