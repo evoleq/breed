@@ -598,9 +598,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         fun worldPoint(point: Offset): LayoutPoint = ((point-pan)/(density*zoom)).let { LayoutPoint(it.x,it.y) }
         val assignmentBusy=graphPositions.pendingAssignment!=null
         val creationBusy=graphPositions.pendingGroupCreation!=null
-        fun submitAssignment(node: String, target: String) {
-            val menuTarget = context?.target
-            if (menuTarget is GraphTarget.Group && visibleGroupContext(menuTarget, liveVisibleGroupIds()) == GraphTarget.Background) return
+        fun submitAssignment(menu: GraphContext, node: String, target: String) {
+            if (!assignmentMenuAdmitted(menu, context, menu.target, liveVisibleGroupIds())) return
             val expected=assignmentExpected ?: return
             if (!graphEditingAllowed(reloadState) || !layoutReady || closing || assignmentBusy || creationBusy) return
             dispatchPosition(GraphPositionAction.Assign(node,target,java.util.UUID.randomUUID().toString(),expected))
@@ -1222,7 +1221,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                             choices.forEach { choice ->
                                                 DraftAction(choice.label,card.text,card.surface,
                                                     Modifier.fillMaxWidth().then(proof?.measured("choice:group:${choice.id}") ?: Modifier)) {
-                                                    submitAssignment(target.id,choice.id)
+                                                    submitAssignment(menu,target.id,choice.id)
                                                 }
                                             }
                                             DraftAction("+ Neue Gruppe",card.text,card.surface,
@@ -1241,7 +1240,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                             choices.forEach { choice ->
                                                 DraftAction(choice.label,card.text,card.surface,
                                                     Modifier.fillMaxWidth().then(proof?.measured("choice:node:${choice.id}") ?: Modifier)) {
-                                                    submitAssignment(choice.id,target.id)
+                                                    submitAssignment(menu,choice.id,target.id)
                                                 }
                                             }
                                             if(choices.isEmpty()) DraftText("Keine anderen Knoten verfügbar",card.secondary,13,modifier=Modifier.padding(12.dp))

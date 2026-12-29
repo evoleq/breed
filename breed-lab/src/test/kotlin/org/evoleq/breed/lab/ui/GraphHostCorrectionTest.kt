@@ -82,4 +82,79 @@ class GraphHostCorrectionTest {
             assertEquals(target, visibleGroupContext(target, emptySet()))
         }
     }
+    private data class Menu(val target: GraphTarget)
+    @Test fun obsoleteAssignmentChoiceCannotBorrowSuccessor() {
+        for (visible in listOf(emptySet<String>(), setOf("other"))) {
+            for (successorTarget in listOf(GraphTarget.Node("otherNode"), GraphTarget.Group("other"))) {
+                val origin = Menu(GraphTarget.Group("custom"))
+                val successor = Menu(successorTarget)
+                var expectedReads = 0
+                var commands = 0
+                var dismissals = 0
+                var focus = 0
+                var current: Menu? = successor
+                val memberships: Map<String, LayoutMembership> = mapOf("node" to LayoutMembership.Free)
+                var after = memberships
+                if (assignmentMenuAdmitted(origin, current, origin.target, visible)) {
+                    expectedReads++
+                    commands++
+                    after = mapOf("node" to LayoutMembership.Group("custom"))
+                    current = null
+                    dismissals++
+                    focus++
+                }
+                assertEquals(0, expectedReads)
+                assertEquals(0, commands)
+                assertEquals(0, dismissals)
+                assertEquals(0, focus)
+                assertEquals(memberships, after)
+                assertSame(successor, current)
+            }
+        }
+    }
+    @Test fun newerTerminalRenameFailureSupersedesHistoricalProblems() {
+        for (old in listOf(state.copy(assignmentProblem = AssignmentProblem.NO_ROOM),
+            state.copy(dropProblem = NodeDropProblem.OUTSIDE_GROUP))) {
+            val failure = "Gruppentitel nicht gespeichert"
+            assertEquals(failure, hostGraphFeedback(old, null, "old storage", failure))
+            val retired = renameFeedbackAfterAction(failure, old, old, GraphPositionAction.Drop("node"))
+            assertNull(retired)
+            assertEquals(graphFeedbackText(old, null, "new movement failure"),
+                hostGraphFeedback(old, null, "new movement failure", retired))
+        }
+    }
+
+    @Test fun ownAssignmentMenuRequiresIdentityAndVisibleGroupButAllowsNodeIntoEmptyDefinition() {
+        val group = Menu(GraphTarget.Group("custom"))
+        assertTrue(assignmentMenuAdmitted(group, group, group.target, setOf("custom")))
+        assertFalse(assignmentMenuAdmitted(group, group, group.target, emptySet()))
+        assertFalse(assignmentMenuAdmitted(group, group.copy(), group.target, setOf("custom")))
+        assertFalse(assignmentMenuAdmitted(group, null, group.target, setOf("custom")))
+        val node = Menu(GraphTarget.Node("node"))
+        // Destination eligibility belongs to Assign; an empty definition is not a visible menu group.
+        assertTrue(assignmentMenuAdmitted(node, node, node.target, emptySet()))
+        assertFalse(assignmentMenuAdmitted(node, node.copy(), node.target, emptySet()))
+    }
+    @Test fun admittedRenameFailureThenMovementAndAssignmentTakeFeedbackOwnership() {
+        for (old in listOf(pending().copy(assignmentProblem = AssignmentProblem.NO_ROOM),
+            pending().copy(dropProblem = NodeDropProblem.OUTSIDE_GROUP))) {
+            val receipt = GraphPositionAction.GroupTitleCompleted(old.pendingGroupTitle!!.intent, GroupTitleOutcome.DefiniteFailure)
+            val after = graphPositionFlow().evolve(old, receipt).state
+            assertNotNull(admittedGroupTitleReceipt(old, after, receipt))
+            val failure = "Gruppentitel nicht gespeichert"
+            assertEquals(failure, hostGraphFeedback(after, null, "old", failure))
+            assertEquals(graphFeedbackText(after, NodeDropProblem.OUTSIDE_GROUP, "old"),
+                hostGraphFeedback(after, NodeDropProblem.OUTSIDE_GROUP, "old", failure))
+            val movable = after.copy(positions = mapOf("node" to LayoutPoint(0f, 0f)))
+            val movement = graphPositionFlow().evolve(movable, GraphPositionAction.Drop("node")).state
+            val retired = renameFeedbackAfterAction(failure, after, movement, GraphPositionAction.Drop("node"))
+            assertNull(retired)
+            assertEquals("new movement failure", hostGraphFeedback(movement, null, "new movement failure", retired))
+            val action = GraphPositionAction.Assign("node", "group", "r", after.assignmentContext())
+            val rejected = after.copy(assignmentProblem = AssignmentProblem.STORAGE_FAILURE, dropProblem = null)
+            assertEquals(graphFeedbackText(rejected, null, "old"), hostGraphFeedback(rejected, null, "old",
+                renameFeedbackAfterAction(failure, after, rejected, action)))
+        }
+    }
+
 }

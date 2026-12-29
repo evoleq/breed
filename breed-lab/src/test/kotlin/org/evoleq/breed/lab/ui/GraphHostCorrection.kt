@@ -12,7 +12,7 @@ internal fun hostGraphFeedback(state: GraphPositionState, boundary: NodeDropProb
     if (state.groupTitleBusy()) {
         if (state.pendingGroupTitle?.uncertain == true) "Speicherstatus unklar · explizit Reload verwenden"
         else "Gruppentitel wird gespeichert …"
-    } else if (boundary != null || state.dropProblem != null || state.assignmentProblem != null)
+    } else if (boundary != null)
         graphFeedbackText(state, boundary, storage)
     else rename ?: graphFeedbackText(state, boundary, storage)
 
@@ -33,3 +33,8 @@ internal fun renameFeedbackAfterAction(message: String?, before: GraphPositionSt
         action is GraphPositionAction.Install -> if (before === after) message else null
         else -> null // A later position/assignment/creation operation owns feedback, even if rejected.
     }
+
+/** Assignment callback admission, before reading the expected layout or performing effects. */
+internal fun <T : Any> assignmentMenuAdmitted(origin: T, current: T?, capturedTarget: GraphTarget,
+    visibleIds: Set<String>): Boolean =
+    origin === current && (capturedTarget !is GraphTarget.Group || capturedTarget.id in visibleIds)
