@@ -45,16 +45,22 @@ internal fun groupTitleFlow(environment: GroupTitleEnvironment?) = Flow<GraphPos
         }
     }
     on<GraphPositionAction.GroupTitleCompleted> { state, action ->
-        val pending = state.pendingGroupTitle
-        if (pending == null || pending.uncertain || pending.intent != action.intent ||
-            pending.intent.context != state.assignmentContext()) return@on Evolve(state)
-        when (action.outcome) {
-            GroupTitleOutcome.Uncertain -> Evolve(state.copy(pendingGroupTitle = pending.copy(uncertain = true)))
-            GroupTitleOutcome.DefiniteFailure -> Evolve(state.copy(pendingGroupTitle = null,
-                completedGroupTitleRequests = state.completedGroupTitleRequests + pending.intent.requestId))
-            GroupTitleOutcome.Saved -> Evolve(state.copy(pendingGroupTitle = null,
-                completedGroupTitleRequests = state.completedGroupTitleRequests + pending.intent.requestId,
-                groupTitles = state.groupTitles + (pending.intent.change.target.groupId to pending.intent.change.title)))
-        }
+        Evolve(groupTitleStateAfterReceipt(state, action) ?: state)
+    }
+}
+
+/** One receipt authority shared by the Flow and the host's feedback admission evidence. */
+internal fun groupTitleStateAfterReceipt(state: GraphPositionState,
+    action: GraphPositionAction.GroupTitleCompleted): GraphPositionState? {
+    val pending = state.pendingGroupTitle
+    if (pending == null || pending.uncertain || pending.intent != action.intent ||
+        pending.intent.context != state.assignmentContext()) return null
+    return when (action.outcome) {
+        GroupTitleOutcome.Uncertain -> state.copy(pendingGroupTitle = pending.copy(uncertain = true))
+        GroupTitleOutcome.DefiniteFailure -> state.copy(pendingGroupTitle = null,
+            completedGroupTitleRequests = state.completedGroupTitleRequests + pending.intent.requestId)
+        GroupTitleOutcome.Saved -> state.copy(pendingGroupTitle = null,
+            completedGroupTitleRequests = state.completedGroupTitleRequests + pending.intent.requestId,
+            groupTitles = state.groupTitles + (pending.intent.change.target.groupId to pending.intent.change.title))
     }
 }

@@ -199,6 +199,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     var layoutReady by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var layoutMessage by remember { mutableStateOf("Layout wird geladen …") }
+    var groupSelection by remember { mutableStateOf<String?>(null) }
     var groupTitleMessage by remember { mutableStateOf<String?>(null) }
     var assignmentTrace by remember { mutableStateOf(AssignmentTrace()) }
     fun dispatchPositionWithObservation(action: GraphPositionAction, titleSourceObserved: Boolean) {
@@ -219,7 +220,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     { if (!titleSourceObserved) syncTitleSource() })) return
             graphPositionFlow(environment())
         } else positionFlow
+        val before = graphPositions
         val evolved = currentFlow.evolve(graphPositions, action)
+        groupTitleMessage = renameFeedbackAfterAction(groupTitleMessage, before, evolved.state, action)
         graphPositions = evolved.state
         evolved.commands.forEach { command ->
             layoutWriteAttempts++
@@ -264,12 +267,15 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 if (fresh != null) {
                     prepareGroupTitleHostRecovery(graphPositions, fresh, it,
                         GroupTitleEnvironment(layoutStore.viewId, declaredGroups.map { group -> group.id }.toSet(), emptySet()))
-                } else positionFlow.evolve(graphPositions, GraphPositionAction.Install(
-                    it.positions, it.memberships, it.groupBounds, it.groupTitles)).state
+                } else installGraphPositionLayout(graphPositions, GraphPositionAction.Install(
+                    it.positions, it.memberships, it.groupBounds, it.groupTitles))
             }
             val resetConnections = positions?.let { connectionFlow.evolve(connections, ConnectionAction.Reset).state }
             androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                 if (positions != null) {
+                    groupSelection = (selectionAfterGroupInstall(groupSelection?.let { GraphTarget.Group(it) }, positions,
+                        projectGroupRegions(activeLayoutGroups(declaredGroups, positions.memberships, positions.groupTitles),
+                            positions.positions, positions.groupBounds).map { it.group.id }.toSet()) as? GraphTarget.Group)?.id
                     graphPositions = positions
                     connections = resetConnections!!
                     titleOwner.value = titles
@@ -317,11 +323,20 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 executeGroupTitleWrite(command.intent,
                     { layoutStore.renameGroupTitle(command.intent, declaredGroups.map { it.id }.toSet()) },
                     { hostLifetime.valid },
-                    { dispatchPosition(it.receipt()); layoutMessage = when(it.outcome) {
-                        GroupTitleOutcome.Saved -> "Gruppentitel gespeichert"
-                        GroupTitleOutcome.DefiniteFailure -> "Gruppentitel nicht gespeichert"
-                        GroupTitleOutcome.Uncertain -> "Speicherstatus unklar · explizit Reload verwenden"
-                    }; groupTitleMessage = layoutMessage },
+                    { result ->
+                        val before = graphPositions
+                        val receipt = result.receipt()
+                        dispatchPosition(receipt)
+                        val admitted = admittedGroupTitleReceipt(before, graphPositions, receipt)
+                        if (admitted != null) {
+                            layoutMessage = when(admitted.outcome) {
+                                GroupTitleOutcome.Saved -> "Gruppentitel gespeichert"
+                                GroupTitleOutcome.DefiniteFailure -> "Gruppentitel nicht gespeichert"
+                                GroupTitleOutcome.Uncertain -> "Speicherstatus unklar · explizit Reload verwenden"
+                            }
+                            groupTitleMessage = layoutMessage
+                        }
+                    },
                     { if (hostLifetime.valid) pendingLayoutWrites-- })
                 continue
             }
@@ -407,7 +422,6 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     }
 
     var selected by remember { mutableStateOf<String?>("owner".takeIf { id -> preview.nodes.any { it.id == id } }) }
-    var groupSelection by remember { mutableStateOf<String?>(null) }
     var edgeSelection by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf(false) }
     var context by remember { mutableStateOf<GraphContext?>(null) }
@@ -481,10 +495,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val groups = activeLayoutGroups(declaredGroups,graphPositions.memberships,graphPositions.groupTitles)
         val regions=projectGroupRegions(groups,graphPositions.positions,graphPositions.groupBounds)
         val boundaryProblem=nodeDrag?.let { drag -> graphPositions.positions[drag.id]?.let { nodeDropProblem(drag,it) } }
-        val feedbackText=if (graphPositions.groupTitleBusy()) {
-            if (graphPositions.pendingGroupTitle?.uncertain == true) "Speicherstatus unklar · explizit Reload verwenden"
-            else "Gruppentitel wird gespeichert …"
-        } else groupTitleMessage ?: graphFeedbackText(graphPositions,boundaryProblem,layoutMessage)
+        val feedbackText=hostGraphFeedback(graphPositions,boundaryProblem,layoutMessage,groupTitleMessage)
         val nodeLabels=assignmentMenuChoices(preview.nodes.map { it.id to it.title }).associate { it.id to it.label }
         val density=LocalDensity.current.density
         val confirmationText=graphPositions.assignmentConfirmation?.let { request ->
@@ -527,10 +538,14 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             val height=max(positions.values.maxOf { it.y }+160f, (regions.maxOfOrNull { it.y+it.height } ?: positions.values.maxOf { it.y })+12f)-minY
             fitBounds(GraphBounds(minX,minY,width,height))
         }
+        fun liveVisibleGroupIds(): Set<String> = projectGroupRegions(
+            activeLayoutGroups(declaredGroups, graphPositions.memberships, graphPositions.groupTitles),
+            graphPositions.positions, graphPositions.groupBounds).map { it.group.id }.toSet()
         fun select(target: GraphTarget) {
-            selected=(target as? GraphTarget.Node)?.id
-            groupSelection=(target as? GraphTarget.Group)?.id
-            edgeSelection=(target as? GraphTarget.Edge)?.id
+            val current = visibleGroupContext(target, liveVisibleGroupIds())
+            selected=(current as? GraphTarget.Node)?.id
+            groupSelection=(current as? GraphTarget.Group)?.id
+            edgeSelection=(current as? GraphTarget.Edge)?.id
         }
         fun Modifier.graphFocus(target: GraphTarget,label: String): Modifier =
             semantics { contentDescription=label }
@@ -584,6 +599,8 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val assignmentBusy=graphPositions.pendingAssignment!=null
         val creationBusy=graphPositions.pendingGroupCreation!=null
         fun submitAssignment(node: String, target: String) {
+            val menuTarget = context?.target
+            if (menuTarget is GraphTarget.Group && visibleGroupContext(menuTarget, liveVisibleGroupIds()) == GraphTarget.Background) return
             val expected=assignmentExpected ?: return
             if (!graphEditingAllowed(reloadState) || !layoutReady || closing || assignmentBusy || creationBusy) return
             dispatchPosition(GraphPositionAction.Assign(node,target,java.util.UUID.randomUUID().toString(),expected))
@@ -886,14 +903,15 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 val target=selected?.let { GraphTarget.Node(it) }
                     ?: groupSelection?.let { GraphTarget.Group(it) }
                     ?: edgeSelection?.let { GraphTarget.Edge(it) } ?: GraphTarget.Background
-                val world=when(target) {
-                    is GraphTarget.Node -> positions.getValue(target.id)+Offset(90f,33f)
-                    is GraphTarget.Group -> regions.first { it.group.id==target.id }.let { Offset(it.x+it.width/2,it.y+it.height/2) }
-                    is GraphTarget.Edge -> routes.getValue(target.id).label
+                val menuTarget=visibleGroupContext(target, regions.map { it.group.id }.toSet())
+                val world=when(menuTarget) {
+                    is GraphTarget.Node -> positions.getValue(menuTarget.id)+Offset(90f,33f)
+                    is GraphTarget.Group -> regions.firstOrNull { it.group.id==menuTarget.id }?.let { Offset(it.x+it.width/2,it.y+it.height/2) }
+                    is GraphTarget.Edge -> routes.getValue(menuTarget.id).label
                     GraphTarget.Area, GraphTarget.Background -> null
                 }
                 val point=world?.let { it*(density*zoom)+pan } ?: Offset(viewport.width/2f,viewport.height/2f)
-                context=GraphContext(target,IntOffset(point.x.roundToInt(),point.y.roundToInt()))
+                context=GraphContext(menuTarget,IntOffset(point.x.roundToInt(),point.y.roundToInt()))
                 true
             } else false
         }.focusable().background(palette.background).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -1133,7 +1151,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                             }
                         }
                     }
-                    context?.let { menu ->
+                    context?.takeIf { visibleGroupContext(it.target, liveVisibleGroupIds()) == it.target }?.let { menu ->
                         Popup(popupPositionProvider=object : PopupPositionProvider {
                             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
                                 layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset = IntOffset(
@@ -1279,31 +1297,37 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                         }
                                     }
                                     is GraphTarget.Group -> {
-                                        val region=regions.first { it.group.id==target.id }
-                                        DraftText("${region.group.title} · ${region.group.nodeIds.size}",card.secondary,12,true,Modifier.padding(10.dp))
-                                        val groupGeneration = titleOwner.value.generation
-                                        if (titleEnabled && target.id !in declaredGroups.map { it.id } && target.id in graphPositions.groupTitles)
-                                            DraftAction("Titel bearbeiten…",card.text,card.surface,
-                                                proof?.measured("title:open-group") ?: Modifier, enabled=titleAdmission() && pendingLayoutWrites == 0) {
-                                                groupTitleOpenCallback(titleOwner, { graphPositions },
-                                                    { GroupTitleEnvironment(layoutStore.viewId, declaredGroups.map { it.id }.toSet(), regions.map { it.group.id }.toSet()) },
-                                                    GroupTitleTarget(layoutStore.viewId,target.id,region.group.title), groupGeneration,
-                                                    ::syncTitleSource, { titleAdmission() && pendingLayoutWrites == 0 }, { context === menu }) {
-                                                    titleBuffer=it; titleError=null; dismissContext()
+                                        val region=regions.firstOrNull { it.group.id==target.id }
+                                        if (region != null) {
+                                            DraftText("${region.group.title} · ${region.group.nodeIds.size}",card.secondary,12,true,Modifier.padding(10.dp))
+                                            val groupGeneration = titleOwner.value.generation
+                                            if (titleEnabled && target.id !in declaredGroups.map { it.id } && target.id in graphPositions.groupTitles)
+                                                DraftAction("Titel bearbeiten…",card.text,card.surface,
+                                                    proof?.measured("title:open-group") ?: Modifier, enabled=titleAdmission() && pendingLayoutWrites == 0) {
+                                                    groupTitleOpenCallback(titleOwner, { graphPositions },
+                                                        { GroupTitleEnvironment(layoutStore.viewId, declaredGroups.map { it.id }.toSet(), liveVisibleGroupIds()) },
+                                                        GroupTitleTarget(layoutStore.viewId,target.id,region.group.title), groupGeneration,
+                                                        ::syncTitleSource, { titleAdmission() && pendingLayoutWrites == 0 }, { context === menu && visibleGroupContext(target, liveVisibleGroupIds()) == target }) {
+                                                        titleBuffer=it; titleError=null; dismissContext()
+                                                    }
+                                                }
+
+                                            if(layoutReady && !closing && !assignmentBusy && graphPositions.pendingDetaches.isEmpty() && graphPositions.pendingGroupCreation==null) {
+                                                DraftAction("Knoten hinzufügen ${if(assignmentChoices) "▾" else "▸"}",card.text,
+                                                    if(assignmentChoices) card.accentSurface else card.surface,
+                                                    Modifier.fillMaxWidth().then(proof?.measured("action:add-node") ?: Modifier)) {
+                                                    if (context === menu && visibleGroupContext(target, liveVisibleGroupIds()) == target) {
+                                                        if(!assignmentChoices) assignmentExpected=graphPositions.assignmentContext()
+                                                        assignmentChoices=!assignmentChoices
+                                                    }
                                                 }
                                             }
-
-                                        if(layoutReady && !closing && !assignmentBusy && graphPositions.pendingDetaches.isEmpty() && graphPositions.pendingGroupCreation==null) {
-                                            DraftAction("Knoten hinzufügen ${if(assignmentChoices) "▾" else "▸"}",card.text,
-                                                if(assignmentChoices) card.accentSurface else card.surface,
-                                                Modifier.fillMaxWidth().then(proof?.measured("action:add-node") ?: Modifier)) {
-                                                if(!assignmentChoices) assignmentExpected=graphPositions.assignmentContext()
-                                                assignmentChoices=!assignmentChoices
+                                            DraftAction("Gruppe einpassen",card.text,card.surface) {
+                                                if (context === menu && visibleGroupContext(target, liveVisibleGroupIds()) == target) {
+                                                    context=null
+                                                    fitBounds(GraphBounds(region.x-16f,region.y-16f,region.width+32f,region.height+32f))
+                                                }
                                             }
-                                        }
-                                        DraftAction("Gruppe einpassen",card.text,card.surface) {
-                                            context=null
-                                            fitBounds(GraphBounds(region.x-16f,region.y-16f,region.width+32f,region.height+32f))
                                         }
                                     }
                                     is GraphTarget.Edge -> {
