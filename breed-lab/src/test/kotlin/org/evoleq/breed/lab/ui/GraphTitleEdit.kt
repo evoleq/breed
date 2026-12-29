@@ -44,9 +44,7 @@ internal fun applyTitle(owner: TitleOwner, token: TitleToken, text: String, avai
     if (token.key.graph != scope || token.key.kind != PreviewKind.Node) return result(TitleOutcome.MissingTarget)
     val row = revision.facts.singleOrNull { it.id == token.key.encoded() } ?: return result(TitleOutcome.MissingTarget)
     val node = (row.value as? Option.Some<PreviewContent>)?.value as? PreviewContent.Node ?: return result(TitleOutcome.MissingTarget)
-    val title = text.trim()
-    if (text.codePoints().anyMatch { Character.isISOControl(it) || it == 0x2028 || it == 0x2029 } ||
-        title.codePointCount(0, title.length) !in 1..120) return result(TitleOutcome.InvalidTitle)
+    val title = normalizedGraphTitle(text) ?: return result(TitleOutcome.InvalidTitle)
     if (title == node.title) return TitleDecision(cancelTitle(owner), TitleOutcome.Unchanged)
     val candidate = revision.copy(facts = revision.facts.map {
         if (it.id == row.id) it.copy(value = Option.Some<PreviewContent>(node.copy(title = title))) else it
@@ -54,6 +52,13 @@ internal fun applyTitle(owner: TitleOwner, token: TitleToken, text: String, avai
     val publication = previewPublicationFlow(scope).evolve(owner.publication, candidate).state
     if (publication.failure != null) return result(TitleOutcome.PublicationRejected)
     return TitleDecision(owner.copy(current = candidate, publication = publication, active = null), TitleOutcome.Accepted)
+}
+
+/** Shared input rule only; stored legacy titles are never normalized by observation. */
+internal fun normalizedGraphTitle(text: String): String? {
+    val title = text.trim()
+    return if (text.codePoints().anyMatch { Character.isISOControl(it) || it == 0x2028 || it == 0x2029 } ||
+        title.codePointCount(0, title.length) !in 1..120) null else title
 }
 
 internal fun cancelTitle(owner: TitleOwner): TitleOwner = owner.copy(active = null)
