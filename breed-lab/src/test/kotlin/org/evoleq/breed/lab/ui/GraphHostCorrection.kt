@@ -44,5 +44,17 @@ internal fun publishInstalledLayoutFeedback(publish: (String, String?) -> Unit) 
     publish("Layout abgeglichen", null)
 }
 
+/** Feedback of one matching Reload receipt, published inside the host's receipt transaction.
+ * Connection presentation shows a problem in its own row; other hosts have only the shared feedback line.
+ * There the problem takes both channels, like a finished rename, so renameFeedbackAfterAction retires it
+ * on the next operation. A saving or uncertain rename keeps its messages.
+ */
+internal fun publishReloadFeedback(receipt: GraphReloadState, state: GraphPositionState, installed: Boolean,
+    connectionEnabled: Boolean, publish: (String, String?) -> Unit) {
+    val problem = receipt.problem
+    if (installed) publishInstalledLayoutFeedback(publish)
+    else if (problem != null && !connectionEnabled && !state.groupTitleBusy()) publish(problem, problem)
+}
+
 /** Toolbar capability projection only; requestReload retains execution admission. */
 internal fun hostReloadVisible(connectionEnabled: Boolean, titleEnabled: Boolean): Boolean = connectionEnabled || titleEnabled

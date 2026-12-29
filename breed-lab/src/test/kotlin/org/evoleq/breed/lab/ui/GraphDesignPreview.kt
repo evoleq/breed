@@ -270,6 +270,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 } else installGraphPositionLayout(graphPositions, GraphPositionAction.Install(
                     it.positions, it.memberships, it.groupBounds, it.groupTitles))
             }
+            val terminal = if (layout != null && positions == null) receipt.copy(problem="Reload-Abgleich fehlgeschlagen") else receipt
             val resetConnections = positions?.let { connectionFlow.evolve(connections, ConnectionAction.Reset).state }
             androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                 if (positions != null) {
@@ -279,13 +280,14 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     graphPositions = positions
                     connections = resetConnections!!
                     titleOwner.value = titles
-                    publishInstalledLayoutFeedback { storage, rename ->
-                        layoutMessage = storage
-                        groupTitleMessage = rename
-                    }
                     connectionReloads++
                 }
-                reloadState = if (layout != null && positions == null) receipt.copy(problem="Reload-Abgleich fehlgeschlagen") else receipt
+                publishReloadFeedback(terminal, graphPositions, positions != null,
+                    connectionInputEnabled(proof?.connectionMode)) { storage, rename ->
+                    layoutMessage = storage
+                    groupTitleMessage = rename
+                }
+                reloadState = terminal
             }
             if (resetConnections != null) proof?.recordConnectionState(resetConnections, layoutWriteAttempts)
         }
