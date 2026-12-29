@@ -81,6 +81,11 @@ docker compose --env-file settings.env -f compose.server.yaml up -d --build --wa
 
 The first build takes a few minutes. The server is ready when the command ends without an error.
 
+**The port is now open to everybody, without a limit per address.** Strangers get no access, but one computer
+with many open connections can keep all participants out. Allow only the participants' addresses in your
+firewall, or put a [proxy with a limit](#operate) in front. Docker opens its ports past firewalls such as `ufw`,
+so test from another computer.
+
 ### 5. Connect a participant
 
 Set `HANDOVER_HOST` and `HANDOVER_PARTICIPANT_DIR` in `settings.env`. On Linux run
@@ -109,22 +114,41 @@ echo "One finding." | handover report <reference> <full commit> CHANGES_REQUESTE
 handover result order-0001
 ```
 
+Send texts with umlauts or other special characters from Git Bash. Windows PowerShell can replace them with `?`.
+
 All commands, exit codes and rules are in the [handover guide](../HANDOVER.md).
 
 ## Give it to an agent
 
 - An agent that controls Docker controls the computer. Do not put its user into the group `docker`.
-- On Linux, save the command as `/usr/local/bin/breed-handover`, owned by root and writable only for root:
+- On Linux, move Breed's folder to `/srv/breed` and give it to root, otherwise the agent could change what is started.
+  Only the key folder, here `codex`, belongs to the container's user. Adapt `HANDOVER_PARTICIPANT_DIR` in `settings.env`.
+
+  ```sh
+  sudo chown -R root:root /srv/breed
+  sudo chmod -R go-w /srv/breed
+  sudo chown -R 65532:65532 /srv/breed/bridge/operate/codex
+  ```
+
+- Save this as `/usr/local/bin/breed-handover`:
 
   ```sh
   #!/bin/sh
-  [ "$(id -u)" = 0 ] || exec sudo -n /usr/local/bin/breed-handover "$@"
+  [ "$(/usr/bin/id -u)" = 0 ] || exec sudo -n /usr/local/bin/breed-handover "$@"
   cd /srv/breed/bridge/operate || exit 1
-  exec docker compose --env-file settings.env -f compose.participant.yaml run --rm -T participant "$@"
+  # No variable of the agent reaches Docker.
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  exec /usr/bin/env -i PATH="$PATH" HOME=/root docker compose --env-file settings.env -f compose.participant.yaml run --rm -T participant "$@"
   ```
 
-  Then allow exactly this command with `visudo -f /etc/sudoers.d/breed-handover`. Breed's folder must
-  belong to root as well, otherwise the agent could change what is started.
+  Make it executable, but writable only for root:
+
+  ```sh
+  sudo chown root:root /usr/local/bin/breed-handover
+  sudo chmod 755 /usr/local/bin/breed-handover
+  ```
+
+  Then allow exactly this command with `sudo visudo -f /etc/sudoers.d/breed-handover`. `agent` is the user of the agent:
 
   ```text
   agent ALL=(root) NOPASSWD: /usr/local/bin/breed-handover
@@ -136,18 +160,26 @@ All commands, exit codes and rules are in the [handover guide](../HANDOVER.md).
 
 ## Operate
 
+On the server, `restart` below stands for this command. It also applies changed settings, and it fails if the
+server does not come back:
+
+```sh
+docker compose --env-file settings.env -f compose.server.yaml up -d --force-recreate --wait
+```
+
 | Task | How |
 | --- | --- |
-| Add a participant | Add its certificate to `server/participants`, then restart |
-| **Block a participant** | Delete its file, then restart. Without the restart it keeps its access. Check that it is refused |
-| Restart | `docker compose --env-file settings.env -f compose.server.yaml restart server` |
+| Add a participant | `sudo install -o 65532 -g 65532 -m 600 codex.pem server/participants/codex.implementor.pem`, then `restart`. A file that the container cannot read stops the server for everybody |
+| **Block a participant** | `sudo rm server/participants/codex.implementor.pem`, then `restart`. Without it the participant keeps its access. Check that it is refused |
+| Change a setting | Edit `settings.env`, then `restart` |
 | See who did what | `docker compose --env-file settings.env -f compose.server.yaml logs server`. The log contains no texts |
 | Update | Server first: check out the new commit, then step 4. After that the participants, step 5 |
 | Go back | Check out the previous commit and repeat the same step |
-| Replace a certificate | The client gives notice 30 days ahead. Create new keys in a new folder and exchange them as in steps 2 and 3. A new server certificate needs a new `peer.pem` on every participant at the same time |
+| Replace a participant's certificate | The client gives notice 30 days ahead. Create new keys in a new folder, replace the file on the server as under "Add a participant", copy `peer.pem` into the new folder and adapt `HANDOVER_PARTICIPANT_DIR` |
+| Replace the server's certificate | Create new keys in a new folder `server2`, copy the participants with `sudo cp -r server/participants server2/`, run `sudo chown -R 65532:65532 server2`, adapt `HANDOVER_SERVER_DIR` and `restart`. Every participant needs the new `peer.pem` at the same time |
 | Key stolen or computer lost | Block at once, then create new keys. Do not restore old ones |
 | Back up | Keep the `server` folder in a safe place. Orders and reports expire after a few days |
-| Remove everything | `docker compose --env-file settings.env -f compose.server.yaml down --volumes` deletes all orders and reports |
+| Remove everything | `docker compose --env-file settings.env -f compose.server.yaml down --volumes` deletes all orders and reports. The image (`docker image rm breed-handover:local`), Breed's folder and the keys in it remain until you delete them |
 
 Nothing reports a failure by itself. Add your own monitoring for the port and the free disk space.
 
@@ -157,8 +189,9 @@ project name (`docker compose -p NAME …`) for each.
 **Behind an existing proxy:** port 443 can only be used once. Set `HANDOVER_LISTEN=127.0.0.1` and another
 port on the server, and let the proxy pass TLS through unopened for this name (Traefik: `HostSNI` with
 `tls.passthrough`, nginx: `stream` with `ssl_preread`). A proxy that opens TLS removes the participant's certificate, and
-everybody is refused. Limit the connections per address in the proxy. Without a limit, a few computers
-can block the server.
+everybody is refused. Limit the connections per address in the proxy (Traefik: `inFlightConn`, nginx: `limit_conn`).
+A proxy in a container usually does not reach `127.0.0.1` of the computer. Connect it to the Docker network
+`breed-handover-server_default` instead and use `server:9444`.
 
 ## Problems
 

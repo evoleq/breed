@@ -13,12 +13,12 @@ esac
 umask 077
 mkdir -p "$folder"
 cd "$folder"
+trap 'rm -f key.tmp' EXIT
 openssl rand -hex 32 > password
 openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days "${DAYS:-365}" \
   -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -addext "basicConstraints=critical,CA:FALSE" \
   -addext "extendedKeyUsage=$purpose" -keyout key.tmp -out certificate.pem 2>/dev/null
 openssl pkcs12 -export -name identity -inkey key.tmp -in certificate.pem -passout file:password -out identity.p12
-rm key.tmp
 echo "Created in $folder. Share only certificate.pem. Never share identity.p12 or password."
 echo "Fingerprint to compare on a second channel:"
 openssl x509 -noout -fingerprint -sha256 -in certificate.pem
