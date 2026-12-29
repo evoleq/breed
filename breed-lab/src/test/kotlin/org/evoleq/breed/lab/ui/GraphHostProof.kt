@@ -123,6 +123,8 @@ internal data class GraphHostObservation(
     val nodeTitles: Map<String, String> = emptyMap(),
     val titleBuffer: String? = null,
     val titleError: String? = null,
+    val groupTitles: Map<String, String> = emptyMap(),
+    val pendingGroupTitle: PendingGroupTitle? = null,
 )
 
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
@@ -182,10 +184,11 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
         connectionReloadProblem: String? = null, layoutWriteAttempts: Int = 0,
         graphClicks: Int = 0, contextOpen: Boolean = false,
         titleToken: TitleToken? = null, nodeTitles: Map<String,String> = emptyMap(),
-        titleBuffer: String? = null, titleError: String? = null) {
+        titleBuffer: String? = null, titleError: String? = null,
+        groupTitles: Map<String,String> = emptyMap(), pendingGroupTitle: PendingGroupTitle? = null) {
         // Read snapshot state during composition; SideEffect only publishes the committed value.
         val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, connectionReloads, connectionReloadProblem, layoutWriteAttempts, graphClicks, contextOpen, titleToken, nodeTitles, titleBuffer, titleError)
+            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, connectionReloads, connectionReloadProblem, layoutWriteAttempts, graphClicks, contextOpen, titleToken, nodeTitles, titleBuffer, titleError, groupTitles, pendingGroupTitle)
         SideEffect {
             val previous = observation
             observation = captured

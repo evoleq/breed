@@ -3,7 +3,16 @@ package org.evoleq.breed.lab.ui
 import evoleq.toolkit.types.Option
 
 internal enum class TitleOutcome { Accepted, Unchanged, InvalidTitle, MissingTarget, Unavailable, Stale, PublicationRejected }
-internal data class TitleToken(val serial: Long, val generation: Long, val key: PreviewKey)
+internal sealed interface TitleTarget {
+    data class Node(val key: PreviewKey) : TitleTarget
+    data class Group(val target: GroupTitleTarget, val context: AssignmentContext) : TitleTarget
+}
+internal data class TitleToken(val serial: Long, val generation: Long, val target: TitleTarget) {
+    constructor(serial: Long, generation: Long, key: PreviewKey) : this(serial, generation, TitleTarget.Node(key))
+    fun copy(key: PreviewKey, serial: Long = this.serial, generation: Long = this.generation): TitleToken =
+        TitleToken(serial, generation, TitleTarget.Node(key))
+    val key: PreviewKey? get() = (target as? TitleTarget.Node)?.key
+}
 internal data class TitleOwner(
     val base: PreviewRevision? = null,
     val current: PreviewRevision? = null,
@@ -41,8 +50,9 @@ internal fun applyTitle(owner: TitleOwner, token: TitleToken, text: String, avai
     if (owner.active != token || token.generation != owner.generation) return result(TitleOutcome.Stale)
     if (!available || owner.publication.failure != null) return TitleDecision(cancelTitle(owner), TitleOutcome.Unavailable)
     val revision = owner.current ?: return result(TitleOutcome.Unavailable)
-    if (token.key.graph != scope || token.key.kind != PreviewKind.Node) return result(TitleOutcome.MissingTarget)
-    val row = revision.facts.singleOrNull { it.id == token.key.encoded() } ?: return result(TitleOutcome.MissingTarget)
+    val key = token.key ?: return result(TitleOutcome.MissingTarget)
+    if (key.graph != scope || key.kind != PreviewKind.Node) return result(TitleOutcome.MissingTarget)
+    val row = revision.facts.singleOrNull { it.id == key.encoded() } ?: return result(TitleOutcome.MissingTarget)
     val node = (row.value as? Option.Some<PreviewContent>)?.value as? PreviewContent.Node ?: return result(TitleOutcome.MissingTarget)
     val title = normalizedGraphTitle(text) ?: return result(TitleOutcome.InvalidTitle)
     if (title == node.title) return TitleDecision(cancelTitle(owner), TitleOutcome.Unchanged)

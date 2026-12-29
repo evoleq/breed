@@ -201,7 +201,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
     var layoutMessage by remember { mutableStateOf("Layout wird geladen …") }
     var groupTitleMessage by remember { mutableStateOf<String?>(null) }
     var assignmentTrace by remember { mutableStateOf(AssignmentTrace()) }
-    fun dispatchPosition(action: GraphPositionAction) {
+    fun dispatchPositionWithObservation(action: GraphPositionAction, titleSourceObserved: Boolean) {
         if (!hostLifetime.valid) return
         if (closing && action !is GraphPositionAction.AssignmentWritten && action !is GraphPositionAction.AssignmentFailed &&
             action !is GraphPositionAction.DetachWritten && action !is GraphPositionAction.DetachFailed &&
@@ -216,7 +216,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
             if (!admitGroupTitleHostRequest(action, { graphPositions }, ::environment,
                     { hostLifetime.valid && !closing && graphEditingAllowed(reloadState) && renameAdmission.available() },
-                    ::syncTitleSource)) return
+                    { if (!titleSourceObserved) syncTitleSource() })) return
             graphPositionFlow(environment())
         } else positionFlow
         val evolved = currentFlow.evolve(graphPositions, action)
@@ -253,6 +253,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         }
     }
+    fun dispatchPosition(action: GraphPositionAction) = dispatchPositionWithObservation(action, false)
     // Admission precedes launching IO. Only the matching terminal receipt may install/reset.
     fun finishReload(id: Long, completion: GraphReloadCompletion, fresh: GroupTitleFreshRead? = null) {
         if (!hostLifetime.valid) return
@@ -509,6 +510,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             connections=connections, connectionReloads=connectionReloads, connectionReloadProblem=reloadState.problem, layoutWriteAttempts=layoutWriteAttempts, graphClicks=graphClicks, contextOpen=context!=null,
             titleToken=titleOwner.value.active, nodeTitles=preview.nodes.associate { it.id to it.title },
             titleBuffer=titleBuffer.takeIf { titleOwner.value.active != null }, titleError=titleError,
+            groupTitles=graphPositions.groupTitles, pendingGroupTitle=graphPositions.pendingGroupTitle,
             creationName=groupName.takeIf { groupEditor },creationIntent=if(groupEditor) (context?.target as? GraphTarget.Node)?.let { target ->
                 nodeCreationIntent(nodeLabels.getValue(target.id),
                     (graphPositions.memberships[target.id] as? LayoutMembership.Group)?.id,
@@ -802,7 +804,13 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 if (proof != null && !proof.graphHasFocus) focusRequester.requestFocus()
             }
         }
+        fun groupTitleEnvironment() = GroupTitleEnvironment(layoutStore.viewId,
+            declaredGroups.map { it.id }.toSet(), regions.map { it.group.id }.toSet())
         titleOwner.value.active?.let { token ->
+            val groupTarget = token.target as? TitleTarget.Group
+            fun editorAvailable(): Boolean = if (groupTarget == null) titleAdmission() else
+                groupTitleAvailable(titleOwner.value, token, graphPositions, groupTitleEnvironment(),
+                    titleAdmission() && pendingLayoutWrites == 0)
             val fieldFocus = remember(token) { FocusRequester() }
             fun dismissTitle() {
                 if (titleOwner.value.active != token) return
@@ -816,19 +824,39 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) { dismissTitle(); true } else false
                     }, verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                    DraftText("Titel bearbeiten",card.text,18,true)
+                    DraftText(if (groupTarget == null) "Titel bearbeiten" else "Gruppentitel bearbeiten",card.text,18,true)
+                    if (groupTarget != null) DraftText("Wird lokal im Layout gespeichert.",card.secondary,12)
                     DraftText("Titel",card.secondary,12)
                     BasicTextField(titleBuffer,{ text ->
-                        titleFieldCallback(titleOwner, token, ::syncTitleSource, ::titleAdmission) { titleBuffer=text; titleError=null }
+                        titleFieldCallback(titleOwner, token, ::syncTitleSource, ::editorAvailable) { titleBuffer=text; titleError=null }
                     },
                         Modifier.fillMaxWidth().border(1.dp,card.secondary,RoundedCornerShape(6.dp)).padding(10.dp)
                             .then(proof?.measured("title:field") ?: Modifier).focusRequester(fieldFocus)
-                            .semantics { contentDescription="Knotentitel" },
+                            .semantics { contentDescription=if (groupTarget == null) "Knotentitel" else "Gruppentitel" },
                         textStyle=TextStyle(color=card.text,fontSize=14.sp),singleLine=true)
                     titleError?.let { DraftText(it,errorInk,13,modifier=Modifier.semantics { contentDescription=it }) }
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         DraftAction("Apply",card.text,card.accentSurface,proof?.measured("title:apply") ?: Modifier) {
-                            titleApplyCallback(titleOwner, token, titleBuffer, titleScope,
+                            if (groupTarget != null) {
+                                groupTitleApplyCallback(titleOwner, token, titleBuffer, { graphPositions },
+                                    ::groupTitleEnvironment, ::syncTitleSource,
+                                    { titleAdmission() && pendingLayoutWrites == 0 }) { result ->
+                                    when (result) {
+                                        is GroupTitleDecision.Accepted -> {
+                                            titleError=null
+                                            dispatchPositionWithObservation(GraphPositionAction.RenameGroup(
+                                                GroupTitleRequestId(java.util.UUID.randomUUID().toString()),
+                                                result.change.target, result.change.title, groupTarget.context), true)
+                                            focusRequester.requestFocus()
+                                        }
+                                        GroupTitleDecision.Unchanged -> { titleError=null; focusRequester.requestFocus() }
+                                        is GroupTitleDecision.Rejected -> {
+                                            titleError="1–120 Zeichen; keine Zeilenumbrüche oder Steuerzeichen."
+                                            fieldFocus.requestFocus()
+                                        }
+                                    }
+                                }
+                            } else titleApplyCallback(titleOwner, token, titleBuffer, titleScope,
                                 ::syncTitleSource, ::titleAdmission, { focusRequester.requestFocus() }) { result ->
                                 when(result.outcome) {
                                     TitleOutcome.Accepted, TitleOutcome.Unchanged -> { titleError=null; focusRequester.requestFocus() }
@@ -1253,6 +1281,18 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                     is GraphTarget.Group -> {
                                         val region=regions.first { it.group.id==target.id }
                                         DraftText("${region.group.title} · ${region.group.nodeIds.size}",card.secondary,12,true,Modifier.padding(10.dp))
+                                        val groupGeneration = titleOwner.value.generation
+                                        if (titleEnabled && target.id !in declaredGroups.map { it.id } && target.id in graphPositions.groupTitles)
+                                            DraftAction("Titel bearbeiten…",card.text,card.surface,
+                                                proof?.measured("title:open-group") ?: Modifier, enabled=titleAdmission() && pendingLayoutWrites == 0) {
+                                                groupTitleOpenCallback(titleOwner, { graphPositions },
+                                                    { GroupTitleEnvironment(layoutStore.viewId, declaredGroups.map { it.id }.toSet(), regions.map { it.group.id }.toSet()) },
+                                                    GroupTitleTarget(layoutStore.viewId,target.id,region.group.title), groupGeneration,
+                                                    ::syncTitleSource, { titleAdmission() && pendingLayoutWrites == 0 }, { context === menu }) {
+                                                    titleBuffer=it; titleError=null; dismissContext()
+                                                }
+                                            }
+
                                         if(layoutReady && !closing && !assignmentBusy && graphPositions.pendingDetaches.isEmpty() && graphPositions.pendingGroupCreation==null) {
                                             DraftAction("Knoten hinzufügen ${if(assignmentChoices) "▾" else "▸"}",card.text,
                                                 if(assignmentChoices) card.accentSurface else card.surface,
