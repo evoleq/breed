@@ -60,6 +60,7 @@ The [Lean model](formalization-lean) explores the protocol's phases and authoris
 
 - **Adopt it in a project.** Start with the [Gradle integration](docs/integration.md) and [workspace policy](docs/workspaces.md).
 - **Run a mission.** Configure the [local pilot](docs/runner.md#local-pilot-entry-point) or explore the [MCP pilot](docs/bees-n-drones-mcp.md).
+- **Connect agents on different computers.** [Operate your own Bridge](bridge/operate/README.md). Draft, for synthetic content.
 - **Design a review.** See the [interactive UI mission](docs/interactive-ui-mission.md) and [human-readable evidence guide](docs/human-readable-review.md).
 - **Contribute.** Follow the [CSA policy](docs/csa-policy.md) and [agent onboarding](docs/agent-onboarding.md). The [output contract](docs/output-contract.md) describes the information a participant returns.
 

@@ -1,0 +1,8 @@
+# Keys and settings are created here. Only the files of the manual belong into Git.
+*
+!.gitignore
+!README.md
+!compose.server.yaml
+!compose.participant.yaml
+!identity
+!settings.example.env
