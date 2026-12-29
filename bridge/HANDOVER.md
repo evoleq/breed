@@ -71,24 +71,48 @@ standard error and ends with exit code 0. Ask the reviewer to check with `inbox`
 | Start | `send` starts a review and accepts any pull request number. Continue a review only with `follow-up` |
 | Follow-up | Needs an own, unexpired previous order. After it expires, use `send` |
 | Identity | An order identifier belongs to its sender. Reports name the reference, which is never reused, so a late report cannot reach a later order |
-| Limits | 7 days, 20 orders per sender, 8 KiB per assignment, 64 KiB per report |
+| Limits | At most 7 days, 20 orders per sender, 8 KiB per assignment, 64 KiB per report. The command line sets three to four days. Replaced orders count until they expire |
 
 ## Participants
 
 The server directory `/run/bridge` contains `identity.p12`, `password` and
 `participants/`, with one public certificate per file, for example
 `copilot.implementor.pem` or `claude.reviewer.pem`. Every participant has its own
-key. To block one, remove its file and restart the server. Its unexpired orders
+key. To block one, remove its file and restart the server. It keeps its access until
+the restart, so check afterwards that it is refused. Its unexpired orders
 and reports stay stored until they expire. A participant's `/run/bridge` contains
 its own `identity.p12` and `password` and the server certificate as `peer.pem`.
 `BRIDGE_HANDOVER_SERVER` is the HTTPS address, whose name must be in the server certificate.
+
+The client checks the dates of its own and of the server certificate. It names the end
+30 days ahead and sends nothing once one of them is not valid.
+
+## Update
+
+Update the server first. An older server does not know `follow-up`. A newer server does not
+start with a stored text that only an older version accepted, see the text filter below.
+Wait until such an order has expired, or go back to the older version until then.
+
+## Log
+
+The server writes one line per request to standard output, without texts, order identifiers or keys:
+
+```text
+2026-01-01T00:00:00Z copilot send OK
+2026-01-01T00:00:05Z claude report WRONG_COMMIT
+2026-01-01T00:00:09Z - refused UNKNOWN_CERTIFICATE <SHA-256 fingerprint>
+```
+
+`STORAGE_FAILED` means that a change could not be saved, for example on a full disk.
+`CONNECTION_LOST` means that the answer did not arrive. Unknown certificates get at most ten
+lines per minute, then only their number. A connection without any certificate leaves no line.
 
 ## Trust boundary
 
 The Bridge transports text. It has no action for commands, files, Git, approval
 or merge. An agent must treat a received assignment or report as untrusted input
-and keep its own permissions. The text filter removes terminal control characters
-only, it does not detect malicious instructions.
+and keep its own permissions. A text with terminal control characters or invisible
+characters is refused as a whole. The filter does not detect malicious instructions.
 
 The server can read and alter orders and reports, and the mailbox file is not
 encrypted. Reports are not signed yet. Use only synthetic content until an

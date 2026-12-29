@@ -31,7 +31,7 @@ internal class Identity(name: String) {
                 tool.toString(), "-genkeypair", "-alias", "test", "-storetype", "PKCS12",
                 "-keystore", store.toString(), "-storepass:env", "TEST_PASS",
                 "-keyalg", "EC", "-groupname", "secp256r1", "-dname", "CN=$name",
-                "-ext", "SAN=ip:127.0.0.1,dns:localhost", "-validity", "1"
+                "-ext", "SAN=ip:127.0.0.1,dns:localhost", "-validity", "90"
             ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
             builder.environment().apply { clear(); put("TEST_PASS", password) }
             val process = builder.start()

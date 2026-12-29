@@ -10,10 +10,8 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.security.SecureRandom
-import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.time.Clock
-import java.util.Date
 import java.util.HexFormat
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -23,7 +21,7 @@ private const val maximumRequestBytes = 66 * 1024
 
 /** Terminates mutual TLS itself, because the client certificate decides who is speaking. */
 internal class HandoverServer(
-    private val identity: HandoverIdentity, directory: Path, clock: Clock, address: InetSocketAddress
+    private val identity: HandoverIdentity, directory: Path, clock: Clock, address: InetSocketAddress, log: HandoverLog
 ) : AutoCloseable {
     private val store = MailboxStore(directory, clock)
     // A stalled handshake occupies a worker. The image bounds connections and request time, see compose.handover.yaml.
@@ -45,10 +43,8 @@ internal class HandoverServer(
                 })
         }
         server.executor = workers
-        server.createContext("/", HandoverHttp(identity, store, clock))
-        cleanup.scheduleWithFixedDelay({
-            try { store.removeExpired() } catch (_: IOException) { System.err.println("Expired handovers could not be removed.") }
-        }, 1, 1, TimeUnit.HOURS)
+        server.createContext("/", HandoverHttp(identity, store, clock, log))
+        cleanup.scheduleWithFixedDelay(store::removeExpired, 1, 1, TimeUnit.HOURS)
         server.start()
     }
 
@@ -65,20 +61,34 @@ internal class HandoverServer(
 
 /** Translates each action into the mailbox rules. It neither decides nor starts anything itself. */
 private class HandoverHttp(
-    private val identity: HandoverIdentity, private val store: MailboxStore, private val clock: Clock
+    private val identity: HandoverIdentity, private val store: MailboxStore, private val clock: Clock, private val log: HandoverLog
 ) : HttpHandler {
     override fun handle(exchange: HttpExchange) {
+        val certificate = (exchange as HttpsExchange).certificate()
+        val participant = certificate?.let(identity::participant)
+        var outcome = "FAILED"
         try {
-            exchange.use { it.route() }
+            exchange.use {
+                outcome = when {
+                    participant == null -> it.answer(403, "UNKNOWN_PARTICIPANT")
+                    !certificate.isCurrent() -> it.answer(403, "CERTIFICATE_NOT_VALID_NOW")
+                    else -> it.route(participant)
+                }
+            }
+        } catch (_: StorageFailure) {
+            outcome = "STORAGE_FAILED"
         } catch (_: IOException) {
-            // The client can repeat the same request safely. See OrderId.
+            // A change may be stored. The client can repeat the same request safely. See OrderId.
+            outcome = "CONNECTION_LOST"
+        } finally {
+            if (participant == null) log.refused(certificate) else log.answered(participant, exchange.action(), outcome)
         }
     }
 
-    private fun HttpExchange.route() {
-        val participant = (this as HttpsExchange).participant() ?: return answer(403, "UNKNOWN_PARTICIPANT")
+    /** Returns the outcome for the log. */
+    private fun HttpExchange.route(participant: ClientId): String {
         val path = requestURI.toString()
-        try {
+        return try {
             when {
                 requestMethod == "POST" && path == "/v1/orders" -> {
                     val order = readOrder(readBody())
@@ -114,16 +124,15 @@ private class HandoverHttp(
     private fun openOrders(participant: ClientId) =
         store.read { box, now -> box.openOrders(identity.roster, participant, now) }
 
-    /** The TLS layer has verified possession of the key. Expiry is checked again for long connections. */
-    private fun HttpsExchange.participant(): ClientId? = try {
-        val certificate = sslSession.peerCertificates.first() as X509Certificate
-        certificate.checkValidity(Date.from(clock.instant()))
-        identity.participant(certificate)
+    /** The TLS layer has verified possession of the key. */
+    private fun HttpsExchange.certificate(): X509Certificate? = try {
+        sslSession.peerCertificates.first() as X509Certificate
     } catch (_: SSLPeerUnverifiedException) {
         null
-    } catch (_: CertificateException) {
-        null
     }
+
+    /** Checked for each request, because a connection can outlive its certificate. */
+    private fun X509Certificate.isCurrent() = isValidAt(clock.instant())
 
     private fun HttpExchange.readBody(): ByteArray {
         require("Transfer-Encoding" !in requestHeaders && "Content-Encoding" !in requestHeaders)
@@ -141,26 +150,43 @@ private class HandoverHttp(
             checkNotNull(box.sent(participant, id)) { "An accepted order must be in the mailbox" }.order.target().toByteArray()
         }
 
-    private fun HttpExchange.publishStatus(result: HandoverResult<HandoverStatus>) {
+    private fun HttpExchange.publishStatus(result: HandoverResult<HandoverStatus>): String {
         if (result is HandoverResult.Accepted) {
             responseHeaders.set("Superseded", result.value.superseded.toString())
-            if (result.value.report == null) return sendResponseHeaders(204, -1)
+            if (result.value.report == null) {
+                sendResponseHeaders(204, -1)
+                return "NO_REPORT"
+            }
         }
-        publish(result) { checkNotNull(it.report).toDocument().encode() }
+        return publish(result) { checkNotNull(it.report).toDocument().encode() }
     }
 
-    private fun <T> HttpExchange.publish(result: HandoverResult<T>, encode: (T) -> ByteArray) = when (result) {
-        is HandoverResult.Accepted -> send(200, encode(result.value))
+    private fun <T> HttpExchange.publish(result: HandoverResult<T>, encode: (T) -> ByteArray): String = when (result) {
+        is HandoverResult.Accepted -> "OK".also { send(200, encode(result.value)) }
         is HandoverResult.Rejected -> answer(result.reason.status(), result.reason.name)
     }
 
-    private fun HttpExchange.answer(status: Int, reason: String) = send(status, "$reason\n".toByteArray())
+    private fun HttpExchange.answer(status: Int, reason: String) = reason.also { send(status, "$it\n".toByteArray()) }
 
     private fun HttpExchange.send(status: Int, body: ByteArray) {
         responseHeaders.set("Cache-Control", "no-store")
         responseHeaders.set("Content-Type", "text/plain; charset=utf-8")
         sendResponseHeaders(status, if (body.isEmpty()) -1 else body.size.toLong())
         if (body.isNotEmpty()) responseBody.use { it.write(body) }
+    }
+}
+
+/** A fixed word per action. The path itself comes from the sender and does not belong into the log. */
+private fun HttpExchange.action(): String {
+    val path = requestURI.toString()
+    return when {
+        requestMethod == "POST" && path == "/v1/orders" -> "send"
+        requestMethod == "POST" && path == "/v1/follow-ups" -> "follow-up"
+        requestMethod == "GET" && path == "/v1/orders" -> "inbox"
+        requestMethod == "GET" && path.startsWith("/v1/orders/") -> "show"
+        requestMethod == "POST" && path == "/v1/reports" -> "report"
+        requestMethod == "GET" && path.startsWith("/v1/reports/") -> "result"
+        else -> "unknown"
     }
 }
 

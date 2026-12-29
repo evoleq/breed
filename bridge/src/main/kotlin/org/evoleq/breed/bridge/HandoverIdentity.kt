@@ -19,7 +19,7 @@ internal class HandoverIdentity private constructor(
     fun participant(certificate: X509Certificate): ClientId? = participants[certificate]
 
     companion object {
-        fun load(directory: Path): HandoverIdentity {
+        fun load(directory: Path, log: HandoverLog): HandoverIdentity {
             val keys = OwnKeys.load(directory)
             val files = Files.list(directory.resolve("participants")).use { it.toList() }
             require(files.isNotEmpty()) { "At least one participant is required" }
@@ -35,7 +35,7 @@ internal class HandoverIdentity private constructor(
                 "Participants and server must use distinct keys"
             }
             return HandoverIdentity(
-                keys.context(entries.map { it.third }),
+                keys.context(entries.map { it.third }, log::refused),
                 Roster(entries.associate { it.first to it.second }),
                 entries.associate { it.third to it.first }
             )
