@@ -132,7 +132,7 @@ internal fun graphDesignPreview() = graphDesignPreview(
 )
 
 /** Injectable observable synthetic facts; the default entry and layout schema remain unchanged. */
-internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHostProof? = null) = application(exitProcessOnExit = proof == null) {
+internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHostProof? = null, groupTitleEntry: GroupTitleHostEntry? = null) = application(exitProcessOnExit = proof == null) {
     val titleScope = proof?.connectionScope ?: "ui004-synthetic-process-v1"
     val titleOwner = rememberTitleOwner(source, titleScope)
     val publication = titleOwner.value.publication
@@ -193,37 +193,44 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         declaredMemberships(declaredGroups),
     )) }
     val layoutStore = remember { JsonGraphLayoutStore(proof?.layoutPath ?: previewLayoutPath(), proof?.connectionScope ?: "ui004-synthetic-process-v1") }
+    val hostLifetime = remember { GroupTitleHostLifetime() }
+    val renameAdmission = remember { GroupTitleHostAdmission() }
     val pendingDrops = remember { Channel<GraphPositionCommand>(Channel.UNLIMITED) }
     var layoutReady by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var layoutMessage by remember { mutableStateOf("Layout wird geladen …") }
+    var groupTitleMessage by remember { mutableStateOf<String?>(null) }
     var assignmentTrace by remember { mutableStateOf(AssignmentTrace()) }
     fun dispatchPosition(action: GraphPositionAction) {
+        if (!hostLifetime.valid) return
         if (closing && action !is GraphPositionAction.AssignmentWritten && action !is GraphPositionAction.AssignmentFailed &&
             action !is GraphPositionAction.DetachWritten && action !is GraphPositionAction.DetachFailed &&
-            action !is GraphPositionAction.GroupCreationWritten && action !is GraphPositionAction.GroupCreationFailed) return
+            action !is GraphPositionAction.GroupCreationWritten && action !is GraphPositionAction.GroupCreationFailed &&
+            action !is GraphPositionAction.GroupTitleCompleted) return
         if(!graphEditingAllowed(reloadState)) return
-        val evolved = positionFlow.evolve(graphPositions, action)
+        val currentFlow = if (action is GraphPositionAction.RenameGroup) {
+            if (!renameAdmission.available()) return
+            syncTitleSource()
+            if (!renameAdmission.available()) return
+            val liveGroups = activeLayoutGroups(declaredGroups, graphPositions.memberships, graphPositions.groupTitles)
+            val visible = projectGroupRegions(liveGroups, graphPositions.positions, graphPositions.groupBounds).map { it.group.id }.toSet()
+            graphPositionFlow(GroupTitleEnvironment(layoutStore.viewId, declaredGroups.map { it.id }.toSet(), visible))
+        } else positionFlow
+        val evolved = currentFlow.evolve(graphPositions, action)
         graphPositions = evolved.state
         evolved.commands.forEach { command ->
-            // Pure fragment only: rename storage/UI integration is a later authorized slice.
-            if (command is GraphPositionCommand.PersistGroupTitle) {
-                graphPositions = positionFlow.evolve(graphPositions, unsupportedGroupTitleCommand(command)).state
-                layoutMessage = "Gruppentitel-Speicherung wird noch nicht unterstützt"
-                return@forEach
-            }
             layoutWriteAttempts++
             proof?.recordConnectionState(connections, layoutWriteAttempts)
             layoutMessage = when (command) {
-                is GraphPositionCommand.PersistGroupTitle -> "Gruppentitel-Speicherung wird noch nicht unterstützt"
+                is GraphPositionCommand.RecoverGroupTitle -> "Gruppentitel wird abgeglichen …"
+                is GraphPositionCommand.PersistGroupTitle -> "Gruppentitel wird gespeichert …"
                 is GraphPositionCommand.PersistNode, is GraphPositionCommand.PersistNodes -> "Layout wird gespeichert …"
                 is GraphPositionCommand.PersistAssignment -> "Gruppenzuordnung wird gespeichert …"
                 is GraphPositionCommand.PersistDetach -> "Gruppenzuordnung wird gespeichert …"
                 is GraphPositionCommand.PersistGroupCreation -> "Gruppe wird gespeichert …"
             }
-            pendingLayoutWrites++
-            val queued = pendingDrops.trySend(command).isSuccess
-            if(!queued) pendingLayoutWrites--
+            if (command is GraphPositionCommand.PersistGroupTitle) groupTitleMessage = layoutMessage
+            val queued = enqueueGraphLayout(pendingDrops, command) { pendingLayoutWrites += it }
             val requestId=when(command) {
                 is GraphPositionCommand.PersistAssignment -> command.assignment.requestId
                 is GraphPositionCommand.PersistGroupCreation -> command.creation.requestId
@@ -232,13 +239,42 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             if(requestId!=null) assignmentTrace=assignmentTrace.copy(requestId=requestId,intents=assignmentTrace.intents+1)
             if (!queued) {
                 graphPositions = positionFlow.evolve(graphPositions, when(command) {
+                    is GraphPositionCommand.PersistGroupTitle -> GroupTitleWriteResult(command.intent, GroupTitleOutcome.DefiniteFailure).receipt()
                     is GraphPositionCommand.PersistAssignment -> GraphPositionAction.AssignmentFailed(command.assignment.requestId)
                     is GraphPositionCommand.PersistDetach -> GraphPositionAction.DetachFailed(command.id,command.requestId)
                     is GraphPositionCommand.PersistGroupCreation -> GraphPositionAction.GroupCreationFailed(command.creation.requestId)
                     else -> return@forEach
                 }).state
                 layoutMessage = "Speicherung nicht angenommen"
+                if (command is GraphPositionCommand.PersistGroupTitle) groupTitleMessage = layoutMessage
             }
+        }
+    }
+    // Admission precedes launching IO. Only the matching terminal receipt may install/reset.
+    fun finishReload(id: Long, completion: GraphReloadCompletion, fresh: GroupTitleFreshRead? = null) {
+        if (!hostLifetime.valid) return
+        completeTitleReload(reloadState, id, completion, titleOwner.value, titleScope, reloadFlow) { receipt, titles, layout ->
+            if (!hostLifetime.valid || reloadState.pending != id) return@completeTitleReload
+            // Prepare all immutable values before publishing the matching receipt.
+            val positions = layout?.let {
+                if (fresh != null) {
+                    prepareGroupTitleHostRecovery(graphPositions, fresh, it,
+                        GroupTitleEnvironment(layoutStore.viewId, declaredGroups.map { group -> group.id }.toSet(), emptySet()))
+                } else positionFlow.evolve(graphPositions, GraphPositionAction.Install(
+                    it.positions, it.memberships, it.groupBounds, it.groupTitles)).state
+            }
+            val resetConnections = positions?.let { connectionFlow.evolve(connections, ConnectionAction.Reset).state }
+            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                if (positions != null) {
+                    graphPositions = positions
+                    connections = resetConnections!!
+                    titleOwner.value = titles
+                    groupTitleMessage = null
+                    connectionReloads++
+                }
+                reloadState = if (layout != null && positions == null) receipt.copy(problem="Reload-Abgleich fehlgeschlagen") else receipt
+            }
+            if (resetConnections != null) proof?.recordConnectionState(resetConnections, layoutWriteAttempts)
         }
     }
     LaunchedEffect(layoutStore) {
@@ -259,12 +295,39 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         }
         layoutReady = true
         for (command in pendingDrops) {
+            if (command is GraphPositionCommand.RecoverGroupTitle) {
+                try {
+                    val fresh = withContext(Dispatchers.IO) {
+                        layoutStore.readGroupTitleRecovery(GroupTitleWriteResult(command.intent, GroupTitleOutcome.Uncertain))
+                    }
+                    if (hostLifetime.valid && !closing && reloadState.pending == command.reloadId &&
+                        graphPositions.pendingGroupTitle == PendingGroupTitle(command.intent, true)) {
+                        val layout = (fresh.read as? LayoutRead.Loaded)?.layout
+                        finishReload(command.reloadId, layout?.let { GraphReloadCompletion.Success(it) }
+                            ?: GraphReloadCompletion.Failure, fresh)
+                    }
+                } finally { if (hostLifetime.valid) pendingLayoutWrites-- }
+                continue
+            }
+            if (command is GraphPositionCommand.PersistGroupTitle) {
+                executeGroupTitleWrite(command.intent,
+                    { layoutStore.renameGroupTitle(command.intent, declaredGroups.map { it.id }.toSet()) },
+                    { hostLifetime.valid },
+                    { dispatchPosition(it.receipt()); layoutMessage = when(it.outcome) {
+                        GroupTitleOutcome.Saved -> "Gruppentitel gespeichert"
+                        GroupTitleOutcome.DefiniteFailure -> "Gruppentitel nicht gespeichert"
+                        GroupTitleOutcome.Uncertain -> "Speicherstatus unklar · explizit Reload verwenden"
+                    }; groupTitleMessage = layoutMessage },
+                    { if (hostLifetime.valid) pendingLayoutWrites-- })
+                continue
+            }
             if (command is GraphPositionCommand.PersistAssignment || command is GraphPositionCommand.PersistGroupCreation) {
                 assignmentTrace = assignmentTrace.copy(writes=assignmentTrace.writes+1)
             }
             val result = try { withContext(Dispatchers.IO) {
                 when (command) {
-                    is GraphPositionCommand.PersistGroupTitle -> LayoutWrite.Failed("Gruppentitel-Speicherung wird noch nicht unterstützt")
+                    is GraphPositionCommand.RecoverGroupTitle -> LayoutWrite.Failed("Recovery is handled by the queue owner")
+                    is GraphPositionCommand.PersistGroupTitle -> LayoutWrite.Failed("Title write already handled by queue owner")
                     // Authorized isolated single-writer fixture: preserve all pinned geometry with
                     // the existing merge operation. This does not claim multi-writer conflict safety.
                     is GraphPositionCommand.PersistAssignment -> command.assignment.let { pending ->
@@ -317,27 +380,6 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         exitApplication()
     }
 
-    // Admission precedes launching IO. Only the matching terminal receipt may install/reset.
-    fun finishReload(id: Long, completion: GraphReloadCompletion) {
-        completeTitleReload(reloadState, id, completion, titleOwner.value, titleScope, reloadFlow) { receipt, titles, layout ->
-            // Prepare all immutable values before publishing the matching receipt.
-            val positions = layout?.let {
-                positionFlow.evolve(graphPositions, GraphPositionAction.Install(
-                    it.positions, it.memberships, it.groupBounds, it.groupTitles)).state
-            }
-            val resetConnections = positions?.let { connectionFlow.evolve(connections, ConnectionAction.Reset).state }
-            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-                if (positions != null) {
-                    graphPositions = positions
-                    connections = resetConnections!!
-                    titleOwner.value = titles
-                    connectionReloads++
-                }
-                reloadState = receipt
-            }
-            if (resetConnections != null) proof?.recordConnectionState(resetConnections, layoutWriteAttempts)
-        }
-    }
     LaunchedEffect(connectionReloadRequest) {
         val id=connectionReloadRequest ?: return@LaunchedEffect
         // Only storage and layout decoding failures are translated here. Policy failures
@@ -422,6 +464,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 pendingDrops.close()
             }
             onDispose {
+                hostLifetime.valid = false
+                groupTitleEntry?.submit = null
+                groupTitleEntry?.requestReload = null
                 // Retained menu callbacks must also lose admission after the window dies.
                 closing = true
                 titleOwner.value = cancelTitle(titleOwner.value)
@@ -432,7 +477,10 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val groups = activeLayoutGroups(declaredGroups,graphPositions.memberships,graphPositions.groupTitles)
         val regions=projectGroupRegions(groups,graphPositions.positions,graphPositions.groupBounds)
         val boundaryProblem=nodeDrag?.let { drag -> graphPositions.positions[drag.id]?.let { nodeDropProblem(drag,it) } }
-        val feedbackText=graphFeedbackText(graphPositions,boundaryProblem,layoutMessage)
+        val feedbackText=if (graphPositions.groupTitleBusy()) {
+            if (graphPositions.pendingGroupTitle?.uncertain == true) "Speicherstatus unklar · explizit Reload verwenden"
+            else "Gruppentitel wird gespeichert …"
+        } else groupTitleMessage ?: graphFeedbackText(graphPositions,boundaryProblem,layoutMessage)
         val nodeLabels=assignmentMenuChoices(preview.nodes.map { it.id to it.title }).associate { it.id to it.label }
         val density=LocalDensity.current.density
         val confirmationText=graphPositions.assignmentConfirmation?.let { request ->
@@ -537,8 +585,50 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             dismissContext()
             focusRequester.requestFocus()
         }
+        fun requestReload() {
+            if (!hostLifetime.valid) return
+            val admission = when {
+                !layoutReady -> GraphReloadAdmission.NotReady
+                closing -> GraphReloadAdmission.Closing
+                graphPositions.pendingAssignment != null -> GraphReloadAdmission.Assignment
+                graphPositions.pendingDetaches.isNotEmpty() -> GraphReloadAdmission.PendingDetach
+                graphPositions.assignmentConfirmation!=null -> GraphReloadAdmission.AssignmentConfirmation
+                graphPositions.pendingGroupCreation != null -> GraphReloadAdmission.GroupCreation
+                pointerPressed || connections.gesture!=null || areaGesture || origins.isNotEmpty() -> GraphReloadAdmission.Gesture
+                context!=null || groupEditor || titleOwner.value.active != null -> GraphReloadAdmission.Context
+                pendingLayoutWrites>0 || graphPositions.pendingGroupTitle?.uncertain == false -> GraphReloadAdmission.LayoutSave
+                else -> GraphReloadAdmission.Ready
+            }
+            val admitted=reloadFlow.evolve(reloadState,GraphReloadAction.Request(++reloadSerial,admission))
+            reloadState=admitted.state
+            admitted.commands.forEach { command ->
+                if(command is GraphReloadCommand.Read) {
+                    val uncertain = graphPositions.pendingGroupTitle?.takeIf { it.uncertain }
+                    if (uncertain != null) {
+                        if (!enqueueGraphLayout(pendingDrops, GraphPositionCommand.RecoverGroupTitle(command.id, uncertain.intent)) { pendingLayoutWrites += it }) {
+                            finishReload(command.id, GraphReloadCompletion.Failure)
+                        }
+                    } else connectionReloadRequest=command.id
+                    gestureEpoch++
+                }
+            }
+        }
+        SideEffect {
+            renameAdmission.available = {
+                titleEnabled && hostLifetime.valid && layoutReady && !closing && graphEditingAllowed(reloadState) &&
+                    pendingLayoutWrites == 0 && !graphPositions.groupTitleBusy() &&
+                    graphPositions.pendingAssignment == null && graphPositions.pendingGroupCreation == null &&
+                    graphPositions.pendingDetaches.isEmpty() && graphPositions.assignmentConfirmation == null &&
+                    !pointerPressed && connections.gesture == null && !areaGesture && origins.isEmpty() &&
+                    !assignmentChoices && !groupEditor && !captionEditing && context == null &&
+                    titleOwner.value.active == null && titleOwner.value.sourceFailure == null &&
+                    titleOwner.value.publication.failure == null
+            }
+            groupTitleEntry?.submit = ::dispatchPosition
+            groupTitleEntry?.requestReload = ::requestReload
+        }
         fun titleAdmission(): Boolean = titleEnabled && layoutReady && !closing && graphEditingAllowed(reloadState) &&
-            !assignmentBusy && !creationBusy && graphPositions.pendingDetaches.isEmpty() &&
+            !graphPositions.groupTitleBusy() && !assignmentBusy && !creationBusy && graphPositions.pendingDetaches.isEmpty() &&
             graphPositions.assignmentConfirmation == null && !pointerPressed && connections.gesture == null &&
             !areaGesture && origins.isEmpty() && !assignmentChoices && !groupEditor && !captionEditing
         maintainTitleAdmission(titleOwner, titleAdmission())
@@ -555,7 +645,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         })
         val areaNodes=areaNodeIds(areaSelection,scene.nodes)
         val startGesture by rememberUpdatedState<(Offset,Boolean)->Boolean>(start@{ point,secondary ->
-            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@start false
+            if (graphPositions.groupTitleBusy() || titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@start false
             dismissContext()
             focusRequester.requestFocus()
             val target=if(secondary && connectionEnabled) pressedTarget else hit(point)
@@ -601,7 +691,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     pressedWorld.x+delta.x/(density*zoom),pressedWorld.y+delta.y/(density*zoom))))
                 return@move
             }
-            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@move
+            if (graphPositions.groupTitleBusy() || titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@move
             val selection=areaSelection
             if(areaGesture) {
                 if(selection is AreaSelection.Dragging) dispatchArea(AreaAction.Extend(
@@ -622,7 +712,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                 connectionToken=null
                 return@commit
             }
-            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@commit
+            if (graphPositions.groupTitleBusy() || titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@commit
             if(areaGesture) {
                 val end=(areaSelection as? AreaSelection.Dragging)?.current
                 dispatchArea(AreaAction.Finish(scene.nodes))
@@ -662,7 +752,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         })
         val clickGesture by rememberUpdatedState<(Offset,Boolean)->Unit>(click@{ point,secondary ->
             graphClicks++
-            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@click
+            if (graphPositions.groupTitleBusy() || titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) return@click
             dismissContext()
             focusRequester.requestFocus()
             val target=hit(point)
@@ -751,7 +841,7 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
             }
         }
         Column(Modifier.fillMaxSize().focusRequester(focusRequester).onFocusChanged { proof?.graphHasFocus = it.hasFocus }.onPreviewKeyEvent {
-            if (titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) true
+            if (graphPositions.groupTitleBusy() || titleOwner.value.active != null || !graphEditingAllowed(reloadState) || assignmentBusy || creationBusy || closing || !layoutReady) true
             else if(it.type==KeyEventType.KeyDown && it.key==Key.Escape) {
                 connections.gesture?.let { dispatchConnection(ConnectionAction.Cancel(it.id)) }
                 dismissContext()
@@ -817,39 +907,20 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                     val selection: @Composable RowScope.() -> Unit = {
                     DraftText(edge?.let { "${it.from} → ${it.to} · ${it.label}" }
                         ?: selected?.let { "${preview.nodes.first { node -> node.id == it }.title} · $groupLabel" }
-                        ?: groupSelection?.let { id -> "${groups.first { it.id==id }.title} · Gruppe" }
+                        ?: groupSelection?.let { id -> "${groups.firstOrNull { it.id==id }?.title ?: "Gruppe nicht verfügbar"} · Gruppe" }
                         ?: "Zeichenfläche", card.secondary, 13, modifier=(if (compactToolbar) Modifier.weight(1f) else Modifier).then(proof?.measured("toolbar:status") ?: Modifier))
                     }
                     val controls: @Composable RowScope.() -> Unit = {
                         if(connectionEnabled) {
-                        DraftAction("Reset",card.text,card.surface,Modifier.then(proof?.measured("connection:reset") ?: Modifier),enabled=graphEditingAllowed(reloadState)) {
-                            if(!graphEditingAllowed(reloadState)) return@DraftAction
+                        DraftAction("Reset",card.text,card.surface,Modifier.then(proof?.measured("connection:reset") ?: Modifier),enabled=graphEditingAllowed(reloadState) && !graphPositions.groupTitleBusy()) {
+                            if(graphPositions.groupTitleBusy() || !graphEditingAllowed(reloadState)) return@DraftAction
                             titleOwner.value = resetTitles(titleOwner.value, titleScope)
                             dismissContext()
                             dispatchConnection(ConnectionAction.Reset)
                             gestureEpoch++
                         }
                         DraftAction("Reload",card.text,card.surface,Modifier.then(proof?.measured("connection:reload") ?: Modifier),enabled=connectionAvailable) {
-                            val admission = when {
-                                !layoutReady -> GraphReloadAdmission.NotReady
-                                closing -> GraphReloadAdmission.Closing
-                                assignmentBusy -> GraphReloadAdmission.Assignment
-                                graphPositions.pendingDetaches.isNotEmpty() -> GraphReloadAdmission.PendingDetach
-                                graphPositions.assignmentConfirmation!=null -> GraphReloadAdmission.AssignmentConfirmation
-                                creationBusy -> GraphReloadAdmission.GroupCreation
-                                pointerPressed || connections.gesture!=null || areaGesture || origins.isNotEmpty() -> GraphReloadAdmission.Gesture
-                                context!=null || groupEditor || titleOwner.value.active != null -> GraphReloadAdmission.Context
-                                pendingLayoutWrites>0 -> GraphReloadAdmission.LayoutSave
-                                else -> GraphReloadAdmission.Ready
-                            }
-                            val admitted=reloadFlow.evolve(reloadState,GraphReloadAction.Request(++reloadSerial,admission))
-                            reloadState=admitted.state
-                            admitted.commands.forEach { command ->
-                                if(command is GraphReloadCommand.Read) {
-                                    connectionReloadRequest=command.id
-                                    gestureEpoch++
-                                }
-                            }
+                            requestReload()
                         }
                     }
                         DraftAction("−",card.text,card.surface,enabled=graphEditingAllowed(reloadState) && !assignmentBusy && !closing) { zoom=(zoom/1.2f).coerceAtLeast(.05f) }
@@ -1209,11 +1280,11 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                                     .padding(8.dp).focusRequester(captionFocus)
                                                     .semantics { contentDescription="Verbindungslabel" }
                                                     .border(1.dp,card.border,RoundedCornerShape(6.dp)).padding(8.dp),
-                                                    enabled=connectionAvailable,singleLine=true,
+                                                    enabled=connectionAvailable && !graphPositions.groupTitleBusy(),singleLine=true,
                                                     textStyle=TextStyle(color=card.text,fontSize=14.sp))
                                                 LaunchedEffect(draft.id) { captionFocus.requestFocus() }
                                                 DraftAction("Speichern",card.text,card.surface,
-                                                    enabled=connectionAvailable && captionText.isNotBlank()) {
+                                                    enabled=connectionAvailable && !graphPositions.groupTitleBusy() && captionText.isNotBlank()) {
                                                     if(connectionAvailable && captionText.isNotBlank()) {
                                                         dispatchConnection(ConnectionAction.Caption(draft.id,
                                                             ConnectionCaption.Text(captionText.trim()),true))
@@ -1224,12 +1295,12 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                                     dismissContext();focusRequester.requestFocus()
                                                 }
                                             } else {
-                                                DraftAction("Ohne Label",card.text,card.surface,enabled=connectionAvailable) {
+                                                DraftAction("Ohne Label",card.text,card.surface,enabled=connectionAvailable && !graphPositions.groupTitleBusy()) {
                                                     dispatchConnection(ConnectionAction.Caption(draft.id,ConnectionCaption.Hidden,connectionAvailable))
                                                     dismissContext();focusRequester.requestFocus()
                                                 }
                                                 DraftAction(if(draft.caption is ConnectionCaption.Text) "Label bearbeiten" else "Label hinzufügen",
-                                                    card.text,card.surface,enabled=connectionAvailable) {
+                                                    card.text,card.surface,enabled=connectionAvailable && !graphPositions.groupTitleBusy()) {
                                                     captionText=(draft.caption as? ConnectionCaption.Text)?.value.orEmpty()
                                                     captionEditing=true
                                                 }

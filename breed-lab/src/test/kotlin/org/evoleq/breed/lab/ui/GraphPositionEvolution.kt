@@ -51,6 +51,7 @@ internal sealed interface GraphPositionAction {
     data class DetachFailed(val id: String, val requestId: String) : GraphPositionAction
 }
 internal sealed interface GraphPositionCommand {
+    data class RecoverGroupTitle(val reloadId: Long, val intent: GroupTitleIntent) : GraphPositionCommand
     data class PersistGroupTitle(val intent: GroupTitleIntent) : GraphPositionCommand
     data class PersistAssignment(val assignment: PendingAssignment) : GraphPositionCommand
     data class PersistGroupCreation(val creation: PendingGroupCreation) : GraphPositionCommand
