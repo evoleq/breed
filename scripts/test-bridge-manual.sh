@@ -69,9 +69,17 @@ expect 0 "" claude report "$reference" "$commit" CHANGES_REQUESTED <<<"One findi
 expect 0 "One finding." codex result order-0001 </dev/null
 log="$(server logs server)"
 [[ $log == *"claude report OK"* && $log != *finding* ]] || { echo "FAIL log: $log" >&2; exit 1; }
+# Runs a command exactly as the manual states it. The optional sed script changes names only.
+manual() { # beginning of the command, sed script
+  local command
+  command="$(grep -oE "(\`|^ *)$1[^\`]*" README.md | sed -E 's/^(`| +)//' | sort -u)"
+  [[ -n $command && $command != *$'\n'* ]] || { echo "FAIL not exactly one command in the manual: $1: $command" >&2; exit 1; }
+  eval "$(sed -e "${2:-}" <<< "$command")"
+}
 restart() { server up -d --force-recreate --wait >/dev/null 2>&1; }
-sudo rm server/participants/claude.reviewer.pem
-restart
+must_restart() { restart || { echo "FAIL the server does not come back" >&2; server logs --tail 5 server >&2; exit 1; }; }
+manual 'sudo rm server/' 's|codex.implementor|claude.reviewer|'
+must_restart
 expect 4 "certificate is blocked" claude inbox </dev/null
 expect 0 "One finding." codex result order-0001 </dev/null
 
@@ -79,16 +87,28 @@ expect 0 "One finding." codex result order-0001 </dev/null
 sudo cp claude.pem server/participants/claude.reviewer.pem
 sudo chmod 600 server/participants/claude.reviewer.pem
 if restart; then echo "FAIL the restart hides an unreadable certificate" >&2; exit 1; fi
-sudo install -o 65532 -g 65532 -m 600 claude.pem server/participants/claude.reviewer.pem
-restart
+manual 'sudo install ' 's|codex.implementor|claude.reviewer|; s|codex.pem|claude.pem|'
+must_restart
 expect 0 "" claude inbox </dev/null
+
+# Replace the certificate of a participant.
+bash identity participant codex codex2 >/dev/null
+cp codex2/certificate.pem codex.pem
+manual 'sudo install '
+manual 'sudo cp codex/peer.pem '
+manual 'sudo chown -R 65532:65532 codex2'
+must_restart
+expect 4 "" codex result order-0001 </dev/null
+sed -i "s|^HANDOVER_PARTICIPANT_DIR=.*|HANDOVER_PARTICIPANT_DIR=$PWD/codex2|" codex.env
+expect 0 "One finding." codex result order-0001 </dev/null
+sed -i "s|^HANDOVER_PARTICIPANT_DIR=.*|HANDOVER_PARTICIPANT_DIR=$PWD/codex|" codex.env
+sudo cp -r codex2/. codex/
 
 # The command for an agent, copied from the manual. Only the folder and the test name differ.
 sed -n '/^  #!\/bin\/sh$/,/^  ```$/p' README.md | sed -e '$d' -e 's/^  //' -e "s|/srv/breed|$work|" \
   -e 's|compose.participant.yaml|& -f test-name.yaml|' > breed-handover
 grep -q 'exec /usr/bin/env -i' breed-handover || { echo "FAIL command for an agent not found" >&2; exit 1; }
-sudo chown -R root:root "$work"
-sudo chown -R 65532:65532 "$PWD/codex"
+for command in 'sudo chown -R root:root' 'sudo chmod -R go-w' 'sudo chown -R 65532:65532 /srv/breed'; do manual "$command" "s|/srv/breed|$work|"; done
 docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock -v "$work:$work" -w "$PWD" --entrypoint sh "$client" -es <<'S'
 apk add --no-cache sudo >/dev/null
 adduser -D agent

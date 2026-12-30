@@ -175,7 +175,7 @@ docker compose --env-file settings.env -f compose.server.yaml up -d --force-recr
 | See who did what | `docker compose --env-file settings.env -f compose.server.yaml logs server`. The log contains no texts |
 | Update | Server first: check out the new commit, then step 4. After that the participants, step 5 |
 | Go back | Check out the previous commit and repeat the same step |
-| Replace a participant's certificate | The client gives notice 30 days ahead. Create new keys in a new folder, replace the file on the server as under "Add a participant", copy `peer.pem` into the new folder and adapt `HANDOVER_PARTICIPANT_DIR` |
+| Replace a participant's certificate | The client gives notice 30 days ahead. Create new keys in a new folder `codex2` and replace the file on the server as under "Add a participant". Then run `sudo cp codex/peer.pem codex2/` and `sudo chown -R 65532:65532 codex2`, and adapt `HANDOVER_PARTICIPANT_DIR` |
 | Replace the server's certificate | Create new keys in a new folder `server2`, copy the participants with `sudo cp -r server/participants server2/`, run `sudo chown -R 65532:65532 server2`, adapt `HANDOVER_SERVER_DIR` and `restart`. Every participant needs the new `peer.pem` at the same time |
 | Key stolen or computer lost | Block at once, then create new keys. Do not restore old ones |
 | Back up | Keep the `server` folder in a safe place. Orders and reports expire after a few days |
