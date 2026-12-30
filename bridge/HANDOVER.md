@@ -4,6 +4,8 @@
 and later collects the report. The participants need no shared directory and open
 no ports. Ping is unchanged and runs as a separate service.
 
+To run it on your own server, follow [Operate your own Bridge](operate/README.md).
+
 ## Follow one handover
 
 1. The implementor sends an order with repository, pull request, full commit and assignment.

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Creates a key and certificate on this computer: identity server|participant NAME FOLDER
+# NAME is the public host name for a server, otherwise the participant's name. The key never leaves FOLDER.
+set -euo pipefail
+export MSYS_NO_PATHCONV=1
+kind="${1:-}" name="${2:-}" folder="${3:-}"
+case "$kind" in
+  server) purpose=serverAuth; [[ "$name" =~ ^[a-z0-9.-]+\.[a-z]+$ ]] || { echo "NAME must be a host name" >&2; exit 2; } ;;
+  participant) purpose=clientAuth; [[ "$name" =~ ^[a-z][a-z0-9-]{0,62}$ ]] || { echo "NAME: a-z, 0-9 and -" >&2; exit 2; } ;;
+  *) echo "Usage: identity server|participant NAME FOLDER" >&2; exit 2 ;;
+esac
+[[ -n "$folder" && ! -e "$folder" ]] || { echo "FOLDER must not exist yet" >&2; exit 2; }
+umask 077
+mkdir -p "$folder"
+cd "$folder"
+trap 'rm -f key.tmp' EXIT
+openssl rand -hex 32 > password
+openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days "${DAYS:-365}" \
+  -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -addext "basicConstraints=critical,CA:FALSE" \
+  -addext "extendedKeyUsage=$purpose" -keyout key.tmp -out certificate.pem 2>/dev/null
+openssl pkcs12 -export -name identity -inkey key.tmp -in certificate.pem -passout file:password -out identity.p12
+echo "Created in $folder. Share only certificate.pem. Never share identity.p12 or password."
+echo "Fingerprint to compare on a second channel:"
+openssl x509 -noout -fingerprint -sha256 -in certificate.pem

@@ -1,0 +1,21 @@
+# One command of one participant. It connects to the server, prints the answer and ends.
+name: breed-handover-participant
+services:
+  participant:
+    image: breed-handover:local
+    build:
+      context: ../..
+      dockerfile: bridge/deploy/Dockerfile
+    user: "65532:65532"
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    mem_limit: 384m
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"]
+    entrypoint: [java, -cp, "/opt/bridge/*", org.evoleq.breed.bridge.HandoverService]
+    environment:
+      BRIDGE_HANDOVER_SERVER: "https://${HANDOVER_HOST:?set it in settings.env}:${HANDOVER_PORT:-443}"
+    volumes:
+      - "${HANDOVER_PARTICIPANT_DIR:?set it in settings.env}:/run/bridge:ro"
