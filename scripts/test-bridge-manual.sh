@@ -29,7 +29,6 @@ cleanup() {
   rm -rf -- "$work"
 }
 trap cleanup EXIT
-trap 'echo "FAIL line $LINENO" >&2' ERR
 expect() { # exit code, text, participant, command
   local want=$1 text=$2 got=0; shift 2
   output="$(as "$@" 2>&1)" || got=$?
@@ -78,8 +77,9 @@ manual() { # beginning of the command, sed script
   eval "$(sed -e "${2:-}" <<< "$command")"
 }
 restart() { server up -d --force-recreate --wait >/dev/null 2>&1; }
+must_restart() { restart || { echo "FAIL the server does not come back" >&2; server logs --tail 5 server >&2; exit 1; }; }
 manual 'sudo rm server/' 's|codex.implementor|claude.reviewer|'
-restart
+must_restart
 expect 4 "certificate is blocked" claude inbox </dev/null
 expect 0 "One finding." codex result order-0001 </dev/null
 
@@ -88,7 +88,7 @@ sudo cp claude.pem server/participants/claude.reviewer.pem
 sudo chmod 600 server/participants/claude.reviewer.pem
 if restart; then echo "FAIL the restart hides an unreadable certificate" >&2; exit 1; fi
 manual 'sudo install ' 's|codex.implementor|claude.reviewer|; s|codex.pem|claude.pem|'
-restart
+must_restart
 expect 0 "" claude inbox </dev/null
 
 # Replace the certificate of a participant.
@@ -97,7 +97,7 @@ cp codex2/certificate.pem codex.pem
 manual 'sudo install '
 manual 'sudo cp codex/peer.pem '
 manual 'sudo chown -R 65532:65532 codex2'
-restart
+must_restart
 expect 4 "" codex result order-0001 </dev/null
 sed -i "s|^HANDOVER_PARTICIPANT_DIR=.*|HANDOVER_PARTICIPANT_DIR=$PWD/codex2|" codex.env
 expect 0 "One finding." codex result order-0001 </dev/null
