@@ -3,7 +3,8 @@
 P1 imports **explicitly selected local Gradle pilot distributions** into a separate
 private release catalog. It hashes every payload file, binds all metadata into a
 canonical manifest, and publishes a complete sealed directory under the manifest's
-SHA-256 ID. It has no runner, provider, archive, network or third-party dependency.
+SHA-256 ID. It has no runner, provider, archive or network dependency, and adds no
+third-party library beyond the existing Kotlin/annotations runtime.
 It never starts a release, writes a mission/default/configuration, selects a runner,
 or enables managed missions. #78 P2/P3/P4 and their approved gates remain separate.
 
