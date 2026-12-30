@@ -132,7 +132,12 @@ replay_capture_menu() {
   echo menu >> "$fixture/trace"
   replay_words="$fixture/current-menu"
 }
-replay_click() { echo "click $1 $2" >> "$fixture/trace"; }
+replay_click() {
+  echo "click $1 $2" >> "$fixture/trace"
+  if [[ ${3:-} == popup ]]; then
+    [[ $* == '1215 109 popup 1195 104 40 10 1205 109' ]] || return 1
+  fi
+}
 replay_poll_pause() { echo poll >> "$fixture/trace"; }
 scenario() { : > "$fixture/trace"; navigate_replay; }
 cp "$ci/fixtures/replay-overflow-header.tsv" "$fixture/header"

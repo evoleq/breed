@@ -729,10 +729,35 @@ replay_click_evidence() {
   import -window root "$prefix-after-root.png"
 }
 
+# Native row pixels are evidence of a processed visual transition, not an EDT
+# acknowledgement or proof of Replay activation. No cursor is included by import.
+replay_popup_sample() {
+  local prefix=$1 stage=$2
+  timeout 3s import -window root "$prefix-$stage-root.png" || return 1
+  timeout 3s convert "$prefix-$stage-root.png" -crop "${box_width}x${box_height}+$((client_x + left))+$((client_y + top))" \
+    +repage "$prefix-$stage-row.png" || return 1
+  timeout 3s convert "$prefix-$stage-row.png" rgba:- | sha256sum
+}
+
 replay_click() {
   local x=$1 y=$2 geometry client_x client_y client_w client_h root_x root_y
   local pointer observed_x observed_y screen status prefix log
+  local intent=${3:-direct} left=${4:-} top=${5:-} box_width=${6:-} box_height=${7:-}
+  local approach_x=${8:-} approach_y=${9:-} baseline sample stage target_x target_y
   [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
+  if [[ $intent == popup ]]; then
+    local value
+    for value in "$left" "$top" "$box_width" "$box_height" "$approach_x" "$approach_y"; do
+      [[ $value =~ ^[0-9]+$ ]] || return 1
+    done
+    (( box_width >= 4 && box_height > 0 && left + box_width <= replay_width &&
+       top + box_height <= replay_height && x >= left && x < left + box_width &&
+       y >= top && y < top + box_height && approach_x >= left &&
+       approach_x < left + box_width && approach_y >= top && approach_y < top + box_height &&
+       (approach_x != x || approach_y != y) )) || return 1
+  else
+    [[ $intent == direct ]] || return 1
+  fi
   (( x < replay_width && y < replay_height )) || return 1
   replay_click_sequence=$((${replay_click_sequence:-0} + 1))
   prefix="$evidence/replay-click-$replay_click_sequence"
@@ -744,26 +769,63 @@ replay_click() {
   printf 'client_origin=%s,%s client_size=%s,%s client_target=%s,%s screen=0 root_origin=0,0 root_target=%s,%s\n' \
     "$client_x" "$client_y" "$client_w" "$client_h" "$x" "$y" "$root_x" "$root_y" > "$log"
   [[ $(xdotool getactivewindow) == "$window" ]] || return 1
-  # Supersedes combined --window move/click: finish root motion, then obtain a
-  # receipt before native XTEST input. No --window click (SendEvent to main).
-  timeout 3s xdotool mousemove --sync --screen 0 "$root_x" "$root_y" >> "$log" 2>&1 || return 1
-  pointer=$(timeout 3s xdotool getmouselocation --shell) || return 1
-  printf '%s\n' "$pointer" >> "$log"
-  # Parse data without eval; require one numeric coordinate per field.
-  pointer=$(awk -F= '
-    $1 == "X" { x=$2; nx++ }
-    $1 == "Y" { y=$2; ny++ }
-    $1 == "SCREEN" { s=$2; ns++ }
-    END {
-      if (nx != 1 || ny != 1 || ns != 1 || x !~ /^[0-9]+$/ ||
-          y !~ /^[0-9]+$/ || s !~ /^[0-9]+$/) exit 1
-      print x, y, s
-    }' <<< "$pointer") || return 1
-  read -r observed_x observed_y screen <<< "$pointer"
-  [[ $observed_x == "$root_x" && $observed_y == "$root_y" && $screen == 0 ]] || return 1
-  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
-  # Reject geometry changes during motion; recognition and input share a frame.
-  [[ $(replay_client_geometry) == "$geometry" ]] || return 1
+  if [[ $intent == popup ]]; then
+    baseline=$(replay_popup_sample "$prefix" baseline) || return 1
+  fi
+  # Popup seed and final motion use the same verified root-frame boundary.
+  for stage in approach final; do
+    [[ $intent == popup || $stage == final ]] || continue
+    target_x=$x target_y=$y
+    if [[ $stage == approach ]]; then target_x=$approach_x target_y=$approach_y; fi
+    root_x=$((client_x + target_x)) root_y=$((client_y + target_y))
+    if [[ $intent == popup ]]; then
+      [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+      [[ $(replay_client_geometry) == "$geometry" ]] || return 1
+    fi
+    # Supersedes combined --window move/click: finish root motion, then obtain a
+    # receipt before native XTEST input. No --window click (SendEvent to main).
+    timeout 3s xdotool mousemove --sync --screen 0 "$root_x" "$root_y" >> "$log" 2>&1 || return 1
+    pointer=$(timeout 3s xdotool getmouselocation --shell) || return 1
+    printf '%s\n' "$pointer" >> "$log"
+    # Parse data without eval; require one numeric coordinate per field.
+    pointer=$(awk -F= '
+      $1 == "X" { x=$2; nx++ }
+      $1 == "Y" { y=$2; ny++ }
+      $1 == "SCREEN" { s=$2; ns++ }
+      END {
+        if (nx != 1 || ny != 1 || ns != 1 || x !~ /^[0-9]+$/ ||
+            y !~ /^[0-9]+$/ || s !~ /^[0-9]+$/) exit 1
+        print x, y, s
+      }' <<< "$pointer") || return 1
+    read -r observed_x observed_y screen <<< "$pointer"
+    [[ $observed_x == "$root_x" && $observed_y == "$root_y" && $screen == 0 ]] || return 1
+    [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+    # Reject geometry changes during motion; recognition and input share a frame.
+    [[ $(replay_client_geometry) == "$geometry" ]] || return 1
+    if [[ $intent == popup && $stage == approach ]]; then
+      sample=$(replay_popup_sample "$prefix" approach) || return 1
+    fi
+  done
+  if [[ $intent == popup ]]; then
+    # X receipt alone cannot exclude AWT coalescing. Require a native row-pixel
+    # transition before the button, bounded by samples AND elapsed time. No sleep,
+    # retries of motion, second click, or plugin/IDE-private execution capability.
+    local attempt deadline=$((SECONDS + 8)) changed=false
+    for ((attempt=0; attempt<10 && SECONDS<deadline; attempt++)); do
+      sample=$(replay_popup_sample "$prefix" "selected-$attempt") || return 1
+      [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+      [[ $(replay_client_geometry) == "$geometry" ]] || return 1
+      printf 'popup_sample=%s baseline=%s observed=%s\n' "$attempt" "$baseline" "$sample" >> "$log"
+      if [[ $sample != "$baseline" ]]; then changed=true; break; fi
+    done
+    [[ $changed == true ]] || return 1
+    pointer=$(timeout 3s xdotool getmouselocation --shell) || return 1
+    printf '%s\n' "$pointer" >> "$log"
+    awk -F= -v rx="$root_x" -v ry="$root_y" '
+      $1 == "X" {nx++; x=$2} $1 == "Y" {ny++; y=$2} $1 == "SCREEN" {ns++; s=$2}
+      END {exit !(nx == 1 && ny == 1 && ns == 1 && x == rx && y == ry && s == "0")}
+    ' <<< "$pointer" || return 1
+  fi
   status=0
   timeout 3s xdotool click 1 >> "$log" 2>&1 || status=$?
   printf 'native_click_status=%s\n' "$status" >> "$log"

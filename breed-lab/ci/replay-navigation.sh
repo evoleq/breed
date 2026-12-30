@@ -71,7 +71,16 @@ navigate_replay() {
     replay_capture_menu || return 1
     if point=$(replay_menu_target "$replay_words" "$replay_width" "$replay_height" "$x" "$y"); then
       read -r x y <<< "$point"
-      replay_click "$x" "$y" || return 1
+      # Exact recognizer remains authority; derive both points from its OCR box.
+      local bounds left top box_width box_height approach_x
+      bounds=$(awk -F '\t' -v x="$x" -v y="$y" '
+        $2 == "replay-menu" && tolower($12) == "replay" &&
+        $7 + int($9/2) == x && $8 + int($10/2) == y {
+          print $7, $8, $9, $10; n++
+        } END {if (n != 1) exit 1}' "$replay_words") || return 1
+      read -r left top box_width box_height <<< "$bounds"
+      approach_x=$((left + box_width / 4))
+      replay_click "$x" "$y" popup "$left" "$top" "$box_width" "$box_height" "$approach_x" "$y" || return 1
       return 0
     fi
     replay_poll_pause || return 1
