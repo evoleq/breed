@@ -64,7 +64,7 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
         store.validateEnrollment(reg)
     }
     private fun reservations(): List<QueuedCapture> = store.files("captures").filter { it.toString().endsWith(".reserved") }.map { store.decode(it, true) }
-    private fun perSlot(): Long = config.limits.maxSnapshotBytes * 2 + 2_097_152
+    private fun perSlot(): Long = (if (floor == 1) config.limits.maxSnapshotBytes else imageLimit) * 2 + 2_097_152
     /** Reserve unused four-slot Owner recovery budget at registration, independent of normal work. */
     private fun budget(extraRegistration: Boolean = false, extra: Int = 0, reg: UUID? = null, owner: Boolean = false) {
         val records = reservations()

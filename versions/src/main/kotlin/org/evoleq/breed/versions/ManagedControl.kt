@@ -81,7 +81,9 @@ data class ReadyBinding(val plan: BirthPlan, val controlId: UUID, val missionsId
     companion object {
         fun decode(bytes: ByteArray): ReadyBinding {
             if (ManagedFiles.magic(bytes) == "breed-managed-ready-2") return ManagedFiles.decode(bytes, "breed-managed-ready-2") { i ->
-                val base = decode(i.boundedBytes(MANAGED_RECORD_BYTES)); managedRequire(base.activation == null)
+                val original = i.boundedBytes(MANAGED_RECORD_BYTES)
+                managedRequire(ManagedFiles.magic(original) == "breed-managed-ready-1")
+                val base = decode(original); managedRequire(base.activation == null)
                 base.copy(activation = ManagedActivation.read(i))
             }
             return ManagedFiles.decode(bytes, "breed-managed-ready-1") { i ->
@@ -276,6 +278,15 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
             if (switching) managedRequire(it.profile == ReleaseProfile.MANAGED_SWITCH, ManagedCode.UNSUPPORTED)
         }
     fun history(binding: ReadyBinding): List<ReadyBinding> = TransitionHistory(this).bindings(binding)
+    /** Verified immutable input for local archive/history embedding; no arbitrary filename/path API. */
+    fun transitionInput(binding: ReadyBinding, kind: TransitionInputKind): ByteArray {
+        TransitionHistory(this).validate(binding)
+        val a = requireNotNull(binding.activation)
+        val store = TransitionStore(TransitionRoot(a.root, a.rootId, true), this)
+        val k = TransitionTemplate.decode(ManagedFiles.read(store.home(binding.plan.mission, a.transition).resolve("template")))
+        val expected = k.inputs.single { it.kind == kind }
+        return store.get(k, kind.name, kind.maxBytes).also { managedRequire(it.size == expected.bytes && managedHash(it) == expected.hash) }
+    }
     /** Pure Owner observation: no store constructor and no lockfile creation. */
     fun observe(mission: UUID): String = when {
         !ManagedFiles.exists(home(mission)) -> "UNKNOWN"

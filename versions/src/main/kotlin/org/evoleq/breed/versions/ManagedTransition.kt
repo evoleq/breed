@@ -8,6 +8,10 @@ import java.util.UUID
 
 /** Owns pure journal semantics and local effect-drain evidence. Never constructs a Store or provider. */
 interface TransitionSource {
+    /** Bound-profile namespace validation is pure and must precede all transition/capture effects. */
+    fun validateNamespaces(binding: ReadyBinding, transitionRoot: Path, captureRoot: Path?)
+    /** Extracted from the unchanged profile. Null means explicitly local unsigned mode. */
+    fun ownerKey(binding: ReadyBinding): ByteArray?
     fun inspect(binding: ReadyBinding, journal: ByteArray): TransitionInspection
     fun drain(binding: ReadyBinding, journalHash: String): ByteArray
     fun verifyDrain(binding: ReadyBinding, journalHash: String, evidence: ByteArray)
@@ -16,6 +20,7 @@ class ArchiveTransitionPlan(val policy: String, val route: String, val descripti
     val sourceMarker: ByteArray, val targetMarker: ByteArray, val sourceTail: ByteArray)
 /** Narrow local capture bridge. No delivery, cipher, worker/scheduler or old-root mutation capability. */
 interface TransitionArchive {
+    fun validateNamespace(transitionRoot: Path)
     fun prepare(source: ReadyBinding, journal: ByteArray): ArchiveTransitionPlan
     fun recheck(template: TransitionTemplate, plan: ArchiveTransitionPlan, journal: ByteArray)
     fun complete(template: TransitionTemplate, plan: ArchiveTransitionPlan, journal: ByteArray): ByteArray
@@ -24,7 +29,11 @@ interface TransitionArchive {
 
 /** A signed switch has a different domain from kernel Approve/Close/Verify.
  * Unsigned mode is only for the existing authenticated local Owner namespace. */
-class TransitionOwnerAuthority(humanKey: ByteArray? = null) {
+class TransitionOwnerAuthority(humanKey: ByteArray?) {
+    private val encodedHuman = humanKey?.copyOf()
+    fun requirePolicy(expectedHuman: ByteArray?) {
+        managedRequire(if (expectedHuman == null) encodedHuman == null else encodedHuman?.contentEquals(expectedHuman) == true, ManagedCode.DENIED)
+    }
     private val human = humanKey?.let { KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(it)) }
     fun verify(template: TransitionTemplate, grant: ByteArray) {
         ManagedFiles.decode(grant, "breed.version-transition.grant.1") { i ->
@@ -87,6 +96,8 @@ class ManagedTransitionController(private val control: ManagedControl, private v
     fun propose(mission: UUID, target: String, transition: UUID): TransitionProposal {
         val binding = control.binding(mission) ?: throw ManagedFailure(ManagedCode.RECOVERY_REQUIRED)
         managedRequire(binding.release != target, ManagedCode.INVALID) // Same-release no-op is a separate read-only observation.
+        source.validateNamespaces(binding, root.path, null)
+        archive?.validateNamespace(root.path)
         val before = control.verifyRelease(binding.release, false)
         val after = control.verifyRelease(target, true, true)
         managedRequire((archive != null) == (binding.archivePolicy != "OFF"), ManagedCode.DENIED)
@@ -97,6 +108,7 @@ class ManagedTransitionController(private val control: ManagedControl, private v
         val drain = source.drain(binding, managedHash(journal))
         source.verifyDrain(binding, managedHash(journal), drain)
         val route = archive?.prepare(binding, journal) ?: off(binding)
+        source.validateNamespaces(binding, root.path, route.route.takeUnless { it == "OFF" }?.let(Path::of))
         val values = linkedMapOf(
             TransitionInputKind.SOURCE_READY to binding.encode(), TransitionInputKind.PROFILE to control.profile(binding.plan),
             TransitionInputKind.JOURNAL to journal, TransitionInputKind.SOURCE_PROJECTION to evidence.sourceProjection,
@@ -120,7 +132,7 @@ class ManagedTransitionController(private val control: ManagedControl, private v
     /** Recovery accepts the exact originally approved proposal, never a new target or reconstructed missing journal. */
     fun apply(proposal: TransitionProposal, grant: ByteArray): TransitionResult {
         val k = proposal.template; val values = proposal.inputs(); val signed = grant.copyOf()
-        validateRoots(k); owner.verify(k, signed)
+        validateRoots(k); owner.requirePolicy(source.ownerKey(k.source)); owner.verify(k, signed)
         val observedAtEntry = ManagedFiles.read(control.home(k.source.plan.mission).resolve("active"))
         if (ManagedFiles.magic(observedAtEntry) == "breed-managed-ready-2") {
             val observed = requireNotNull(control.binding(k.source.plan.mission))
@@ -212,6 +224,8 @@ class ManagedTransitionController(private val control: ManagedControl, private v
         return apply(TransitionProposal(k, values), grant)
     }
     private fun validateRoots(k: TransitionTemplate) {
+        source.validateNamespaces(k.source, root.path, k.archiveRoute.takeUnless { it == "OFF" }?.let(Path::of))
+        archive?.validateNamespace(root.path)
         managedRequire(k.root == root.path && k.rootId == root.id && k.effectFrame == k.source.plan.profile)
         managedRequire(k.source.controlId == control.roots.controlId && k.source.missionsId == control.roots.missionsId)
         managedRequire((archive != null) == (k.archivePolicy != "OFF"), ManagedCode.DENIED)

@@ -4,6 +4,9 @@ P4 adds a library composition for an explicitly approved compatible switch of
 one already managed mission. It does not activate itself, change defaults or
 install/stop services. There is no new implicit pilot/MCP switch command.
 Existing new-mission bootstrap/default selection and legacy/M1 formats remain.
+The first slice conservatively refuses any latest REJECTED dispatch outcome,
+even if a supplemental closure exists; reconcile through the existing Owner
+workflow before proposing a switch. It does not infer a provider outcome.
 
 ## Authority and effect order
 
@@ -11,6 +14,12 @@ Existing new-mission bootstrap/default selection and legacy/M1 formats remain.
 provisioned private `TransitionRoot`, the runner's `ManagedTransitionSource`,
 trusted local `TransitionCompatibility` and `TransitionDrainAuthority` adapters,
 `TransitionOwnerAuthority`, and (for REQUIRED) `ManagedTransitionArchive`.
+`ManagedPilotTransitions` constructs the source namespace and Ownerauthority from
+the unchanged retained profile. The generic component API requires an explicit
+namespace and Ownerkey policy from its trusted embedding; unsigned mode is an
+explicit null key and cannot override a signed source policy. Original catalog,
+repository/workspace, config/tool/archive roots and every retained transition/
+capture root stay protected from agent workspaces.
 The caller is the authenticated local operator; these are not agent tools.
 The configured managed release authority must independently approve and fully
 verify the actual executing target artifact closure, with MANAGED_SWITCH
@@ -85,9 +94,13 @@ no store/lock state. Export/encryption/delivery approvals remain separate.
 ## Bounds and verification limits
 
 At most eight charged transitions per mission and 128 missions are supported;
-even an orphan attempt counts. The transition root caps retained bytes at
+even an orphan attempt counts. The selected transition root remains fixed after activation; moving/replacing it
+is unsupported in this slice. The transition root caps retained bytes at
 96 MiB/1024 entries per attempt, with bounded pending slots and no cleanup.
-Old control-home/runtime scratch budgets are checked before fence. Historical
+Old control-home/runtime scratch budgets are checked before fence. Before fence,
+total/per-mission capture limits and aggregate bytes must accommodate inherited
+charges, all eight approved seed attempts, retained unused Owner reserves and
+enrollment/marker metadata; known shortage refuses without fencing. Historical
 selections retain original payloads in place with at most sixteen bounded index
 chunks; only the last selection is additionally copied. Normal 64-write,
 1024-selection and four-Owner budgets are never reset by generation. Capture

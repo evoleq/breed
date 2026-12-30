@@ -30,6 +30,14 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
     private val sourceConfig: ContinuousConfiguration, private val targetConfig: ContinuousConfiguration,
     private val synthetic: Boolean, private val checkpoint: (String) -> Unit = {}) : TransitionArchive {
     constructor(control: ManagedControl, source: ContinuousConfiguration, target: ContinuousConfiguration) : this(control, source, target, false)
+    override fun validateNamespace(transitionRoot: Path) {
+        val protected = listOf(sourceConfig, targetConfig).flatMap { cfg ->
+            val rescue = requireNotNull(cfg.archive.rescue)
+            listOfNotNull(cfg.stateRoot, cfg.source, cfg.archive.source, cfg.archive.destination, cfg.archive.delivery?.directory,
+                rescue.spool, rescue.age.executable, rescue.age.recipients)
+        }.map { it.toAbsolutePath().normalize() }
+        managedRequire(protected.none { transitionRoot.startsWith(it) || it.startsWith(transitionRoot) }, ManagedCode.UNSAFE)
+    }
     private val maxImage = minOf(targetConfig.limits.maxSnapshotBytes, MANAGED_JOURNAL_BYTES.toLong()).toInt()
     private fun policy(config: ContinuousConfiguration) = managedHash(("managed-capture-1:${config.policyHash()}:${control.roots.controlId}:${control.roots.missionsId}").toByteArray())
     private fun floor(config: ContinuousConfiguration): Int {
@@ -109,9 +117,15 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
         val old = if (ManagedFiles.exists(inherited)) ManagedFiles.decode(ManagedFiles.read(inherited), "breed-transition-capture-budget-1") { i -> Triple(i.readLong(), i.readLong(), i.readLong()) } else Triple(0L, 0L, 0L)
         val slots = old.first + records.size
         val owner = old.second + records.count { it.baseline == null && it.origin?.kind in setOf("OWNER", "RECOVERY") }
-        val bytes = old.third + records.size * (sourceConfig.limits.maxSnapshotBytes * 2 + 2_097_152)
-        managedRequire(slots + 1 + 4 - owner <= targetConfig.limits.maxCapturesPerMission && owner <= 4 &&
-            bytes + targetConfig.limits.maxSnapshotBytes * 2 + 2_097_152 <= 512L * 1024 * 1024, ManagedCode.CAPACITY)
+        val sourceSlot = (if (store.managedFloor == 1) sourceConfig.limits.maxSnapshotBytes else minOf(sourceConfig.limits.maxSnapshotBytes, MANAGED_JOURNAL_BYTES.toLong())) * 2 + 2_097_152
+        val bytes = old.third + records.size * sourceSlot
+        // Reserve all eight approved pre-Prepared attempts and preserve inherited unused Owner slots.
+        val targetSlot = maxImage * 2L + 2_097_152
+        val reservedSlots = slots + 8 + 4 - owner
+        val reservedBytes = bytes + (8 + 4 - owner) * targetSlot + 1_048_576 // enrollment/marker metadata reserve
+        managedRequire(owner in 0..4 && reservedSlots <= targetConfig.limits.maxCaptures &&
+            reservedSlots <= targetConfig.limits.maxCapturesPerMission && targetConfig.limits.maxRegistrations >= 1 &&
+            reservedBytes <= minOf(targetConfig.limits.maxStoredBytes, 512L * 1024 * 1024), ManagedCode.CAPACITY)
         return ManagedFiles.encode("breed-transition-source-tail-1") { o ->
             o.writeLong(slots); o.writeLong(owner); o.writeLong(bytes)
             o.writeUTF(managedHash(ManagedFiles.encode("breed-transition-tail-records-1", MANAGED_JOURNAL_BYTES) { x ->
@@ -287,3 +301,12 @@ internal fun semanticPolicy(config: ContinuousConfiguration): String = managedHa
     a.request.roots.forEach { o.writeUTF(it.path.toString()); o.writeInt(it.priority); o.writeUTF(it.classification.name); o.writeUTF(it.reason) }
     for (names in listOf(a.request.configurationNames, a.request.evidenceNames)) { o.writeInt(names.size); names.sorted().forEach(o::writeUTF) }
 })
+
+/** All old capture roots stay protected even after the active capture route changes again. */
+fun managedCaptureLineagePaths(control: ManagedControl, binding: ReadyBinding): List<Path> = control.history(binding)
+    .filter { it.activation != null && it.archivePolicy != "OFF" }.flatMap { epoch ->
+        ManagedFiles.decode(control.transitionInput(epoch, TransitionInputKind.ARCHIVE_ROUTE), "breed-transition-capture-route-1", MANAGED_PROFILE_BYTES) { i ->
+            val fields = List(11) { i.readUTF() }
+            listOf(Path.of(fields[0]), Path.of(fields[2])).onEach { managedRequire(it.isAbsolute && it == it.normalize()) }
+        }
+    }.distinct()

@@ -2,6 +2,7 @@ package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.Cooperation
 import org.evoleq.breed.versions.*
+import java.nio.file.Path
 
 /** Authenticated local supervisor boundary. Implementations cover the exact mission's children,
  * callbacks, services and scheduler isolation. There is deliberately no PID/lock-based default. */
@@ -13,7 +14,13 @@ interface TransitionDrainAuthority {
 
 /** Reuses the real journal decoder and kernel encoder; no duplicate replay engine or Store constructor. */
 class ManagedTransitionSource(private val control: ManagedControl, private val genesis: Cooperation,
-    private val drainAuthority: TransitionDrainAuthority) : TransitionSource {
+    private val drainAuthority: TransitionDrainAuthority, private val namespace: TransitionNamespace) : TransitionSource {
+    override fun validateNamespaces(binding: ReadyBinding, transitionRoot: Path, captureRoot: Path?) =
+        namespace.validate(binding, control, transitionRoot, captureRoot)
+    override fun ownerKey(binding: ReadyBinding): ByteArray? {
+        managedRequire(namespace.profile == binding.plan.profile, ManagedCode.DENIED)
+        return namespace.ownerKey()
+    }
     override fun drain(binding: ReadyBinding, journalHash: String) = drainAuthority.evidence(binding, journalHash)
     override fun verifyDrain(binding: ReadyBinding, journalHash: String, evidence: ByteArray) = drainAuthority.verify(binding, journalHash, evidence)
     override fun inspect(binding: ReadyBinding, journal: ByteArray): TransitionInspection {
@@ -76,5 +83,24 @@ class ManagedTransitionSource(private val control: ManagedControl, private val g
         }
         return TransitionInspection(snapshot.state.revision, snapshot.state.phase.name, decoded.origin, decoded.selectionId,
             decoded.selectionHash, selectedReady, ManagedJournal.inner(snapshot, genesis), readiness, manifest, last, chunks)
+    }
+}
+
+/** The embedding layer extracts these coordinates from retained P0, not caller overrides. */
+class TransitionNamespace(val profile: String, val catalog: Path, val repository: Path, val workspaces: Path, humanKey: ByteArray?,
+    protectedPaths: List<Path> = emptyList()) {
+    private val human = humanKey?.copyOf()
+    fun ownerKey(): ByteArray? = human?.copyOf()
+    private val protected = (listOf(catalog, repository, workspaces) + protectedPaths).toList()
+    init { require(profile.matches(Regex("[0-9a-f]{64}")) && protected.all { it.isAbsolute && it == it.normalize() }) }
+    fun validate(binding: ReadyBinding, control: ManagedControl, transition: Path, capture: Path?) {
+        managedRequire(profile == binding.plan.profile, ManagedCode.DENIED)
+        val lineage = control.history(binding)
+        val priorArchiveRoots = lineage.mapNotNull { it.activation?.archiveRoute?.takeUnless { route -> route == "OFF" }?.let(Path::of) }
+        val roots = protected + listOf(control.roots.control, control.roots.missions) + priorArchiveRoots
+        binding.activation?.let { active -> managedRequire(transition == active.root, ManagedCode.UNSUPPORTED) }
+        val owned = listOfNotNull(transition, capture)
+        managedRequire(owned.all { p -> p.isAbsolute && p == p.normalize() && roots.none { p.startsWith(it) || it.startsWith(p) } }, ManagedCode.UNSAFE)
+        if (capture != null) managedRequire(!transition.startsWith(capture) && !capture.startsWith(transition), ManagedCode.UNSAFE)
     }
 }

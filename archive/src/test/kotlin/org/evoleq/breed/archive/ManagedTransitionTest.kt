@@ -26,8 +26,8 @@ private class InventedCompatibility : TransitionCompatibility {
         managedRequire(evidence.sourceProjection.contentEquals(inspection.projection) && evidence.targetProjection.contentEquals(inspection.projection))
     }
 }
-private class SwitchFixture(val required: Boolean = true) : AutoCloseable {
-    val f = ManagedFixture()
+private class SwitchFixture(val required: Boolean = true, captures: ContinuousLimits = ContinuousLimits()) : AutoCloseable {
+    val f = ManagedFixture(captures = captures)
     val root = TransitionRoot(f.dir("transition"), UUID.randomUUID(), true)
     var config = f.config
     init {
@@ -37,9 +37,11 @@ private class SwitchFixture(val required: Boolean = true) : AutoCloseable {
             check(r.next() is Tick.Advanced && r.status().state.phase == Phase.INITIAL_GATE)
         }
     }
+    fun namespace(human: ByteArray? = null) = TransitionNamespace(managedHash(f.profile), f.root.resolve("catalog-NOT-OPENED"),
+        f.root.resolve("repository-NOT-OPENED"), f.root.resolve("workspaces-NOT-OPENED"), human)
     fun controller(targetConfig: ContinuousConfiguration? = null, step: (TransitionStep) -> Unit = {}, capture: (String) -> Unit = {}) =
-        ManagedTransitionController(f.control, root, ManagedTransitionSource(f.control, f.genesis, InventedDrain()), InventedCompatibility(),
-            TransitionOwnerAuthority(), if (required) ManagedTransitionArchive(f.control, config, requireNotNull(targetConfig), true, capture) else null, step)
+        ManagedTransitionController(f.control, root, ManagedTransitionSource(f.control, f.genesis, InventedDrain(), namespace()), InventedCompatibility(),
+            TransitionOwnerAuthority(null), if (required) ManagedTransitionArchive(f.control, config, requireNotNull(targetConfig), true, capture) else null, step)
     fun nextConfig() = config.copy(stateRoot = f.dir("capture-${UUID.randomUUID()}"), installationId = UUID.randomUUID())
     private val grants = mutableMapOf<String, ByteArray>()
     fun grant(p: TransitionProposal) = grants.getOrPut(p.template.hash) {
@@ -52,8 +54,9 @@ private fun refuses(action: () -> Any?) = check(runCatching(action).isFailure) {
 
 private fun fullDagAndTwoTransitionsKeepActualOldPayloadProducer() = SwitchFixture().use { s ->
     val old = s.journal(); val originalProfile = s.f.profile.copyOf()
+    val protectedCaptures = mutableListOf(s.f.outbox)
     for (target in listOf(s.f.c.id, s.f.d.id)) {
-        val next = s.nextConfig(); val controller = s.controller(next)
+        val next = s.nextConfig(); protectedCaptures.add(next.stateRoot); val controller = s.controller(next)
         val proposal = controller.propose(s.f.mission, target, UUID.randomUUID()); val k = proposal.template
         check(k.selectionReady != "NONE" && k.producer.release == s.f.a.id && k.producer.generation == 1L)
         check(TransitionTemplate.decode(k.encode()).encode().contentEquals(k.encode()))
@@ -72,6 +75,7 @@ private fun fullDagAndTwoTransitionsKeepActualOldPayloadProducer() = SwitchFixtu
     val ready = s.f.control.binding(s.f.mission)!!
     ManagedMissionFactory(s.f.control, ManagedContinuousStore(s.config, s.f.control, true)).open(s.f.mission, s.f.genesis,
         ManagedAccess.OWNER_RECOVERY, null) { s.f.choice() }.use { session ->
+        check(s.root.path in session.protectedPaths && protectedCaptures.all { it in session.protectedPaths })
         val r = Runner(session.store, Herd())
         val state = r.status().state
         check(r.human(Event(s.f.genesis.mission, "invented-approve-after-switch", state.revision, s.f.human, Command.Approve(state.reviewerPlan!!.id))) is Transition.Applied)
@@ -287,11 +291,72 @@ private fun missingCompatibilityCapabilityRefusesBeforeAnyTransitionAllocation()
         override fun recheck(template: TransitionTemplate, inspection: TransitionInspection, evidence: CompatibilityEvidence) =
             throw ManagedFailure(ManagedCode.UNSUPPORTED)
     }
-    val controller = ManagedTransitionController(s.f.control, s.root, ManagedTransitionSource(s.f.control, s.f.genesis, InventedDrain()),
-        unavailable, TransitionOwnerAuthority())
+    val controller = ManagedTransitionController(s.f.control, s.root, ManagedTransitionSource(s.f.control, s.f.genesis, InventedDrain(), s.namespace()),
+        unavailable, TransitionOwnerAuthority(null))
     refuses { controller.propose(s.f.mission, s.f.c.id, UUID.randomUUID()) }
     check(ManagedFiles.names(s.root.path.resolve("missions"), 1).isEmpty())
     check(s.f.control.binding(s.f.mission)!!.generation == 1L)
+}
+
+
+private fun nestedReady2CannotSupplyItsOwnBaseOrUnboundedDecodeDepth() = SwitchFixture(false).use { s ->
+    val original = s.f.control.binding(s.f.mission)!!
+    val a = ManagedActivation(s.root.path, s.root.id, UUID.randomUUID(), 2, s.f.c.id, "a".repeat(64), "b".repeat(64), "OFF", "OFF", "OFF")
+    val ready = original.copy(activation = a).encode()
+    val input = java.io.DataInputStream(ready.inputStream()); input.readUTF()
+    val n = input.readInt(); input.skipNBytes(n.toLong()); val suffix = input.readAllBytes()
+    var nested = ready
+    repeat(20) {
+        val previous = nested
+        nested = ManagedFiles.encode("breed-managed-ready-2") { o -> o.writeInt(previous.size); o.write(previous); o.write(suffix) }
+    }
+    val error = runCatching { ReadyBinding.decode(nested) }.exceptionOrNull()
+    check(error is ManagedFailure)
+    check(ReadyBinding.decode(ready).generation == 2L)
+}
+private fun protectedNamespacesRejectRepositoryAndSpoolRootsBeforeAllocation() = SwitchFixture().use { s ->
+    val repository = s.namespace().repository; ManagedFiles.mkdir(repository)
+    val unsafe = TransitionRoot(repository.resolve("unsafe-transition"), UUID.randomUUID(), true)
+    ManagedFiles.mkdir(unsafe.path); provisionTransitions(unsafe)
+    val target = s.nextConfig()
+    val controller = ManagedTransitionController(s.f.control, unsafe,
+        ManagedTransitionSource(s.f.control, s.f.genesis, InventedDrain(), s.namespace()), InventedCompatibility(), TransitionOwnerAuthority(null),
+        ManagedTransitionArchive(s.f.control, s.config, target, true))
+    refuses { controller.propose(s.f.mission, s.f.c.id, UUID.randomUUID()) }
+    check(ManagedFiles.names(unsafe.path.resolve("missions"), 1).isEmpty())
+    val inSpool = TransitionRoot(s.f.spool.resolve("unsafe-transition"), UUID.randomUUID(), true)
+    ManagedFiles.mkdir(inSpool.path); provisionTransitions(inSpool)
+    val spoolController = ManagedTransitionController(s.f.control, inSpool,
+        ManagedTransitionSource(s.f.control, s.f.genesis, InventedDrain(), s.namespace()), InventedCompatibility(), TransitionOwnerAuthority(null),
+        ManagedTransitionArchive(s.f.control, s.config, target, true))
+    refuses { spoolController.propose(s.f.mission, s.f.c.id, UUID.randomUUID()) }
+    check(ManagedFiles.names(inSpool.path.resolve("missions"), 1).isEmpty())
+    // Capture roots also cannot move under the bound repository, even if they are empty and local.
+    val underRepo = s.config.copy(stateRoot = repository.resolve("unsafe-capture"), installationId = UUID.randomUUID())
+    ManagedFiles.mkdir(underRepo.stateRoot)
+    refuses { s.controller(underRepo).propose(s.f.mission, s.f.c.id, UUID.randomUUID()) }
+    check(ManagedFiles.names(underRepo.stateRoot, 1).isEmpty() && s.f.control.binding(s.f.mission)!!.generation == 1L)
+}
+private fun boundSignedPolicyCannotBeDowngradedByAnUnsignedController() = SwitchFixture(false).use { s ->
+    val human = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    val source = ManagedTransitionSource(s.f.control, s.f.genesis, InventedDrain(), s.namespace(human.public.encoded))
+    val wrong = ManagedTransitionController(s.f.control, s.root, source, InventedCompatibility(), TransitionOwnerAuthority(null))
+    val p = wrong.propose(s.f.mission, s.f.c.id, UUID.randomUUID())
+    refuses { wrong.apply(p, s.grant(p)) }
+    check(ManagedFiles.names(s.root.path.resolve("missions"), 1).isEmpty())
+    val actual = ManagedTransitionController(s.f.control, s.root, source, InventedCompatibility(), TransitionOwnerAuthority(human.public.encoded))
+    val bytes = TransitionOwnerAuthority.signingBytes(p.template, UUID.randomUUID())
+    val sig = java.security.Signature.getInstance("Ed25519").run { initSign(human.private); update(bytes); sign() }
+    check(actual.apply(p, TransitionOwnerAuthority.grant(bytes, sig)) == TransitionResult.APPLIED)
+}
+private fun tightCaptureSlotAndByteBudgetsRefuseBeforeFence() {
+    val settings = listOf(ContinuousLimits(maxCaptures = 7), ContinuousLimits(maxStoredBytes = 28L * 1024 * 1024, maxSnapshotBytes = 1_048_576))
+    for (limits in settings) SwitchFixture(captures = limits).use { s ->
+        val target = s.nextConfig(); val before = s.journal()
+        refuses { s.controller(target).propose(s.f.mission, s.f.c.id, UUID.randomUUID()) }
+        check(s.f.control.binding(s.f.mission)!!.generation == 1L && s.journal().contentEquals(before))
+        check(ManagedFiles.names(target.stateRoot, 1).isEmpty() && ManagedFiles.names(s.root.path.resolve("missions"), 1).isEmpty())
+    }
 }
 
 fun main() {
@@ -303,7 +368,9 @@ fun main() {
         ::partialSeedIsAbandonedButCanonicalPreparedCannotBeBypassed, ::missingTargetAfterFenceDoesNotRestoreOldReady,
         ::alreadyAppliedAfterNewWriteDoesNotRequireOldJournalOrResetCounters, ::fullSelectionIndexIsChunkedAndOriginalRecordsStayInPlace,
         ::unrelatedMissionKeepsOldRootAllocatorAndWriter, ::sameReleasePreparationHasNoEffectsOrNewBudget, ::ownerWriteCreditsRemainExhaustedAcrossGeneration,
-        ::missingCompatibilityCapabilityRefusesBeforeAnyTransitionAllocation)
+        ::missingCompatibilityCapabilityRefusesBeforeAnyTransitionAllocation,
+        ::nestedReady2CannotSupplyItsOwnBaseOrUnboundedDecodeDepth, ::protectedNamespacesRejectRepositoryAndSpoolRootsBeforeAllocation,
+        ::boundSignedPolicyCannotBeDowngradedByAnUnsignedController, ::tightCaptureSlotAndByteBudgetsRefuseBeforeFence)
     cases.forEach { it(); println("PASS ${it.name}") }
     println("PASS P4: ${cases.size} invented in-process scenario groups; no actual release/probe/process/provider/E2E")
 }

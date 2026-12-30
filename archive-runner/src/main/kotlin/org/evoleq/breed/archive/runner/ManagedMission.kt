@@ -91,7 +91,9 @@ class ManagedMissionFactory(private val control: ManagedControl, private val arc
                     CaptureToken(registry.prepare(lease, name, beforeSha256, candidate, context.origin(name), revision, phase).id.toString())
                 override fun committed(token: CaptureToken) { registry.committed(lease, UUID.fromString(token.id)) }
             } }
-            val protected = listOf(control.roots.control, control.roots.missions) + archive?.config?.let { cfg ->
+            val protected = listOf(control.roots.control, control.roots.missions) +
+                control.history(lease.binding).mapNotNull { it.activation?.root }.distinct() +
+                managedCaptureLineagePaths(control, lease.binding) + archive?.config?.let { cfg ->
                 val rescue = requireNotNull(cfg.archive.rescue)
                 listOfNotNull(cfg.stateRoot, cfg.source, cfg.archive.source, rescue.spool, rescue.age.executable,
                     rescue.age.recipients, cfg.archive.destination, cfg.archive.delivery?.directory)

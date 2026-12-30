@@ -127,11 +127,31 @@ private fun activeArchiveRoutePreservesSemanticConfigAndFrozenProfile() = Manage
     check(runCatching { managedArchiveRoute(original, binding) }.isFailure)
 }
 
+
+private fun transitionOwnerAndNamespaceAreExtractedOnlyFromRetainedProfile() = ManagedConfigurationFixture().use { f ->
+    val human = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    val verifier = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    val b64 = java.util.Base64.getEncoder()
+    val bytes = f.load(mapOf("authorityMode" to org.evoleq.breed.runner.SignedAuthority.MODE,
+        "authorityHumanKey" to b64.encodeToString(human.public.encoded), "authorityVerifierKey" to b64.encodeToString(verifier.public.encoded))).freezeManaged()
+    val bound = PilotConfiguration.fromManaged(bytes)
+    val p = BirthPlan(UUID.randomUUID(), f.mission, UUID.randomUUID(), UUID.randomUUID(), "a".repeat(64), managedHash(bytes),
+        "b".repeat(64), "c".repeat(64), 1, "OFF", "explicit", List(8) { UUID.randomUUID() })
+    val binding = ReadyBinding(p, UUID.randomUUID(), UUID.randomUUID(), "OFF", "1:1", "1:2", "1:3")
+    val namespace = bound.transitionNamespace(binding)
+    check(namespace.repository == bound.path("repository") && namespace.ownerKey()!!.contentEquals(human.public.encoded))
+    bound.transitionOwner().requirePolicy(human.public.encoded)
+    check(runCatching { TransitionOwnerAuthority(null).requirePolicy(namespace.ownerKey()) }.isFailure)
+    check(runCatching { bound.transitionOwner().requirePolicy(verifier.public.encoded) }.isFailure)
+    f.load(mapOf("authorityHumanKey" to b64.encodeToString(verifier.public.encoded)))
+    bound.transitionOwner().requirePolicy(human.public.encoded)
+}
+
 fun main() {
     val checks = listOf(::profileFreezesPathsToolsAndInstructionsButNotAllowedDispatchChoice,
         ::driftedInstructionsBlockNewExecuteFrameButStoredOwnerContextSurvives, ::mutableExecutableFailsImmediatelyBeforeUse,
         ::withinLimitAndUnrestrictedChoicesRetainExistingRules, ::boundPolicyCannotBeChangedByPerDispatchChoices,
-        ::relativeExecutionPathsAreResolvedBeforeRetainingProfile, ::managedChoiceProjectionUsesReservedScratchAndExactSelection, ::activeArchiveRoutePreservesSemanticConfigAndFrozenProfile)
+        ::relativeExecutionPathsAreResolvedBeforeRetainingProfile, ::managedChoiceProjectionUsesReservedScratchAndExactSelection, ::activeArchiveRoutePreservesSemanticConfigAndFrozenProfile, ::transitionOwnerAndNamespaceAreExtractedOnlyFromRetainedProfile)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS managed pilot configuration: ${checks.size} invented helper scenarios; no pilot()/provider/E2E")
 }
