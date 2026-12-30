@@ -40,7 +40,7 @@ data class ManagedRoots(val control: Path, val missions: Path, val controlId: UU
 /** Limits may be lowered. Exhaustion preserves evidence rather than cleaning or silently widening them. */
 data class ManagedLimits(val births: Int = 128, val selections: Int = 1024, val writes: Int = 64,
     val controlBytes: Long = 85_899_345_920, val runtimeBytes: Long = 412_316_860_416) {
-    init { require(births in 1..128 && selections in 1..1024 && writes in 1..64 && controlBytes > 0 && runtimeBytes > 0) }
+    init { require(births in 1..128 && selections in 1..1024 && writes in 1..64 && controlBytes >= 1_048_576 && runtimeBytes >= 4096) }
 }
 enum class ManagedAccess { EXECUTE, OWNER_RECOVERY }
 data class BirthPlan(val request: UUID, val mission: UUID, val birth: UUID, val registration: UUID,
@@ -64,11 +64,13 @@ data class BirthPlan(val request: UUID, val mission: UUID, val birth: UUID, val 
         }
     }
 }
-data class ReadyBinding(val plan: BirthPlan, val controlId: UUID, val missionsId: UUID, val initialCapture: String) {
+data class ReadyBinding(val plan: BirthPlan, val controlId: UUID, val missionsId: UUID, val initialCapture: String,
+    val admissionIdentity: String, val producerIdentity: String, val journalIdentity: String) {
     val generation: Long get() = 1
     fun encode(): ByteArray = ManagedFiles.encode("breed-managed-ready-1") { out ->
         val p = plan.encode(); out.writeInt(p.size); out.write(p)
         out.writeUTF(controlId.toString()); out.writeUTF(missionsId.toString()); out.writeLong(generation); out.writeUTF(initialCapture)
+        listOf(admissionIdentity, producerIdentity, journalIdentity).forEach(out::writeUTF)
     }
     companion object {
         fun decode(bytes: ByteArray): ReadyBinding = ManagedFiles.decode(bytes, "breed-managed-ready-1") { i ->
@@ -76,7 +78,7 @@ data class ReadyBinding(val plan: BirthPlan, val controlId: UUID, val missionsId
             val p = ByteArray(n); i.readFully(p)
             val control = UUID.fromString(i.readUTF()); val missions = UUID.fromString(i.readUTF())
             managedRequire(i.readLong() == 1L)
-            ReadyBinding(BirthPlan.decode(p), control, missions, i.readUTF())
+            ReadyBinding(BirthPlan.decode(p), control, missions, i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF())
         }
     }
 }
@@ -129,24 +131,28 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
         managedRequire(profile.size in 1..MANAGED_PROFILE_BYTES && isHash(genesisHash), ManagedCode.INVALID)
         plan(request)?.let { old ->
             checkRequest(old, mission, profile, genesisHash, archivePolicy, explicitRelease)
+            authority.verify(old.release, true).also { managedRequire(it.id == old.release && it.profile == ReleaseProfile.MANAGED_LOCAL, ManagedCode.DENIED) }
             return old
         }
         val resolvedDefault = if (explicitRelease == null) default() else null
         val chosen = explicitRelease ?: requireNotNull(resolvedDefault).first
-        val release = authority.verify(chosen, false)
+        val release = authority.verify(chosen, true)
         managedRequire(release.id == chosen && release.profile == ReleaseProfile.MANAGED_LOCAL, ManagedCode.DENIED)
         return ManagedLocks.exclusive(roots.control.resolve(".allocation.lock")) {
             validateRoots()
             plan(request)?.let { old ->
-                checkRequest(old, mission, profile, genesisHash, archivePolicy, explicitRelease); return@exclusive old
+                checkRequest(old, mission, profile, genesisHash, archivePolicy, explicitRelease); managedRequire(old.release == chosen, ManagedCode.STALE); return@exclusive old
             }
-            managedRequire(ManagedFiles.names(roots.control.resolve("requests"), limits.births * 9 + 1)
-                .none { it.startsWith("$request.plan.pending-") }, ManagedCode.RECOVERY_REQUIRED)
+            val requests = ManagedFiles.names(roots.control.resolve("requests"), limits.births * 9 + 1)
+            managedRequire(requests.none { it.startsWith("$request.plan.pending-") }, ManagedCode.RECOVERY_REQUIRED)
+            managedRequire(requests.all { it.matches(Regex("[0-9a-f-]{36}\\.plan(?:\\.pending-[0-7])?")) })
+            val reserved = requests.map { it.substringBefore(".plan") }.distinct().size
+            managedRequire(reserved < limits.births, ManagedCode.CAPACITY)
             val missions = ManagedFiles.names(roots.control.resolve("missions"), limits.births + 1)
             managedRequire(mission.toString() !in missions && missions.size < limits.births, ManagedCode.CONFLICT)
             // Reserve worst-case per-mission metadata and payload capacity before first per-mission entry.
-            managedRequire((missions.size + 1L) * (16L * 1024 * 1024 + 640L * 1024 * 1024 + 8L * 1024 * 1024) <= limits.controlBytes, ManagedCode.CAPACITY)
-            managedRequire((missions.size + 1L) * (160L * 1024 * 1024 + 3L * 1024 * 1024 * 1024 + 160L * 1024 * 1024) <= limits.runtimeBytes, ManagedCode.CAPACITY)
+            managedRequire((reserved + 1L) * (16L * 1024 * 1024 + 640L * 1024 * 1024 + 8L * 1024 * 1024) + 1_048_576 <= limits.controlBytes, ManagedCode.CAPACITY)
+            managedRequire((reserved + 1L) * (160L * 1024 * 1024 + 3L * 1024 * 1024 * 1024 + 160L * 1024 * 1024) + 4096 <= limits.runtimeBytes, ManagedCode.CAPACITY)
             managedRequire(!ManagedFiles.exists(roots.missions.resolve(mission.toString())), ManagedCode.CONFLICT)
             if (resolvedDefault != null) managedRequire(default() == resolvedDefault, ManagedCode.STALE)
             val birth = UUID.randomUUID(); val image = initial(birth, chosen)
@@ -167,6 +173,7 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
     }
     private fun ensureReservationLocked(p: BirthPlan, profile: ByteArray) {
         managedRequire(plan(p.request) == p && managedHash(profile) == p.profile)
+        if (ManagedFiles.exists(home(p.mission)) && ManagedFiles.exists(home(p.mission).resolve("active"))) binding(p.mission)
         val h = home(p.mission)
         ManagedFiles.mkdir(h)
         ManagedFiles.publish(h.resolve("reservation"), p.encode())
@@ -182,13 +189,23 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
             managedRequire(plan(it.plan.request) == it.plan)
             managedRequire(ManagedFiles.read(home(mission).resolve("reservation")).contentEquals(it.plan.encode()))
             managedRequire(if (it.plan.archivePolicy == "OFF") it.initialCapture == "OFF" else isHash(it.initialCapture))
+            profile(it.plan)
+            managedRequire(ManagedFiles.exists(home(mission).resolve("birth-locks")))
+            checkBirthLocks(it.plan)
+            managedRequire(ManagedFiles.lockIdentity(home(mission).resolve("admission.lock")) == it.admissionIdentity &&
+                ManagedFiles.lockIdentity(home(mission).resolve("producer.lock")) == it.producerIdentity &&
+                ManagedFiles.lockIdentity(runtime(it.plan).resolve("mission.lock")) == it.journalIdentity, ManagedCode.STALE)
         }
     }
     private fun activate(p: BirthPlan, initialCapture: String): ReadyBinding {
         managedRequire(plan(p.request) == p)
         profile(p); validateRuntime(p, true)
+        managedRequire(ManagedFiles.exists(home(p.mission).resolve("birth-locks"))); checkBirthLocks(p)
         managedRequire(initialCapture == "OFF" && p.archivePolicy == "OFF" || isHash(initialCapture) && p.archivePolicy != "OFF")
-        val b = ReadyBinding(p, roots.controlId, roots.missionsId, initialCapture)
+        val b = ReadyBinding(p, roots.controlId, roots.missionsId, initialCapture,
+            ManagedFiles.lockIdentity(home(p.mission).resolve("admission.lock")),
+            ManagedFiles.lockIdentity(home(p.mission).resolve("producer.lock")),
+            ManagedFiles.lockIdentity(runtime(p).resolve("mission.lock")))
         ManagedFiles.publish(home(p.mission).resolve("active"), b.encode())
         return b
     }
@@ -206,13 +223,30 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
         if (initial) managedRequire(bytes.size == p.initialBytes && managedHash(bytes) == p.initial)
     }
     fun origin(p: BirthPlan, kind: String, selection: String = "NONE") = ManagedOrigin(p.mission, p.birth, p.release, p.profile, 1, kind, selection)
-    fun exclusiveBirth(p: BirthPlan, action: (ManagedBirthActivation) -> ReadyBinding): ReadyBinding =
-        ManagedLocks.exclusive(home(p.mission).resolve("admission.lock")) {
+    private fun birthLocks(p: BirthPlan): ByteArray = ManagedFiles.encode("breed-birth-locks-1") { o ->
+        val current = if (ManagedFiles.exists(runtime(p))) runtime(p) else stage(p)
+        listOf(home(p.mission).resolve("admission.lock"), home(p.mission).resolve("producer.lock"), current.resolve("mission.lock"))
+            .forEach { o.writeUTF(ManagedFiles.lockIdentity(it)) }
+    }
+    fun checkBirthLocks(p: BirthPlan) {
+        val receipt = home(p.mission).resolve("birth-locks")
+        if (ManagedFiles.exists(receipt)) managedRequire(ManagedFiles.read(receipt).contentEquals(birthLocks(p)), ManagedCode.STALE)
+    }
+    /** Called with the existing exclusive admission/producer/journal handles, before any archive enrollment. */
+    fun recordBirthLocks(p: BirthPlan) {
+        ManagedFiles.publish(home(p.mission).resolve("birth-locks"), birthLocks(p))
+    }
+    fun exclusiveBirth(p: BirthPlan, action: (ManagedBirthActivation) -> ReadyBinding): ReadyBinding {
+        if (ManagedFiles.exists(home(p.mission).resolve("active"))) binding(p.mission)
+        checkBirthLocks(p)
+        return ManagedLocks.exclusive(home(p.mission).resolve("admission.lock")) {
             ManagedLocks.exclusive(home(p.mission).resolve("producer.lock")) {
+                checkBirthLocks(p)
                 val cap = ManagedBirthActivation { witness -> activate(p, witness) }
                 try { action(cap) } finally { cap.open = false }
             }
         }
+    }
     fun lease(mission: UUID, access: ManagedAccess, expectedProfile: String? = null): ManagedLease {
         val b = binding(mission) ?: throw ManagedFailure(ManagedCode.RECOVERY_REQUIRED)
         authority.verify(b.plan.release, true).also { managedRequire(it.id == b.plan.release && it.profile == ReleaseProfile.MANAGED_LOCAL, ManagedCode.DENIED) }
@@ -279,6 +313,9 @@ class ManagedLease internal constructor(val control: ManagedControl, val binding
     fun validate() {
         managedRequire(open, ManagedCode.STALE)
         managedRequire(control.binding(plan.mission)?.encode()?.contentEquals(binding.encode()) == true, ManagedCode.STALE)
+        managedRequire(ManagedFiles.lockIdentity(control.home(plan.mission).resolve("admission.lock")) == binding.admissionIdentity &&
+            ManagedFiles.lockIdentity(control.home(plan.mission).resolve("producer.lock")) == binding.producerIdentity &&
+            ManagedFiles.lockIdentity(runtime.resolve("mission.lock")) == binding.journalIdentity, ManagedCode.STALE)
         control.profile(plan); control.validateRuntime(plan)
     }
     fun <T> producer(action: () -> T): T {

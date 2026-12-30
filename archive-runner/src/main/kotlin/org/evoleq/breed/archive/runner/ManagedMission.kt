@@ -38,8 +38,10 @@ class ManagedMissionFactory(private val control: ManagedControl, private val arc
             val source = if (published) runtime else stage
             ManagedFiles.directory(source)
             val allowed = setOf("mission.lock", "mission.bin", ".breed-managed-required") + if (archiveRequired) setOf(".breed-capture-required") else emptySet()
-            managedRequire(ManagedFiles.names(source, allowed.size + 1).all { it in allowed })
+            val names = ManagedFiles.names(source, allowed.size + 1)
+            managedRequire(names.all { it in allowed } && (!published || names.toSet() == allowed))
             ManagedLocks.exclusive(source.resolve("mission.lock")) {
+                control.recordBirthLocks(p)
                 checkpoint(ManagedBirthStep.STAGE)
                 val payload = ManagedJournal.encode(Snapshot(genesis), genesis, mission, p.birth, control.origin(p, "BIRTH"))
                 managedRequire(managedHash(payload) == p.initial && payload.size == p.initialBytes)

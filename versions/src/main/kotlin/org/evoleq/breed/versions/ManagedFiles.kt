@@ -35,6 +35,14 @@ object ManagedFiles {
     }
     fun size(path: Path): Long = LocalReleaseFiles.regularMetadata(path).size()
     fun key(path: Path): Any = LocalReleaseFiles.regularMetadata(path).fileKey()
+    /** Linux durable lock identity; metadata access never opens/closes the locked inode. */
+    fun lockIdentity(path: Path): String {
+        managedRequire(LocalReleaseFiles.permissions(path) == PosixFilePermissions.fromString("rw-------"), ManagedCode.UNSAFE)
+        val before = LocalReleaseFiles.regularMetadata(path)
+        val unix = Files.readAttributes(path, "unix:dev,ino", LinkOption.NOFOLLOW_LINKS)
+        managedRequire(LocalReleaseFiles.regularMetadata(path).fileKey() == before.fileKey())
+        return "${(unix.getValue("dev") as Number).toLong()}:${(unix.getValue("ino") as Number).toLong()}"
+    }
     fun read(path: Path, max: Int = MANAGED_RECORD_BYTES): ByteArray {
         managedRequire(LocalReleaseFiles.permissions(path) == PosixFilePermissions.fromString("rw-------"), ManagedCode.UNSAFE)
         return LocalReleaseFiles.bytes(path, max)
@@ -108,11 +116,12 @@ object ManagedFiles {
 
 /** One OS descriptor per live inode in this JVM, including concurrent shared admission users. */
 object ManagedLocks {
-    private data class Entry(val channel: FileChannel, val lock: FileLock, val shared: Boolean, var refs: Int)
+    private data class Entry(val channel: FileChannel, val lock: FileLock, val shared: Boolean, val identity: String, var refs: Int)
     private val entries = mutableMapOf<Path, Entry>()
     fun acquire(path: Path, shared: Boolean = false): AutoCloseable = synchronized(entries) {
         val old = entries[path]
         if (old != null) {
+            managedRequire(ManagedFiles.lockIdentity(path) == old.identity, ManagedCode.STALE)
             managedRequire(shared && old.shared, ManagedCode.BUSY)
             old.refs++
         } else {
@@ -121,7 +130,7 @@ object ManagedLocks {
                 val lock = try { channel.tryLock(0, Long.MAX_VALUE, shared) } catch (_: OverlappingFileLockException) { null }
                 managedRequire(lock != null, ManagedCode.BUSY)
                 managedRequire(lock!!.isShared == shared, ManagedCode.UNSUPPORTED)
-                entries[path] = Entry(channel, lock, shared, 1)
+                entries[path] = Entry(channel, lock, shared, ManagedFiles.lockIdentity(path), 1)
             } catch (e: Throwable) { channel.close(); throw e }
         }
         var open = true

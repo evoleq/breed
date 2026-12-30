@@ -29,7 +29,7 @@ fun main(args: Array<String>) {
 private val roles = listOf("reviewer", "implementor")
 
 /** Only these commands can start an agent. All others also work while the agent settings are refused. */
-private val startingCommands = setOf("run", "run-read-only", "resume-due", "use-credits-once", "run-once-above-limit",
+internal val startingCommands = setOf("run", "run-read-only", "resume-due", "use-credits-once", "run-once-above-limit",
     "repeat-handover")
 
 /** Local operator interface. The deploying project owns access to the config and mission directory. */

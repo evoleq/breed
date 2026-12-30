@@ -117,6 +117,7 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
     }
     fun write(snapshot: Snapshot, genesis: Cooperation, target: Path, before: String?, capture: LocalFileCapture?) {
         lease.validate()
+        managedRequire(capture != null || lease.plan.archivePolicy == "OFF", ManagedCode.DENIED)
         val claim = snapshot.claim
         val id = if (claim == null) selectionId else claim.id
         val hash = if (claim != null && preparedId == claim.id) requireNotNull(preparedHash) else selectionHash
@@ -145,7 +146,10 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
     private fun supplementalRoot() = lease.control.home(lease.plan.mission).resolve("supplemental")
     /** Required rejected report is a deterministic bounded local observation, not an accepted event. */
     fun prepareRejected(claim: Claim, reply: AgentOutput, reason: String) {
-        val bytes = encodeManagedRejected(claim, reply, reason, selectionHash)
+        // Check the real structured codec before formatting; no unbounded Command.toString on rejected input.
+        encodeManagedRejected(claim, reply, reason, selectionHash)
+        val bytes = describeRejectedReply(claim, reply, reason).toByteArray()
+        managedRequire(bytes.size <= ManagedJournal.MAX_BYTES, ManagedCode.CAPACITY)
         val source = lease.reserveWrite()
         ManagedFiles.write(source, bytes)
         required = RequiredSource(claim, selectionHash, managedHash(bytes), source)
@@ -179,10 +183,11 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
         }
     /** Explicit trusted local persistence of a known pending source; never launches a provider or clears claim. */
     fun completeRejected(claimId: String, capture: LocalFileCapture?): String = lease.producer {
+        managedRequire(capture != null || lease.plan.archivePolicy == "OFF", ManagedCode.DENIED)
         managedRequire(claimId.matches(Regex("[A-Za-z0-9-]{1,128}")))
         val root = supplementalRoot(); val intent = ManagedFiles.read(root.resolve("$claimId.required"))
         val done = root.resolve("$claimId.done")
-        if (ManagedFiles.exists(done)) { managedRequire(ManagedFiles.read(done).contentEquals(intent)); return@producer "Rejected reply retained locally" }
+        if (ManagedFiles.exists(done)) { managedRequire(ManagedFiles.read(done).contentEquals(intent)); return@producer "Rejected reply retained locally in rejected-replies/$claimId.txt" }
         managedRequire(!ManagedFiles.exists(root.resolve("$claimId.not-committed")))
         val anchors = intentAnchors(intent, claimId)
         managedRequire(managedHash(ManagedFiles.read(lease.runtime.resolve("mission.bin"), ManagedJournal.MAX_BYTES)) == anchors.second)
@@ -193,7 +198,7 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
             lease.control.scratch(lease.plan).resolve(name) to payload
         }
         val folder = lease.runtime.resolve("rejected-replies"); ManagedFiles.mkdir(folder)
-        val name = "$claimId.bin"; val target = folder.resolve(name)
+        val name = "$claimId.txt"; val target = folder.resolve(name)
         val source = if (ManagedFiles.exists(bound.first)) bound.first else target
         managedRequire(managedHash(ManagedFiles.read(source, MANAGED_OBJECT_BYTES)) == bound.second)
         ManagedLocks.exclusive(lease.runtime.resolve(".rejected-capture.lock")) {
@@ -206,6 +211,6 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
             } else managedRequire(before == managedHash(ManagedFiles.read(source, MANAGED_OBJECT_BYTES)))
             ManagedFiles.publish(root.resolve("$claimId.done"), intent)
         }
-        "Rejected reply retained locally"
+        "Rejected reply retained locally in rejected-replies/$claimId.txt"
     }
 }

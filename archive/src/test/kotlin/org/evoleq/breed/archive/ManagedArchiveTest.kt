@@ -26,6 +26,7 @@ private class ManagedFixture(val limits: ManagedLimits = ManagedLimits(), val ca
     val a = manifest("invented-A"); val b = manifest("invented-B")
     val verified = mutableListOf<Pair<String, Boolean>>()
     var deny = false
+    var denyExecuting = false
     val control: ManagedControl
     val config: ContinuousConfiguration
     init {
@@ -33,6 +34,7 @@ private class ManagedFixture(val limits: ManagedLimits = ManagedLimits(), val ca
         // Explicit fake authority exercises consumers; it is NOT artifact/execution identity evidence.
         control = ManagedControl(roots, ManagedReleaseAuthority { id, executing ->
             check(!deny); verified += id to executing
+            managedRequire(!executing || !denyExecuting, ManagedCode.DENIED)
             listOf(a, b).single { it.id == id }
         }, limits)
         control.setDefault(a.id, null)
@@ -223,12 +225,21 @@ private fun failedClaimConfirmationNeverRunsFakeEffectOrRetriesIt() = ManagedFix
 }
 private fun rejectedReportIsBoundBeforeOutcomeAndBlocksAnotherSharedCaller() = ManagedFixture().use { f ->
     f.create(); f.open().use { s ->
-        val runner = Runner(s.store, Herd(RunnerSpec("invented", f.reviewer, reporting { AgentOutput(Command.Agree("invented-invalid")) })))
+        val runner = Runner(s.store, Herd(RunnerSpec("invented", f.reviewer, reporting { AgentOutput(Command.Agree("invented-invalid"),
+            messages = listOf(Message(Role.IMPLEMENTOR, "Invented retained message")),
+            codeSelections = listOf(CodeSelection("Example.kt", 1, 2, CodeAspect.entries.first(), "Invented selection"))) })))
         check(runner.next() is Tick.Blocked)
         f.open().use { other -> failure { other.store.transact { Update(it, Unit) } } }
         val required = ManagedFiles.names(f.control.home(f.mission).resolve("supplemental"), 10).single { it.endsWith(".required") }
         val id = required.removeSuffix(".required")
+        failure { s.context.completeRejected(id, null) }
+        check(!Files.exists(f.control.home(f.mission).resolve("supplemental/$id.done")))
+        check(!Files.exists(s.lease.runtime.resolve("rejected-replies/$id.txt")))
         s.context.completeRejected(id, s.capture)
+        val text = Files.readString(s.lease.runtime.resolve("rejected-replies/$id.txt"))
+        check(listOf("NOT ACCEPTED.", "Reason:", "invented-invalid", "Invented retained message", "Example.kt:1-2").all { it in text })
+        val registry = f.archive().store; val report = registry.captures(registry.registration(s.lease.plan.registration)).single { it.name == "rejected-replies/$id.txt" }
+        check(report.after == managedHash(text.toByteArray()) && registry.state(report) == CaptureState.COMMITTED)
         f.open().use { other -> check(other.store.transact { Update(it, it) }.claim?.id == id) }
     }
 }
@@ -250,7 +261,8 @@ private fun leaseRefcountDoesNotDropAnotherHolderOrAllowExclusiveBirth() = Manag
     second.close(); f.control.exclusiveBirth(b.plan) { b }
 }
 private fun rootAndSnapshotBudgetFailBeforeBirthOrPublication() {
-    ManagedFixture(ManagedLimits(controlBytes = 1)).use { f -> failure { f.create() }; check(f.control.plan(f.request) == null && !Files.exists(f.missions.resolve(f.mission.toString()))) }
+    check(runCatching { ManagedLimits(controlBytes = 1) }.isFailure)
+    ManagedFixture(ManagedLimits(controlBytes = 1_048_576)).use { f -> failure { f.create() }; check(f.control.plan(f.request) == null && !Files.exists(f.missions.resolve(f.mission.toString()))) }
     ManagedFixture(captures = ContinuousLimits(maxStoredBytes = 1)).use { f -> failure { f.create() }; check(f.control.binding(f.mission) == null && !Files.exists(f.missions.resolve(f.mission.toString()))) }
 }
 private fun orphanSelectionCannotClaimSuccessOrStartAnEffect() = ManagedFixture(ManagedLimits(selections = 1)).use { f ->
@@ -304,6 +316,86 @@ private fun parallelPinnedMissionsKeepActualOriginsAcrossDefaultChange() = Manag
     check(ac.all { it.origin?.release == f.a.id } && bc.all { it.origin?.release == f.b.id })
     check((ac + bc).map { it.sequence }.distinct().size == ac.size + bc.size)
 }
+private fun birthRejectsUnattestedExecutingImageBeforeMissionEffects() = ManagedFixture().use { f ->
+    f.denyExecuting = true
+    failure { f.create() }
+    check(f.control.plan(f.request) == null && !Files.exists(f.control.home(f.mission)) && !Files.exists(f.missions.resolve(f.mission.toString())))
+    check(ManagedFiles.names(f.outbox.resolve("enrollments"), 1).isEmpty())
+    f.denyExecuting = false; val b = f.create()
+    check(f.verified.any { it == b.plan.release to true })
+    f.denyExecuting = true; failure { f.create() }
+}
+private fun replacedOrMissingStableLocksNeverGetRecreatedOrReadmitted() {
+    for (name in listOf("admission.lock", "producer.lock", "mission.lock")) ManagedFixture().use { f ->
+        val b = f.create(false); val s = f.open(false)
+        val path = if (name == "mission.lock") f.control.runtime(b.plan).resolve(name) else f.control.home(f.mission).resolve(name)
+        Files.move(path, path.resolveSibling("retained-$name"))
+        failure { s.lease.validate() }; failure { f.open(false) }; failure { f.create(false) }
+        check(!Files.exists(path))
+        ManagedFiles.write(path, byteArrayOf())
+        failure { s.lease.validate() }; failure { f.open(false) }; failure { f.create(false) }
+        s.close()
+    }
+}
+private fun sameJvmSharedReuseChecksHeldLockIdentityWithoutAnotherDescriptor() = ManagedFixture().use { f ->
+    val path = f.controls.resolve("invented-shared.lock")
+    val first = ManagedLocks.acquire(path, true)
+    Files.move(path, path.resolveSibling("retained-shared.lock")); ManagedFiles.write(path, byteArrayOf())
+    failure { ManagedLocks.acquire(path, true) }
+    first.close()
+}
+private fun offRejectedRecoveryStillUsesReadableExactTextWithoutCapture() = ManagedFixture().use { f ->
+    f.create(false)
+    f.open(false).use { s ->
+        val r = Runner(s.store, Herd(RunnerSpec("invented", f.reviewer, reporting { AgentOutput(Command.Agree("invented-invalid")) })), rejectedReplies = s.rejectedReplies)
+        check(r.next() is Tick.Blocked)
+        val snapshot = r.status(); val id = snapshot.claim!!.id
+        check(Files.readString(s.lease.runtime.resolve("rejected-replies/$id.txt")).startsWith("NOT ACCEPTED."))
+    }
+}
+private fun orphanCanonicalRequestsAndPartialRequestsConsumeBirthQuota() = ManagedFixture(ManagedLimits(births = 1)).use { f ->
+    // Invented interruption between canonical plan publication and reservation: retain the authentic plan only.
+    failure { f.create(false, birth = { if (it == ManagedBirthStep.RESERVED) error("Invented interruption") }) }
+    val p = f.control.plan(f.request)!!
+    f.control.home(p.mission).toFile().deleteRecursively() // test-owned fault injection only
+    val other = UUID.randomUUID()
+    failure { f.factory(false).create(UUID.randomUUID(), other, f.genesis, f.profile, "invented", archiveRequired = false) }
+    check(!Files.exists(f.control.home(other)) && !Files.exists(f.missions.resolve(other.toString())))
+    check(f.control.plan(f.request) == p)
+}
+private fun missingRuntimeCaptureMarkerCannotDowngradeDirectManagedStore() = ManagedFixture().use { f ->
+    f.create(); f.open().use { session ->
+        val target = session.lease.runtime.resolve("mission.bin")
+        val before = ManagedFiles.read(target, ManagedJournal.MAX_BYTES)
+        Files.delete(session.lease.runtime.resolve(".breed-capture-required"))
+        val context = ManagedStoreContext(session.lease, { f.choice() })
+        failure { FileMissionStore(session.lease.runtime, f.genesis, null, context) }
+        val snapshot = ManagedJournal.decode(before, f.genesis, f.mission, session.lease.plan.birth).snapshot
+        failure { context.write(snapshot, f.genesis, target, managedHash(before), null) }
+        check(ManagedFiles.read(target, ManagedJournal.MAX_BYTES).contentEquals(before))
+        check(ManagedFiles.names(f.control.home(f.mission).resolve("writes"), 1).isEmpty())
+    }
+}
+private fun incompleteRequestBytesConsumeQuotaAndCannotBeReinterpreted() = ManagedFixture(ManagedLimits(births = 1)).use { f ->
+    val partial = f.controls.resolve("requests/${f.request}.plan.pending-0")
+    ManagedFiles.write(partial, "partial invented intent".toByteArray())
+    failure { f.create(false) }
+    failure { f.factory(false).create(UUID.randomUUID(), UUID.randomUUID(), f.genesis, f.profile, "invented", archiveRequired = false) }
+    check(f.control.plan(f.request) == null && Files.readString(partial) == "partial invented intent")
+    check(ManagedFiles.names(f.controls.resolve("requests"), 2) == listOf(partial.fileName.toString()))
+}
+private fun prematurelyClosedSessionKeepsAdmissionUntilRunningTurnEnds() = ManagedFixture().use { f ->
+    val b = f.create(false); val session = f.open(false)
+    val r = Runner(session.store, Herd(RunnerSpec("invented", f.reviewer, reporting {
+        session.close()
+        failure { f.control.exclusiveBirth(b.plan) { b } }
+        failure { session.store.transact { Update(it, Unit) } }
+        AgentOutput(Command.Propose("Invented late callback"))
+    })))
+    failure { r.next() }
+    f.control.exclusiveBirth(b.plan) { b }
+    f.open(false, owner = true).use { owner -> check(Runner(owner.store, Herd()).status().claim != null) }
+}
 fun main() {
     val checks = listOf(::fullEnvelopeAndVerifiedInitialCapturePrecedeOnlyReady,
         ::everyBirthDurableEdgeResumesSameRequestWithoutDefaultReselection, ::eachCaptureSubedgeResumesOneInitialCapture,
@@ -315,7 +407,10 @@ fun main() {
         ::failedClaimConfirmationNeverRunsFakeEffectOrRetriesIt, ::rejectedReportIsBoundBeforeOutcomeAndBlocksAnotherSharedCaller,
         ::selectionQuotaDoesNotConsumeEmergencyOwnerStopBudget, ::leaseRefcountDoesNotDropAnotherHolderOrAllowExclusiveBirth,
         ::rootAndSnapshotBudgetFailBeforeBirthOrPublication, ::orphanSelectionCannotClaimSuccessOrStartAnEffect,
-        ::preparedButUnpublishedClaimReconcilesWithoutEffect, ::parallelPinnedMissionsKeepActualOriginsAcrossDefaultChange)
+        ::preparedButUnpublishedClaimReconcilesWithoutEffect, ::parallelPinnedMissionsKeepActualOriginsAcrossDefaultChange, ::birthRejectsUnattestedExecutingImageBeforeMissionEffects,
+        ::replacedOrMissingStableLocksNeverGetRecreatedOrReadmitted, ::sameJvmSharedReuseChecksHeldLockIdentityWithoutAnotherDescriptor,
+        ::offRejectedRecoveryStillUsesReadableExactTextWithoutCapture, ::orphanCanonicalRequestsAndPartialRequestsConsumeBirthQuota, ::missingRuntimeCaptureMarkerCannotDowngradeDirectManagedStore,
+        ::incompleteRequestBytesConsumeQuotaAndCannotBeReinterpreted, ::prematurelyClosedSessionKeepsAdmissionUntilRunningTurnEnds)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS managed archive: ${checks.size} invented in-process component scenarios; no CLI/provider/E2E/NAS")
 }

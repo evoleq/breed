@@ -10,14 +10,17 @@ import java.util.UUID
 internal fun managedPilot(args: List<String>, caller: PilotConfiguration, print: (String) -> Unit,
     run: (PilotConfiguration, ManagedMissionSession) -> Unit) {
     val command = args[1]; val request = args.drop(2)
+    val management = command in setOf("managed-provision", "managed-default", "managed-create")
+    val executing = command in startingCommands
     val roots = ManagedRoots(caller.path("managedControlRoot"), caller.path("managedMissionRoot"),
         UUID.fromString(caller.value("managedControlId")), UUID.fromString(caller.value("managedMissionRootId")),
         caller.value("managedLocalPersistentConfirmed").toBooleanStrict())
     val mission = UUID.fromString(caller.value("managedMissionId"))
-    managedRequire(caller.runtimeDirectory == roots.missions.resolve(mission.toString()), ManagedCode.INVALID)
-    for (privateRoot in listOf(roots.control, roots.missions)) for (other in listOf(caller.path("managedCatalogRoot"), caller.path("repository"), caller.path("workspaceRoot")))
+    if (management || executing) managedRequire(caller.runtimeDirectory == roots.missions.resolve(mission.toString()), ManagedCode.INVALID)
+    if (management || executing) for (privateRoot in listOf(roots.control, roots.missions)) for (other in listOf(caller.path("managedCatalogRoot"), caller.path("repository"), caller.path("workspaceRoot")))
         managedRequire(!privateRoot.startsWith(other) && !other.startsWith(privateRoot), ManagedCode.UNSAFE)
-    val archiveMode = caller.value("managedArchive"); managedRequire(archiveMode in setOf("OFF", "REQUIRED"), ManagedCode.INVALID)
+    val archiveMode = caller.optional("managedArchive").orEmpty()
+    if (management || executing) managedRequire(archiveMode in setOf("OFF", "REQUIRED"), ManagedCode.INVALID)
     fun archiveConfiguration() = ContinuousConfiguration.load(caller.path("managedArchiveConfig"))
     if (command == "managed-provision") {
         require(request.isEmpty())
@@ -28,9 +31,13 @@ internal fun managedPilot(args: List<String>, caller: PilotConfiguration, print:
         config?.let { ManagedContinuousStore.provision(it.stateRoot, it.installationId, it.localPersistentConfirmed) }
         print("PROVISIONED"); return
     }
-    val catalog = ReleaseCatalog(caller.path("managedCatalogRoot"), UUID.fromString(caller.value("managedCatalogId")), true)
-    val approved = caller.value("managedApprovedReleases").split(',').toSet()
-    val control = ManagedControl(roots, CatalogReleaseAuthority(ReleaseService(), catalog, approved))
+    // Locator roots are explicit Owner input. Recovery authority/settings come from the retained profile.
+    var releaseSettings = caller
+    val control = ManagedControl(roots, ManagedReleaseAuthority { release, actual ->
+        val config = releaseSettings
+        val catalog = ReleaseCatalog(config.path("managedCatalogRoot"), UUID.fromString(config.value("managedCatalogId")), true)
+        CatalogReleaseAuthority(ReleaseService(), catalog, config.value("managedApprovedReleases").split(',').toSet()).verify(release, actual)
+    })
     if (command == "managed-default") {
         require(request.size == 2); control.setDefault(request[0], request[1].takeUnless { it == "NONE" }); print("DEFAULT_SET"); return
     }
@@ -46,6 +53,7 @@ internal fun managedPilot(args: List<String>, caller: PilotConfiguration, print:
         throw ManagedFailure(ManagedCode.RECOVERY_REQUIRED)
     }
     val bound = PilotConfiguration.fromManaged(control.profile(binding.plan))
+    if (!executing) releaseSettings = bound
     if (command == "status" || command == "wake-at") {
         require(request.isEmpty()); control.observe(mission)
         val snapshot = ManagedJournal.decode(ManagedFiles.read(control.runtime(binding.plan).resolve("mission.bin"), ManagedJournal.MAX_BYTES),
@@ -54,7 +62,6 @@ internal fun managedPilot(args: List<String>, caller: PilotConfiguration, print:
         return
     }
     managedRequire(command != "inventory", ManagedCode.UNSUPPORTED)
-    val executing = command in setOf("run", "run-read-only", "resume-due", "use-credits-once", "run-once-above-limit", "repeat-handover")
     val config = if (executing) {
         managedRequire(managedHash(caller.freezeManaged()) == binding.plan.profile, ManagedCode.DENIED)
         bound.withChoices(caller)

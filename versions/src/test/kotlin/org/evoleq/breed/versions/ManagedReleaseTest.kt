@@ -49,7 +49,7 @@ private fun managedInstallAndFullVerifyPreserveOriginalPayloadIdentity() = Manag
     val authority = CatalogReleaseAuthority(f.service, f.config, emptySet())
     check(runCatching { authority.verify(manifest.id, false) }.isFailure)
     // Synthetic catalog uses disposable capability; production cannot treat it as an attested executing image.
-    check(runCatching { CatalogReleaseAuthority(ReleaseService(), f.config, setOf(manifest.id)).verify(manifest.id, true) }.isFailure)
+    check(runCatching { CatalogReleaseAuthority(f.service, f.config, setOf(manifest.id)).verify(manifest.id, true) }.isFailure)
 }
 private fun metadataPublicationHasBoundedScratchAndDoesNotWeakenLinkExclusion() = ManagedReleaseFixture().use { f ->
     val path = f.root.resolve("record")
