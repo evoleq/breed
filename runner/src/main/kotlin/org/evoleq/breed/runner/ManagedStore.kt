@@ -68,7 +68,8 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
     private var writingOrigin: ManagedOrigin? = null
     private var preparedId: String? = null
     private var preparedHash: String? = null
-    fun read(bytes: ByteArray, genesis: Cooperation): Snapshot {
+    @JvmSynthetic
+    internal fun read(bytes: ByteArray, genesis: Cooperation): Snapshot {
         lease.validate()
         val p = lease.plan
         val decoded = ManagedJournal.decode(bytes, genesis, p.mission, p.birth)
@@ -91,7 +92,8 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
             managedRequire(i.readUTF().isNotBlank())
             DispatchChoice(i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF())
         }
-    fun prepareClaim(claim: Claim) {
+    @JvmSynthetic
+    internal fun prepareClaim(claim: Claim) {
         managedRequire(lease.access == ManagedAccess.EXECUTE, ManagedCode.DENIED)
         val choice = choose(claim)
         val bytes = ManagedFiles.encode("breed-dispatch-selection-1") { o ->
@@ -115,9 +117,12 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
         }
         return verifySelection(selectionId, selectionHash)
     }
-    fun write(snapshot: Snapshot, genesis: Cooperation, target: Path, before: String?, capture: LocalFileCapture?) {
+    @JvmSynthetic
+    internal fun write(snapshot: Snapshot, genesis: Cooperation, target: Path, before: String?, capture: LocalFileCapture?) {
         lease.validate()
         managedRequire(capture != null || lease.plan.archivePolicy == "OFF", ManagedCode.DENIED)
+        managedRequire(ManagedJournal.genesisHash(genesis) == lease.plan.genesis &&
+            target == lease.runtime.resolve("mission.bin"), ManagedCode.DENIED)
         val claim = snapshot.claim
         val id = if (claim == null) selectionId else claim.id
         val hash = if (claim != null && preparedId == claim.id) requireNotNull(preparedHash) else selectionHash
@@ -145,7 +150,8 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
         else lease.origin(if (lease.access == ManagedAccess.OWNER_RECOVERY) "RECOVERY" else "SUPPLEMENTAL", selectionHash)
     private fun supplementalRoot() = lease.control.home(lease.plan.mission).resolve("supplemental")
     /** Required rejected report is a deterministic bounded local observation, not an accepted event. */
-    fun prepareRejected(claim: Claim, reply: AgentOutput, reason: String) {
+    @JvmSynthetic
+    internal fun prepareRejected(claim: Claim, reply: AgentOutput, reason: String) {
         // Check the real structured codec before formatting; no unbounded Command.toString on rejected input.
         encodeManagedRejected(claim, reply, reason, selectionHash)
         val bytes = describeRejectedReply(claim, reply, reason).toByteArray()
@@ -156,7 +162,8 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
     }
 
     /** Guard before any subsequent shared caller's transaction. No missing report is guessed or regenerated. */
-    fun checkPending() {
+    @JvmSynthetic
+    internal fun checkPending() {
         reconcile()
         val root = supplementalRoot()
         for (name in ManagedFiles.names(root, lease.control.limits.selections * 18 + 1).filter { it.endsWith(".required") }) {

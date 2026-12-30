@@ -370,8 +370,10 @@ private fun missingRuntimeCaptureMarkerCannotDowngradeDirectManagedStore() = Man
         Files.delete(session.lease.runtime.resolve(".breed-capture-required"))
         val context = ManagedStoreContext(session.lease, { f.choice() })
         failure { FileMissionStore(session.lease.runtime, f.genesis, null, context) }
-        val snapshot = ManagedJournal.decode(before, f.genesis, f.mission, session.lease.plan.birth).snapshot
-        failure { context.write(snapshot, f.genesis, target, managedHash(before), null) }
+        // Mutation helpers are not a supported embedding API: Kotlin internal + Java synthetic.
+        val hidden = ManagedStoreContext::class.java.declaredMethods.filter { java.lang.reflect.Modifier.isPublic(it.modifiers) && it.name.substringBefore('$') in
+            setOf("read", "write", "prepareClaim", "prepareRejected", "checkPending") }
+        check(hidden.isNotEmpty() && hidden.all { it.isSynthetic })
         check(ManagedFiles.read(target, ManagedJournal.MAX_BYTES).contentEquals(before))
         check(ManagedFiles.names(f.control.home(f.mission).resolve("writes"), 1).isEmpty())
     }
