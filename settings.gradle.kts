@@ -5,3 +5,4 @@ include(":core", ":workflow", ":runner", ":reply", ":codex", ":claude", ":copilo
 include(":breed-lab")
 include(":bridge")
 include(":bridge-mcp")
+include(":archive", ":archive-cli")

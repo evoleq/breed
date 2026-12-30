@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Silence JVM bootstrap errors as well as application output. Run only in an owner-controlled terminal.
+exec >/dev/null 2>&1
+set +x
+set -eu
+unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS JAVA_OPTS CLASSPATH
+app_home=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+java_bin=java
+if [ -n "${JAVA_HOME:-}" ]; then java_bin="$JAVA_HOME/bin/java"; fi
+exec "$java_bin" -cp "$app_home/lib/*" org.evoleq.breed.archive.cli.MainKt "$@"
