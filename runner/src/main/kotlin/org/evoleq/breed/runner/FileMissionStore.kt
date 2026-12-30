@@ -20,7 +20,10 @@ class FileMissionStore @JvmOverloads constructor(directory: Path, private val ge
     private val lock = dir.resolve("mission.lock")
     init {
         require(genesis.revision == 0L && genesis.journal.isEmpty())
-        if (managed != null) managedRequire(capture != null || managed.lease.plan.archivePolicy == "OFF", ManagedCode.DENIED)
+        if (managed != null) {
+            managedRequire(ManagedJournal.genesisHash(genesis) == managed.lease.plan.genesis, ManagedCode.DENIED)
+            managedRequire(capture != null || managed.lease.plan.archivePolicy == "OFF", ManagedCode.DENIED)
+        }
         check(capture != null || !Files.exists(dir.resolve(".breed-capture-required"), LinkOption.NOFOLLOW_LINKS)) {
             "This mission requires the configured local capture adapter"
         }

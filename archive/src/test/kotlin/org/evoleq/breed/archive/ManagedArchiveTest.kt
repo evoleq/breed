@@ -396,6 +396,23 @@ private fun prematurelyClosedSessionKeepsAdmissionUntilRunningTurnEnds() = Manag
     f.control.exclusiveBirth(b.plan) { b }
     f.open(false, owner = true).use { owner -> check(Runner(owner.store, Herd()).status().claim != null) }
 }
+private fun wrongGenesisIsRefusedBeforeTurnOrRejectedSourceCanBeCreated() = ManagedFixture().use { f ->
+    f.create(); f.open().use { session ->
+        val wrong = Cooperation.start("invented-wrong-genesis", listOf(f.human, f.reviewer, f.implementor))
+        val context = ManagedStoreContext(session.lease, { f.choice() })
+        val runtime = session.lease.runtime
+        val before = ManagedFiles.read(runtime.resolve("mission.bin"), ManagedJournal.MAX_BYTES)
+        failure { FileMissionStore(runtime, wrong, session.capture, context).startTurn("invented-no-turn") }
+        failure { FileMissionStore(runtime, wrong, session.capture, context).prepareRejected(
+            Claim("invented-no-source", 0, f.reviewer, "invented"), AgentOutput(Command.Agree("invented-invalid")), "Invented reason") }
+        check(!Files.exists(runtime.resolve("turn-invented-no-turn.lock")))
+        check(ManagedFiles.names(f.control.home(f.mission).resolve("writes"), 1).isEmpty())
+        check(ManagedFiles.names(f.control.home(f.mission).resolve("selections"), 1).isEmpty())
+        check(ManagedFiles.names(f.control.home(f.mission).resolve("supplemental"), 1).isEmpty())
+        check(ManagedFiles.read(runtime.resolve("mission.bin"), ManagedJournal.MAX_BYTES).contentEquals(before))
+        check(session.store.transact { Update(it, it) }.state == f.genesis)
+    }
+}
 fun main() {
     val checks = listOf(::fullEnvelopeAndVerifiedInitialCapturePrecedeOnlyReady,
         ::everyBirthDurableEdgeResumesSameRequestWithoutDefaultReselection, ::eachCaptureSubedgeResumesOneInitialCapture,
@@ -410,7 +427,7 @@ fun main() {
         ::preparedButUnpublishedClaimReconcilesWithoutEffect, ::parallelPinnedMissionsKeepActualOriginsAcrossDefaultChange, ::birthRejectsUnattestedExecutingImageBeforeMissionEffects,
         ::replacedOrMissingStableLocksNeverGetRecreatedOrReadmitted, ::sameJvmSharedReuseChecksHeldLockIdentityWithoutAnotherDescriptor,
         ::offRejectedRecoveryStillUsesReadableExactTextWithoutCapture, ::orphanCanonicalRequestsAndPartialRequestsConsumeBirthQuota, ::missingRuntimeCaptureMarkerCannotDowngradeDirectManagedStore,
-        ::incompleteRequestBytesConsumeQuotaAndCannotBeReinterpreted, ::prematurelyClosedSessionKeepsAdmissionUntilRunningTurnEnds)
+        ::incompleteRequestBytesConsumeQuotaAndCannotBeReinterpreted, ::prematurelyClosedSessionKeepsAdmissionUntilRunningTurnEnds, ::wrongGenesisIsRefusedBeforeTurnOrRejectedSourceCanBeCreated)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS managed archive: ${checks.size} invented in-process component scenarios; no CLI/provider/E2E/NAS")
 }
