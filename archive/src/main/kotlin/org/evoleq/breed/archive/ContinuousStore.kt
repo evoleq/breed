@@ -12,7 +12,7 @@ import java.util.concurrent.locks.ReentrantLock
 data class ArchiveRegistration(val id: UUID, val runtime: Path, val project: String, val mission: String, val policyHash: String)
 enum class CaptureState { PREPARED, COMMITTED, NOT_COMMITTED, NO_CHANGE, AMBIGUOUS }
 data class QueuedCapture(val sequence: Long, val registration: UUID, val id: UUID, val name: String,
-    val before: String?, val after: String, val bytes: Long, val preparedAt: String, val revision: Long?, val phase: String?, val breedVersion: String, val origin: ManagedOrigin? = null)
+    val before: String?, val after: String, val bytes: Long, val preparedAt: String, val revision: Long?, val phase: String?, val breedVersion: String, val origin: ManagedOrigin? = null, val baseline: CaptureBaseline? = null)
 
 private val continuousWriter = ReentrantLock()
 private val privateDirectoryMode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
@@ -30,6 +30,7 @@ internal fun <T> readDocument(path: Path, magic: String, read: (DataInputStream)
 /** Private LOCAL append-only registry/outbox. Workers never hold this lock through processes or delivery. */
 class ContinuousStore internal constructor(val config: ContinuousConfiguration, private val synthetic: Boolean,
     internal val managedControl: ManagedControl? = null,
+    internal val managedFloor: Int = 1, internal val readOnlyHistory: Boolean = false,
     private val fileStoreType: (Path) -> String = { Files.getFileStore(it).type() }) {
     constructor(config: ContinuousConfiguration) : this(config, false)
     internal val root = config.stateRoot
@@ -55,8 +56,10 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
             val missionType = fileStoreType(config.missionRoot).lowercase()
             continuousRequire(listOf("nfs", "cifs", "smb", "fuse").none { it in missionType }, ContinuousCode.CONFIGURATION)
             continuousRequire(readRegular(root.resolve(".breed-continuous-id"), 128, 128).prefix.toString(Charsets.UTF_8).trim() ==
-                (if (managedControl == null) config.installationId.toString() else "breed-managed-capture-root-1:${config.installationId}"), ContinuousCode.CONFLICT)
-            locked {
+                (if (managedControl == null) config.installationId.toString() else "breed-managed-capture-root-$managedFloor:${config.installationId}"), ContinuousCode.CONFLICT)
+            if (readOnlyHistory) {
+                for (name in listOf("enrollments", "blobs", "captures", "worker")) privateLocalDirectory(root.resolve(name)) { }
+            } else locked {
                 for (name in listOf("enrollments", "blobs", "captures", "worker")) {
                     val directory = root.resolve(name)
                     try { Files.createDirectory(directory, privateDirectoryMode) } catch (_: FileAlreadyExistsException) { }
@@ -68,12 +71,21 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
 
     internal fun validateSpool() = LocalSpool(requireNotNull(config.archive.rescue), synthetic).validate()
 
-    internal fun <T> locked(action: () -> T): T = continuousGuard {
+    internal fun <T> locked(action: () -> T): T {
+        continuousRequire(!readOnlyHistory, ContinuousCode.CONFIGURATION)
+        return captureLock(action)
+    }
+    internal fun <T> lockedReadOnly(action: () -> T): T = captureLock(action)
+    private fun <T> captureLock(action: () -> T): T = continuousGuard {
         continuousRequire(!continuousWriter.isHeldByCurrentThread && continuousWriter.tryLock(), ContinuousCode.BUSY)
         try {
             privateLocalDirectory(root) { directory ->
                 val name = root.fileSystem.getPath(".capture.lock")
-                val channel = try { createPrivateFile(directory, name) } catch (_: FileAlreadyExistsException) {
+                if (readOnlyHistory) continuousRequire(Files.exists(root.resolve(name), LinkOption.NOFOLLOW_LINKS), ContinuousCode.RECOVERY_REQUIRED)
+                val channel = try {
+                    if (readOnlyHistory) throw FileAlreadyExistsException(name.toString())
+                    createPrivateFile(directory, name)
+                } catch (_: FileAlreadyExistsException) {
                     regularAttributes(directory, name)
                     directory.newByteChannel(name, setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS))
                 }
@@ -114,7 +126,8 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
 
     internal fun publish(directory: String, name: String, bytes: ByteArray) {
         capacity(bytes.size.toLong() * 2)
-        publishBytes(root.resolve(directory), name, bytes)
+        if (managedControl != null && managedFloor == 2) ManagedFiles.publish(root.resolve(directory).resolve(name), bytes)
+        else publishBytes(root.resolve(directory), name, bytes)
     }
 
     internal fun registrationKey(runtime: Path) = sha256(runtime.toString().toByteArray())
@@ -188,20 +201,21 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
     }
 
     internal fun recordPath(record: QueuedCapture) = root.resolve("captures/${record.sequence}-${record.registration}-${record.id}.prepared")
-    internal fun encode(record: QueuedCapture) = binaryDocument(if (record.origin == null) "breed-capture-1" else "breed-capture-2") {
+    internal fun encode(record: QueuedCapture) = binaryDocument(if (record.origin == null) "breed-capture-1" else if (managedFloor == 1) "breed-capture-2" else "breed-capture-3") {
         it.writeLong(record.sequence); it.writeUTF(record.registration.toString()); it.writeUTF(record.id.toString()); it.writeUTF(record.name)
         it.writeUTF(record.before ?: "absent"); it.writeUTF(record.after); it.writeLong(record.bytes); it.writeUTF(record.preparedAt)
         it.writeUTF(record.revision?.toString() ?: "unknown"); it.writeUTF(record.phase ?: "unknown"); it.writeUTF(record.breedVersion)
         record.origin?.let { origin -> val bytes = origin.encode(); it.writeInt(bytes.size); it.write(bytes) }
+        if (managedControl != null && managedFloor == 2) { it.writeBoolean(record.baseline != null); record.baseline?.write(it) }
     }
-    internal fun decode(path: Path, reserved: Boolean = false): QueuedCapture = readDocument(path, if (managedControl == null) "breed-capture-1" else "breed-capture-2") {
+    internal fun decode(path: Path, reserved: Boolean = false): QueuedCapture = readDocument(path, if (managedControl == null) "breed-capture-1" else if (managedFloor == 1) "breed-capture-2" else "breed-capture-3") {
         QueuedCapture(it.readLong(), canonicalUuid(it.readUTF()), canonicalUuid(it.readUTF()), it.readUTF(),
             it.readUTF().takeUnless { value -> value == "absent" }, it.readUTF(), it.readLong(), java.time.Instant.parse(it.readUTF()).toString(),
             it.readUTF().takeUnless { value -> value == "unknown" }?.toLong(), it.readUTF().takeUnless { value -> value == "unknown" }, it.readUTF(),
             if (managedControl == null) null else {
                 val n = it.readInt(); continuousRequire(n in 1..8192, ContinuousCode.CONFLICT)
                 val bytes = ByteArray(n); it.readFully(bytes); ManagedOrigin.decode(bytes)
-            })
+            }, if (managedControl != null && managedFloor == 2 && it.readBoolean()) CaptureBaseline.read(it) else null)
     }.also { continuousRequire((recordPath(it) == path || reserved && path == root.resolve("captures/${it.sequence}-${it.registration}-${it.id}.reserved")) && hashValue(it.after) && (it.before == null || hashValue(it.before)) &&
         it.bytes in 0..config.limits.maxSnapshotBytes, ContinuousCode.CONFLICT) }
 
@@ -285,11 +299,32 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
     internal fun exportEligible(record: QueuedCapture): Boolean {
         val control = managedControl ?: return true
         val origin = record.origin ?: return false
-        val binding = control.binding(origin.mission) ?: return false
-        return binding.plan.birth == origin.birth && binding.plan.release == origin.release && binding.plan.profile == origin.profile &&
-            binding.generation == origin.generation && binding.initialCapture != "OFF" &&
-            captures(registration(record.registration)).any { it.origin?.kind == "BIRTH" &&
-                managedHash(encode(it)) == binding.initialCapture && state(it) == CaptureState.COMMITTED }
+        val current = control.binding(origin.mission) ?: return false
+        val history = control.history(current)
+        val epoch = if (record.baseline != null) history.singleOrNull { it.activation?.transition == record.baseline.transition }
+            else history.singleOrNull { it.generation == origin.generation && it.release == origin.release }
+        if (epoch == null || epoch.plan.birth != origin.birth || epoch.plan.profile != origin.profile) return false
+        if (managedFloor == 1) {
+            if (epoch.generation != 1L) return false
+            return captures(historicalRegistration(record.registration)).any { it.origin?.kind == "BIRTH" &&
+                managedHash(encode(it)) == epoch.initialCapture && state(it) == CaptureState.COMMITTED }
+        }
+        val activation = epoch.activation ?: return false
+        return activation.archiveRoute == root.toString() && epoch.archivePolicy ==
+            managedHash(("managed-capture-1:${config.policyHash()}:${control.roots.controlId}:${control.roots.missionsId}").toByteArray()) &&
+            captures(historicalRegistration(record.registration)).any { seed -> seed.baseline?.transition == activation.transition &&
+                state(seed) == CaptureState.COMMITTED && seed.baseline.targetRelease == epoch.release && seed.baseline.targetGeneration == epoch.generation &&
+                managedHash(ManagedFiles.read(root.resolve("enrollments/transition-seed"))) == activation.seed &&
+                transitionSeedMatches(ManagedFiles.read(root.resolve("enrollments/transition-seed")), this, seed) }
+    }
+    internal fun historicalRegistration(id: UUID): ArchiveRegistration = files("enrollments")
+        .filter { it.toString().endsWith(".registration") }.map(::readRegistration).single { it.id == id }.also { validateHistoricalEnrollment(it) }
+    internal fun validateHistoricalEnrollment(reg: ArchiveRegistration) {
+        continuousRequire(lookup(reg.runtime) == reg && readRegular(root.resolve("enrollments/${registrationKey(reg.runtime)}.enrolled"), 1024, 1024)
+            .prefix.contentEquals(marker(reg)), ContinuousCode.RECOVERY_REQUIRED)
+    }
+    internal fun validateExportEnrollment(reg: ArchiveRegistration) {
+        if (managedControl == null) validateEnrollment(reg) else validateHistoricalEnrollment(reg)
     }
     fun payload(record: QueuedCapture): Path = root.resolve("blobs/${record.id}.bin")
     fun descriptor(record: QueuedCapture): Path = root.resolve("captures/${record.id}.txt")

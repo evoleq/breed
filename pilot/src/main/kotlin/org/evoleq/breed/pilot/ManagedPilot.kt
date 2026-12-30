@@ -33,10 +33,11 @@ internal fun managedPilot(args: List<String>, caller: PilotConfiguration, print:
     }
     // Locator roots are explicit Owner input. Recovery authority/settings come from the retained profile.
     var releaseSettings = caller
+    var activeReleaseOverride: String? = null
     val control = ManagedControl(roots, ManagedReleaseAuthority { release, actual ->
         val config = releaseSettings
         val catalog = ReleaseCatalog(config.path("managedCatalogRoot"), UUID.fromString(config.value("managedCatalogId")), true)
-        CatalogReleaseAuthority(ReleaseService(), catalog, config.value("managedApprovedReleases").split(',').toSet()).verify(release, actual)
+        CatalogReleaseAuthority(ReleaseService(), catalog, (config.value("managedApprovedReleases").split(',').toSet() + listOfNotNull(activeReleaseOverride))).verify(release, actual)
     })
     if (command == "managed-default") {
         require(request.size == 2); control.setDefault(request[0], request[1].takeUnless { it == "NONE" }); print("DEFAULT_SET"); return
@@ -48,10 +49,12 @@ internal fun managedPilot(args: List<String>, caller: PilotConfiguration, print:
             caller.freezeManaged(), caller.project, caller.optional("managedRelease"), archiveMode == "REQUIRED")
         print("READY"); return
     }
+    if (command == "status" && control.observe(mission) == "FENCED") { print("FENCED"); return }
     val binding = control.binding(mission) ?: run {
         if (command == "status") { print(control.observe(mission)); return }
         throw ManagedFailure(ManagedCode.RECOVERY_REQUIRED)
     }
+    activeReleaseOverride = binding.activation?.release
     val bound = PilotConfiguration.fromManaged(control.profile(binding.plan))
     if (!executing) releaseSettings = bound
     if (command == "status" || command == "wake-at") {
@@ -67,7 +70,7 @@ internal fun managedPilot(args: List<String>, caller: PilotConfiguration, print:
         bound.withChoices(caller)
     } else bound
     val archive = if (binding.plan.archivePolicy == "OFF") null else ManagedContinuousStore(
-        ContinuousConfiguration.load(bound.path("managedArchiveConfig")), control)
+        managedArchiveRoute(ContinuousConfiguration.load(bound.path("managedArchiveConfig")), binding), control)
     val factory = ManagedMissionFactory(control, archive)
     val exception = if (command == "run-once-above-limit") {
         require(request.size == 4 && config.optional("authorityMode") == null && request[0] in setOf("reviewer", "implementor") && request[3].isNotBlank())
@@ -83,4 +86,17 @@ internal fun managedPilot(args: List<String>, caller: PilotConfiguration, print:
             config.managedInstruction(role), if (exception != null) "one turn above the limit: ${request[3]}" else config.optional("changeReason").orEmpty(),
             if (exception != null && exception.first == role) "$role:${claim.revision}:${request[3]}" else "NONE")
     }.use { session -> run(config, session) }
+}
+
+/** The unchanged original config supplies semantic policy; only the authenticated active route is overlaid. */
+internal fun managedArchiveRoute(original: ContinuousConfiguration, binding: ReadyBinding): ContinuousConfiguration {
+    val a = binding.activation ?: return original
+    managedRequire(a.archivePolicy != "OFF" && a.archiveRoute != "OFF")
+    val root = java.nio.file.Path.of(a.archiveRoute)
+    managedRequire(root.isAbsolute && root == root.normalize())
+    val marker = ManagedFiles.read(root.resolve(".breed-continuous-id"), 128).toString(Charsets.UTF_8)
+    val prefix = "breed-managed-capture-root-2:"
+    managedRequire(marker.startsWith(prefix) && marker.endsWith("\n"))
+    val id = UUID.fromString(marker.removePrefix(prefix).removeSuffix("\n"))
+    return original.copy(stateRoot = root, installationId = id)
 }

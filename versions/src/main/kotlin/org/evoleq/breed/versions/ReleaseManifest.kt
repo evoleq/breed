@@ -51,7 +51,7 @@ internal fun payloadPath(path: String): Boolean = path in setOf("bin/pilot", "bi
     (path.startsWith("lib/") && path.count { it == '/' } == 1 && path.endsWith(".jar"))
 
 /** Canonical ASCII, exact parser, no self-hash field. ID is SHA-256 of these entire manifest bytes. */
-enum class ReleaseProfile { LEGACY, MANAGED_LOCAL }
+enum class ReleaseProfile { LEGACY, MANAGED_LOCAL, MANAGED_SWITCH }
 
 class ReleaseManifest(val metadata: ReleaseMetadata, providedFiles: List<ReleaseFile>,
     val profile: ReleaseProfile = ReleaseProfile.LEGACY) {
@@ -67,17 +67,18 @@ class ReleaseManifest(val metadata: ReleaseMetadata, providedFiles: List<Release
         demand(keys.distinct().size == keys.size && files.sumOf { it.bytes } <= 1_073_741_824, ReleaseCode.INVALID_INPUT)
         demand(files.any { it.path == "bin/pilot" } && files.any { it.path == "bin/pilot.bat" }, ReleaseCode.INVALID_INPUT)
         // Manifest profile covers the known pilot project closure; all other Gradle runtime jars are hashed too.
-        for (component in pilotComponents + if (profile == ReleaseProfile.MANAGED_LOCAL) setOf("versions") else emptySet()) demand(files.count {
+        for (component in pilotComponents + if (profile != ReleaseProfile.LEGACY) setOf("versions") else emptySet()) demand(files.count {
             it.path.matches(Regex("lib/${Regex.escape(component)}-[0-9][A-Za-z0-9._-]*\\.jar"))
         } == 1, ReleaseCode.INVALID_INPUT)
     }
     fun encode(): ByteArray = buildString {
-        append(if (profile == ReleaseProfile.LEGACY) "breed-release-manifest-1\n" else "breed-release-manifest-2\n")
-        append("producer=${if (profile == ReleaseProfile.LEGACY) "gradle-install-dist-pilot-v1" else "gradle-install-dist-pilot-managed-v1"}\nsource=${metadata.sourceCommit}\nlabel=${metadata.label}\n")
+        append("breed-release-manifest-${profile.ordinal + 1}\n")
+        append("producer=${if (profile == ReleaseProfile.LEGACY) "gradle-install-dist-pilot-v1" else if (profile == ReleaseProfile.MANAGED_LOCAL) "gradle-install-dist-pilot-managed-v1" else "gradle-install-dist-pilot-switch-v1"}\nsource=${metadata.sourceCommit}\nlabel=${metadata.label}\n")
         append("os=${metadata.os}\narch=${metadata.arch}\njava=21\n")
         if (profile == ReleaseProfile.LEGACY)
             append("admission=legacy-unmanaged\nreader=breed-mission-1,2,3,4,5,6,7,8\nwriter=breed-mission-8\n")
-        else append("admission=managed-admission-v1,managed-envelope-v1,managed-capture-root-v1\nreader=breed-managed-journal-1\nwriter=breed-managed-journal-1\n")
+        else if (profile == ReleaseProfile.MANAGED_LOCAL) append("admission=managed-admission-v1,managed-envelope-v1,managed-capture-root-v1\nreader=breed-managed-journal-1\nwriter=breed-managed-journal-1\n")
+        else append("admission=managed-admission-v2,managed-envelope-v2,managed-capture-root-v2,sterile-probe-v1,archive-history-v1\nreader=breed-managed-journal-1,2\nwriter=breed-managed-journal-1,2\n")
         append("entrypoints=bin/pilot,bin/pilot.bat\nfiles=${files.size}\n")
         files.sortedBy { it.path }.forEach { append("${it.path}\t${it.bytes}\t${it.sha256}\t${if(it.executable) 1 else 0}\n") }
         append("END\n")
@@ -87,7 +88,7 @@ class ReleaseManifest(val metadata: ReleaseMetadata, providedFiles: List<Release
         fun parse(bytes: ByteArray): ReleaseManifest = guarded {
             demand(bytes.size <= MANIFEST_LIMIT && bytes.all { it.toInt() in 0..127 }, ReleaseCode.INVALID_INPUT)
             val lines = bytes.toString(Charsets.US_ASCII).split('\n')
-            demand(lines.size >= 15 && lines[0] in setOf("breed-release-manifest-1", "breed-release-manifest-2"), ReleaseCode.INVALID_INPUT)
+            demand(lines.size >= 15 && lines[0] in setOf("breed-release-manifest-1", "breed-release-manifest-2", "breed-release-manifest-3"), ReleaseCode.INVALID_INPUT)
             fun at(index: Int, prefix: String): String {
                 demand(lines[index].startsWith(prefix), ReleaseCode.INVALID_INPUT)
                 return lines[index].removePrefix(prefix)
@@ -100,7 +101,7 @@ class ReleaseManifest(val metadata: ReleaseMetadata, providedFiles: List<Release
                 demand(fields[3] in setOf("0","1"), ReleaseCode.INVALID_INPUT)
                 ReleaseFile(fields[0], fields[1].toLong(), fields[2], fields[3] == "1")
             }
-            val result = ReleaseManifest(metadata, files, if (lines[0] == "breed-release-manifest-1") ReleaseProfile.LEGACY else ReleaseProfile.MANAGED_LOCAL)
+            val result = ReleaseManifest(metadata, files, ReleaseProfile.entries[lines[0].last().digitToInt() - 1])
             demand(result.encode().contentEquals(bytes), ReleaseCode.INVALID_INPUT)
             result
         }

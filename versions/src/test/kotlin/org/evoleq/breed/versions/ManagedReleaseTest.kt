@@ -29,7 +29,11 @@ private class ManagedReleaseFixture : AutoCloseable {
     }
 }
 private fun managedProfileRoundtripCannotRelabelLegacyManifest() = ManagedReleaseFixture().use { f ->
-    val managed = f.manifest(); val legacy = f.service.describe(f.source, f.metadata)
+    val switch = f.service.describe(f.source, f.metadata, profile = ReleaseProfile.MANAGED_SWITCH)
+    check(ReleaseManifest.parse(switch.encode()).profile == ReleaseProfile.MANAGED_SWITCH)
+    val managed = f.manifest(); check(managed.id != switch.id)
+    check(runCatching { ReleaseManifest.parse(switch.encode().toString(Charsets.US_ASCII).replace("manifest-3", "manifest-2").toByteArray()) }.isFailure)
+    val legacy = f.service.describe(f.source, f.metadata)
     check(managed.profile == ReleaseProfile.MANAGED_LOCAL && managed.id != legacy.id)
     check(ReleaseManifest.parse(managed.encode()).encode().contentEquals(managed.encode()))
     check(ReleaseManifest.parse(legacy.encode()).profile == ReleaseProfile.LEGACY)
@@ -40,6 +44,7 @@ private fun managedProfileRoundtripCannotRelabelLegacyManifest() = ManagedReleas
 private fun managedProfileRequiresActualVersionsPayloadClosure() = ManagedReleaseFixture().use { f ->
     Files.delete(f.source.resolve("lib/versions-0.1.jar"))
     check(runCatching { f.manifest() }.isFailure)
+    check(runCatching { f.service.describe(f.source, f.metadata, profile = ReleaseProfile.MANAGED_SWITCH) }.isFailure)
     check(f.service.describe(f.source, f.metadata).profile == ReleaseProfile.LEGACY)
 }
 private fun managedInstallAndFullVerifyPreserveOriginalPayloadIdentity() = ManagedReleaseFixture().use { f ->

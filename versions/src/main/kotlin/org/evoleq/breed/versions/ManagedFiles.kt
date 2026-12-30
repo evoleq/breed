@@ -21,6 +21,20 @@ const val MANAGED_PROFILE_BYTES = 524_288
 
 /** Reuses P1's retained no-follow directory traversal. No host discovery or recursive inventory. */
 object ManagedFiles {
+    fun magic(bytes: ByteArray): String = try { DataInputStream(bytes.inputStream()).readUTF() }
+        catch (_: Exception) { throw ManagedFailure(ManagedCode.RECOVERY_REQUIRED) }
+    /** Caller holds the stable admission/producer/journal exclusions. No unlocked replace-as-CAS. */
+    internal fun compareReplace(path: Path, expected: String, bytes: ByteArray, stageName: String, scratch: Path = path.parent) {
+        managedRequire(managedHash(read(path)) == expected, ManagedCode.STALE)
+        for (slot in 0 until 8) {
+            val pending = scratch.resolve("$stageName.pending-$slot")
+            if (exists(pending)) { if (!read(pending).contentEquals(bytes)) continue } else write(pending, bytes)
+            managedRequire(read(pending).contentEquals(bytes) && managedHash(read(path)) == expected, ManagedCode.STALE)
+            replace(pending, path)
+            managedRequire(read(path).contentEquals(bytes)); return
+        }
+        throw ManagedFailure(ManagedCode.CAPACITY)
+    }
     fun host() = LocalReleaseFiles.requireHost()
     fun exists(path: Path): Boolean = LocalReleaseFiles.exists(path)
     fun directory(path: Path) = LocalReleaseFiles.privateDirectory(path)
@@ -146,3 +160,9 @@ object ManagedLocks {
         action(channel)
     }
 }
+
+internal fun DataInputStream.boundedBytes(max: Int): ByteArray {
+    val n = readInt(); managedRequire(n in 1..max && n <= available())
+    return ByteArray(n).also(::readFully)
+}
+internal fun DataOutputStream.bytes(value: ByteArray) { writeInt(value.size); write(value) }

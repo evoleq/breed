@@ -20,7 +20,7 @@ object ManagedJournal {
     const val MAX_BYTES = MANAGED_JOURNAL_BYTES // Lower than the wire ceiling, bounding simultaneous codec/capture buffers.
     const val MAGIC = "breed-managed-journal-1"
     fun genesisHash(genesis: Cooperation): String = managedHash(inner(Snapshot(genesis), genesis))
-    private fun inner(snapshot: Snapshot, genesis: Cooperation): ByteArray {
+    internal fun inner(snapshot: Snapshot, genesis: Cooperation): ByteArray {
         val out = object : ByteArrayOutputStream() {
             override fun write(b: Int) { managedRequire(count < MAX_BYTES, ManagedCode.CAPACITY); super.write(b) }
             override fun write(b: ByteArray, off: Int, len: Int) {
@@ -34,14 +34,14 @@ object ManagedJournal {
         val payload = inner(snapshot, genesis)
         managedRequire(origin.mission == mission && origin.birth == birth)
         val provenance = origin.encode()
-        return ManagedFiles.encode(MAGIC, MAX_BYTES) { o ->
+        return ManagedFiles.encode(if (origin.generation == 1L) MAGIC else "breed-managed-journal-2", MAX_BYTES) { o ->
             o.writeUTF(mission.toString()); o.writeUTF(birth.toString()); o.writeUTF(genesisHash(genesis))
             o.writeUTF(selectionId); o.writeUTF(selectionHash)
             o.writeInt(provenance.size); o.write(provenance); o.writeInt(payload.size); o.write(payload)
         }
     }
     fun decode(bytes: ByteArray, genesis: Cooperation, mission: UUID, birth: UUID): ManagedSnapshot =
-        ManagedFiles.decode(bytes, MAGIC, MAX_BYTES) { i ->
+        ManagedFiles.decode(bytes, ManagedFiles.magic(bytes).also { managedRequire(it in setOf(MAGIC, "breed-managed-journal-2")) }, MAX_BYTES) { i ->
             managedRequire(i.readUTF() == mission.toString() && i.readUTF() == birth.toString() && i.readUTF() == genesisHash(genesis))
             val id = i.readUTF(); val hash = i.readUTF()
             val n = i.readInt(); managedRequire(n in 1..MANAGED_RECORD_BYTES)
@@ -50,6 +50,7 @@ object ManagedJournal {
             val payload = ByteArray(size); i.readFully(payload)
             val snapshot = decodeMissionSnapshot(payload.inputStream(), genesis)
             val producer = ManagedOrigin.decode(origin)
+            managedRequire((producer.generation == 1L) == (ManagedFiles.magic(bytes) == MAGIC))
             managedRequire(producer.mission == mission && producer.birth == birth)
             managedRequire((id == "NONE" && hash == "NONE" && snapshot.claim == null) ||
                 (id.matches(Regex("[A-Za-z0-9-]{1,128}")) && hash.matches(Regex("[0-9a-f]{64}"))))
@@ -73,11 +74,12 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
         lease.validate()
         val p = lease.plan
         val decoded = ManagedJournal.decode(bytes, genesis, p.mission, p.birth)
-        managedRequire(decoded.origin.release == p.release && decoded.origin.profile == p.profile && decoded.origin.generation == 1L)
+        lease.historical(decoded.origin)
+        managedRequire(decoded.origin.selection == decoded.selectionHash)
         selectionId = decoded.selectionId; selectionHash = decoded.selectionHash
-        if (selectionId != "NONE") verifySelection(selectionId, selectionHash)
+        if (selectionId != "NONE") verifySelection(selectionId, selectionHash, current = decoded.snapshot.claim != null)
         decoded.snapshot.claim?.let { claim ->
-            ManagedFiles.decode(lease.readSelection(claim.id, selectionHash), "breed-dispatch-selection-1") { i ->
+            ManagedFiles.decode(lease.readSelection(claim.id, selectionHash), selectionMagic(lease.readSelection(claim.id, selectionHash))) { i ->
                 managedRequire(i.readUTF() == claim.id && i.readUTF() == managedHash(lease.binding.encode()) &&
                     i.readUTF() == claim.participant.role.name && i.readLong() == claim.revision && i.readUTF() == claim.runnerId)
                 while (i.available() > 0) i.readByte()
@@ -85,9 +87,16 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
         }
         return decoded.snapshot
     }
-    private fun verifySelection(id: String, hash: String): DispatchChoice =
-        ManagedFiles.decode(lease.readSelection(id, hash), "breed-dispatch-selection-1") { i ->
-            managedRequire(i.readUTF() == id && i.readUTF() == managedHash(lease.binding.encode()))
+    private fun selectionMagic(bytes: ByteArray): String = ManagedFiles.magic(bytes).also {
+        managedRequire(it in setOf("breed-dispatch-selection-1", "breed-dispatch-selection-2"))
+    }
+    private fun verifySelection(id: String, hash: String, current: Boolean = true): DispatchChoice =
+        ManagedFiles.decode(lease.readSelection(id, hash), selectionMagic(lease.readSelection(id, hash))) { i ->
+            managedRequire(i.readUTF() == id)
+            val ready = i.readUTF()
+            val bindings = if (current) listOf(lease.binding) else lease.control.history(lease.binding)
+            val epoch = bindings.single { managedHash(it.encode()) == ready }
+            managedRequire((epoch.generation == 1L) == (selectionMagic(lease.readSelection(id, hash)) == "breed-dispatch-selection-1"))
             val role = i.readUTF(); managedRequire(role in setOf("REVIEWER", "IMPLEMENTOR")); managedRequire(i.readLong() >= 0)
             managedRequire(i.readUTF().isNotBlank())
             DispatchChoice(i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF())
@@ -96,7 +105,7 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
     internal fun prepareClaim(claim: Claim) {
         managedRequire(lease.access == ManagedAccess.EXECUTE, ManagedCode.DENIED)
         val choice = choose(claim)
-        val bytes = ManagedFiles.encode("breed-dispatch-selection-1") { o ->
+        val bytes = ManagedFiles.encode(if (lease.binding.generation == 1L) "breed-dispatch-selection-1" else "breed-dispatch-selection-2") { o ->
             listOf(claim.id, managedHash(lease.binding.encode()), claim.participant.role.name).forEach(o::writeUTF)
             o.writeLong(claim.revision); o.writeUTF(claim.runnerId)
             listOf(choice.provider, choice.model, choice.effort, choice.executable, choice.instructions, choice.reason, choice.exception).forEach(o::writeUTF)
@@ -110,7 +119,7 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
     }
     fun currentChoice(role: String, revision: Long): DispatchChoice {
         lease.validate(); managedRequire(selectionId != "NONE")
-        ManagedFiles.decode(lease.readSelection(selectionId, selectionHash), "breed-dispatch-selection-1") { i ->
+        ManagedFiles.decode(lease.readSelection(selectionId, selectionHash), selectionMagic(lease.readSelection(selectionId, selectionHash))) { i ->
             managedRequire(i.readUTF() == selectionId && i.readUTF() == managedHash(lease.binding.encode()) && i.readUTF() == role && i.readLong() == revision)
             // Remaining values are checked by the full decoder below.
             while (i.available() > 0) i.readByte()
@@ -185,7 +194,7 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
         ManagedFiles.decode(intent, "breed-managed-supplement-intent-1") { i ->
             managedRequire(i.readUTF() == id); val selection = i.readUTF(); lease.readSelection(id, selection)
             val payload = i.readUTF(); managedRequire(payload.matches(Regex("[0-9a-f]{64}")))
-            managedRequire(i.readUTF().matches(Regex("(?:write|owner)-[0-9]+.bin")))
+            managedRequire(i.readUTF().matches(Regex("(?:g[2-9]-)?(?:write|owner)-[0-9]+.bin")))
             i.readUTF() to i.readUTF()
         }
     /** Explicit trusted local persistence of a known pending source; never launches a provider or clears claim. */
@@ -200,7 +209,7 @@ class ManagedStoreContext(val lease: ManagedLease, private val choose: (Claim) -
         managedRequire(managedHash(ManagedFiles.read(lease.runtime.resolve("mission.bin"), ManagedJournal.MAX_BYTES)) == anchors.second)
         val bound = ManagedFiles.decode(intent, "breed-managed-supplement-intent-1") { i ->
             managedRequire(i.readUTF() == claimId); val hash = i.readUTF(); lease.readSelection(claimId, hash)
-            val payload = i.readUTF(); val name = i.readUTF(); managedRequire(name.matches(Regex("(?:write|owner)-[0-9]+.bin")))
+            val payload = i.readUTF(); val name = i.readUTF(); managedRequire(name.matches(Regex("(?:g[2-9]-)?(?:write|owner)-[0-9]+.bin")))
             val before = i.readUTF(); val after = i.readUTF(); managedRequire(before == anchors.first && after == anchors.second)
             lease.control.scratch(lease.plan).resolve(name) to payload
         }

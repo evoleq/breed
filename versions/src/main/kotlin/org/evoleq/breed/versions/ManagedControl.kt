@@ -13,7 +13,7 @@ class CatalogReleaseAuthority(private val service: ReleaseService, private val c
     override fun verify(release: String, executing: Boolean): ReleaseManifest {
         managedRequire(release in approved, ManagedCode.DENIED)
         val manifest = service.manifest(catalog, release)
-        managedRequire(manifest.profile == ReleaseProfile.MANAGED_LOCAL, ManagedCode.UNSUPPORTED)
+        managedRequire(manifest.profile != ReleaseProfile.LEGACY, ManagedCode.UNSUPPORTED)
         if (executing) {
             val expected = manifest.files.filter { it.path.startsWith("lib/") }
                 .map { catalog.root.resolve(release).resolve(it.path).toString() }.toSet()
@@ -65,38 +65,52 @@ data class BirthPlan(val request: UUID, val mission: UUID, val birth: UUID, val 
     }
 }
 data class ReadyBinding(val plan: BirthPlan, val controlId: UUID, val missionsId: UUID, val initialCapture: String,
-    val admissionIdentity: String, val producerIdentity: String, val journalIdentity: String) {
-    val generation: Long get() = 1
-    fun encode(): ByteArray = ManagedFiles.encode("breed-managed-ready-1") { out ->
+    val admissionIdentity: String, val producerIdentity: String, val journalIdentity: String,
+    val activation: ManagedActivation? = null) {
+    val generation: Long get() = activation?.generation ?: 1
+    val release: String get() = activation?.release ?: plan.release
+    val archivePolicy: String get() = activation?.archivePolicy ?: plan.archivePolicy
+    fun encode(): ByteArray = if (activation != null) ManagedFiles.encode("breed-managed-ready-2") { out ->
+        val base = copy(activation = null).encode(); out.writeInt(base.size); out.write(base)
+        activation.write(out)
+    } else ManagedFiles.encode("breed-managed-ready-1") { out ->
         val p = plan.encode(); out.writeInt(p.size); out.write(p)
         out.writeUTF(controlId.toString()); out.writeUTF(missionsId.toString()); out.writeLong(generation); out.writeUTF(initialCapture)
         listOf(admissionIdentity, producerIdentity, journalIdentity).forEach(out::writeUTF)
     }
     companion object {
-        fun decode(bytes: ByteArray): ReadyBinding = ManagedFiles.decode(bytes, "breed-managed-ready-1") { i ->
+        fun decode(bytes: ByteArray): ReadyBinding {
+            if (ManagedFiles.magic(bytes) == "breed-managed-ready-2") return ManagedFiles.decode(bytes, "breed-managed-ready-2") { i ->
+                val base = decode(i.boundedBytes(MANAGED_RECORD_BYTES)); managedRequire(base.activation == null)
+                base.copy(activation = ManagedActivation.read(i))
+            }
+            return ManagedFiles.decode(bytes, "breed-managed-ready-1") { i ->
             val n = i.readInt(); managedRequire(n in 1..MANAGED_RECORD_BYTES)
             val p = ByteArray(n); i.readFully(p)
             val control = UUID.fromString(i.readUTF()); val missions = UUID.fromString(i.readUTF())
             managedRequire(i.readLong() == 1L)
             ReadyBinding(BirthPlan.decode(p), control, missions, i.readUTF(), i.readUTF(), i.readUTF(), i.readUTF())
+            }
         }
     }
 }
 data class ManagedOrigin(val mission: UUID, val birth: UUID, val release: String, val profile: String,
     val generation: Long = 1, val kind: String, val selection: String = "NONE") {
     init {
-        require(isHash(release) && isHash(profile) && generation == 1L)
+        require(isHash(release) && isHash(profile) && generation in 1..9)
         require(kind in setOf("BIRTH", "DISPATCH", "OWNER", "SUPPLEMENTAL", "RECOVERY"))
         require(selection == "NONE" || isHash(selection))
     }
-    fun encode(): ByteArray = ManagedFiles.encode("breed-managed-origin-1") { o ->
+    fun encode(): ByteArray = ManagedFiles.encode(if (generation == 1L) "breed-managed-origin-1" else "breed-managed-origin-2") { o ->
         listOf(mission.toString(), birth.toString(), release, profile).forEach(o::writeUTF)
         o.writeLong(generation); o.writeUTF(kind); o.writeUTF(selection)
     }
     val label: String get() = "verified:$release:g$generation:${kind.lowercase()}"
     companion object {
-        fun decode(bytes: ByteArray): ManagedOrigin = ManagedFiles.decode(bytes, "breed-managed-origin-1") { i ->
-            ManagedOrigin(UUID.fromString(i.readUTF()), UUID.fromString(i.readUTF()), i.readUTF(), i.readUTF(), i.readLong(), i.readUTF(), i.readUTF())
+        fun decode(bytes: ByteArray): ManagedOrigin = ManagedFiles.decode(bytes, ManagedFiles.magic(bytes).also { managedRequire(it in setOf("breed-managed-origin-1", "breed-managed-origin-2")) }) { i ->
+            ManagedOrigin(UUID.fromString(i.readUTF()), UUID.fromString(i.readUTF()), i.readUTF(), i.readUTF(), i.readLong(), i.readUTF(), i.readUTF()).also {
+                managedRequire((it.generation == 1L) == (ManagedFiles.magic(bytes) == "breed-managed-origin-1"))
+            }
         }
     }
 }
@@ -131,13 +145,13 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
         managedRequire(profile.size in 1..MANAGED_PROFILE_BYTES && isHash(genesisHash), ManagedCode.INVALID)
         plan(request)?.let { old ->
             checkRequest(old, mission, profile, genesisHash, archivePolicy, explicitRelease)
-            authority.verify(old.release, true).also { managedRequire(it.id == old.release && it.profile == ReleaseProfile.MANAGED_LOCAL, ManagedCode.DENIED) }
+            authority.verify(old.release, true).also { managedRequire(it.id == old.release && it.profile != ReleaseProfile.LEGACY, ManagedCode.DENIED) }
             return old
         }
         val resolvedDefault = if (explicitRelease == null) default() else null
         val chosen = explicitRelease ?: requireNotNull(resolvedDefault).first
         val release = authority.verify(chosen, true)
-        managedRequire(release.id == chosen && release.profile == ReleaseProfile.MANAGED_LOCAL, ManagedCode.DENIED)
+        managedRequire(release.id == chosen && release.profile != ReleaseProfile.LEGACY, ManagedCode.DENIED)
         return ManagedLocks.exclusive(roots.control.resolve(".allocation.lock")) {
             validateRoots()
             plan(request)?.let { old ->
@@ -190,6 +204,7 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
             managedRequire(ManagedFiles.read(home(mission).resolve("reservation")).contentEquals(it.plan.encode()))
             managedRequire(if (it.plan.archivePolicy == "OFF") it.initialCapture == "OFF" else isHash(it.initialCapture))
             profile(it.plan)
+            it.activation?.let { _ -> TransitionHistory(this).validate(it) }
             managedRequire(ManagedFiles.exists(home(mission).resolve("birth-locks")))
             checkBirthLocks(it.plan)
             managedRequire(ManagedFiles.lockIdentity(home(mission).resolve("admission.lock")) == it.admissionIdentity &&
@@ -218,7 +233,7 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
         val bytes = ManagedFiles.read(dir.resolve("mission.bin"), MANAGED_JOURNAL_BYTES)
         managedRequire(bytes.isNotEmpty())
         val input = java.io.DataInputStream(bytes.inputStream())
-        managedRequire(input.readUTF() == "breed-managed-journal-1" && input.readUTF() == p.mission.toString() &&
+        managedRequire(input.readUTF() in setOf("breed-managed-journal-1", "breed-managed-journal-2") && input.readUTF() == p.mission.toString() &&
             input.readUTF() == p.birth.toString() && input.readUTF() == p.genesis)
         if (initial) managedRequire(bytes.size == p.initialBytes && managedHash(bytes) == p.initial)
     }
@@ -249,15 +264,24 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
     }
     fun lease(mission: UUID, access: ManagedAccess, expectedProfile: String? = null): ManagedLease {
         val b = binding(mission) ?: throw ManagedFailure(ManagedCode.RECOVERY_REQUIRED)
-        authority.verify(b.plan.release, true).also { managedRequire(it.id == b.plan.release && it.profile == ReleaseProfile.MANAGED_LOCAL, ManagedCode.DENIED) }
+        verifyRelease(b.release, true, b.activation != null)
         if (access == ManagedAccess.EXECUTE) managedRequire(expectedProfile == b.plan.profile, ManagedCode.DENIED)
         profile(b.plan)
         val lock = ManagedLocks.acquire(home(mission).resolve("admission.lock"), true)
         return try { ManagedLease(this, b, access, lock).also { it.validate() } } catch (e: Throwable) { lock.close(); throw e }
     }
+    internal fun verifyRelease(release: String, executing: Boolean, switching: Boolean = false): ReleaseManifest =
+        authority.verify(release, executing).also {
+            managedRequire(it.id == release && it.profile != ReleaseProfile.LEGACY, ManagedCode.DENIED)
+            if (switching) managedRequire(it.profile == ReleaseProfile.MANAGED_SWITCH, ManagedCode.UNSUPPORTED)
+        }
+    fun history(binding: ReadyBinding): List<ReadyBinding> = TransitionHistory(this).bindings(binding)
     /** Pure Owner observation: no store constructor and no lockfile creation. */
     fun observe(mission: UUID): String = when {
         !ManagedFiles.exists(home(mission)) -> "UNKNOWN"
+        ManagedFiles.exists(home(mission).resolve("active")) && ManagedFiles.magic(ManagedFiles.read(home(mission).resolve("active"))) == "breed-managed-fence-2" -> {
+            transitionFields(ManagedFiles.read(home(mission).resolve("active")), "breed-managed-fence-2", 7); "FENCED"
+        }
         binding(mission) == null -> "BOOTSTRAP_PENDING"
         else -> { val b = requireNotNull(binding(mission)); profile(b.plan); validateRuntime(b.plan); "READY" }
     }
@@ -277,7 +301,7 @@ class ManagedControl(val roots: ManagedRoots, private val authority: ManagedRele
     }
     /** Local trusted Owner operation. Default affects future requests only, never bindings. */
     fun setDefault(release: String, expected: String?) {
-        authority.verify(release, false).also { managedRequire(it.id == release && it.profile == ReleaseProfile.MANAGED_LOCAL, ManagedCode.DENIED) }
+        authority.verify(release, false).also { managedRequire(it.id == release && it.profile != ReleaseProfile.LEGACY, ManagedCode.DENIED) }
         ManagedLocks.exclusive(roots.control.resolve(".allocation.lock")) {
             val names = ManagedFiles.names(roots.control.resolve("defaults"), 1025).filter { it.endsWith(".default") }
             managedRequire(names.size < 128, ManagedCode.CAPACITY)
@@ -337,7 +361,11 @@ class ManagedLease internal constructor(val control: ManagedControl, val binding
             if (held) { held = false; turns--; if (!open && turns == 0) lock.close() }
         } }
     }
-    fun origin(kind: String, selection: String = "NONE") = control.origin(plan, kind, selection)
+    fun origin(kind: String, selection: String = "NONE") = ManagedOrigin(plan.mission, plan.birth, binding.release, plan.profile, binding.generation, kind, selection)
+    fun historical(origin: ManagedOrigin): ReadyBinding = control.history(binding).single {
+        it.generation == origin.generation && it.release == origin.release && it.plan.profile == origin.profile &&
+            it.plan.mission == origin.mission && it.plan.birth == origin.birth
+    }
     /** Reservations are charged forever, including successful writes. No hidden scratch cleanup/reclaim. */
     fun reserveWrite(owner: Boolean = access == ManagedAccess.OWNER_RECOVERY): Path {
         validate()
@@ -350,7 +378,7 @@ class ManagedLease internal constructor(val control: ManagedControl, val binding
         ManagedFiles.publish(intent, ManagedFiles.encode("breed-managed-write-intent-1") { it.writeInt(index); it.writeUTF(managedHash(binding.encode())) })
         val scratch = control.scratch(plan)
         ManagedFiles.directory(scratch)
-        return scratch.resolve("${if (owner) "owner" else "write"}-$index.bin")
+        return scratch.resolve("${if (binding.generation == 1L) "" else "g${binding.generation}-"}${if (owner) "owner" else "write"}-$index.bin")
     }
     fun selection(id: String, bytes: ByteArray): String {
         validate(); managedRequire(access == ManagedAccess.EXECUTE, ManagedCode.DENIED)

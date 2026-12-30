@@ -20,7 +20,7 @@ class ContinuousWorker internal constructor(private val store: ContinuousStore,
     constructor(store: ContinuousStore) : this(store, RescueService())
     private val settings = requireNotNull(store.config.archive.rescue)
     private fun record(reg: ArchiveRegistration, id: UUID): QueuedCapture {
-        store.validateEnrollment(reg)
+        store.validateExportEnrollment(reg)
         return store.captures(reg).single { it.id == id }.also {
             continuousRequire(store.state(it) == CaptureState.COMMITTED && store.exportEligible(it), ContinuousCode.RECOVERY_REQUIRED)
         }
@@ -66,7 +66,7 @@ class ContinuousWorker internal constructor(private val store: ContinuousStore,
     }
 
     fun status(reg: ArchiveRegistration): List<ContinuousStatus> = continuousGuard {
-        store.validateEnrollment(reg)
+        store.validateExportEnrollment(reg)
         store.captures(reg).map { capture ->
             val state = store.state(capture)
             var attemptCount = 0

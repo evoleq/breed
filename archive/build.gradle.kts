@@ -48,3 +48,10 @@ val managedArchiveTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.evoleq.breed.archive.ManagedArchiveTestKt")
     maxHeapSize = "256m"
 }
+// P4 invented in-process contracts only; no launcher, subprocess, provider or delivery.
+val managedTransitionTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.archive.ManagedTransitionTestKt")
+    maxHeapSize = "256m"
+}

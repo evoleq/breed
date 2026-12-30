@@ -12,6 +12,7 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
     constructor(config: ContinuousConfiguration, control: ManagedControl) : this(config, control, false)
     private val imageLimit = minOf(config.limits.maxSnapshotBytes, MANAGED_JOURNAL_BYTES.toLong())
     val store: ContinuousStore
+    internal val floor: Int
     init {
         managedRequire(config.missionRoot == control.roots.missions)
         managedRequire(listOf(control.roots.control, control.roots.missions).none {
@@ -22,7 +23,13 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
             config.archive.destination, config.archive.delivery?.directory, config.source, config.archive.source)
             .map { it.toAbsolutePath().normalize() }
         managedRequire(external.none { it.startsWith(control.roots.control) || control.roots.control.startsWith(it) }, ManagedCode.UNSAFE)
-        store = ContinuousStore(config, synthetic, managedControl = control)
+        val marker = ManagedFiles.read(config.stateRoot.resolve(".breed-continuous-id"), 128).toString(Charsets.UTF_8)
+        floor = when (marker) {
+            "breed-managed-capture-root-1:${config.installationId}\n" -> 1
+            "breed-managed-capture-root-2:${config.installationId}\n" -> 2
+            else -> throw ManagedFailure(ManagedCode.RECOVERY_REQUIRED)
+        }
+        store = ContinuousStore(config, synthetic, managedControl = control, managedFloor = floor)
     }
     val policy: String get() = managedHash(("managed-capture-1:${config.policyHash()}:${control.roots.controlId}:${control.roots.missionsId}").toByteArray())
     fun captureMarker(p: BirthPlan): ByteArray = store.marker(registration(p, "", ""))
@@ -30,7 +37,7 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
         ArchiveRegistration(p.registration, control.runtime(p), project, mission, config.policyHash())
     /** Resource owner holds admission→producer→journal BEFORE entering this global capture exclusion. */
     fun <T> birth(p: BirthPlan, action: (ManagedBirthCapture) -> T): T = store.locked {
-        managedRequire(p.archivePolicy == policy)
+        managedRequire(floor == 1 && p.archivePolicy == policy)
         val scope = ManagedBirthCapture(this, p)
         try { action(scope) } finally { scope.open = false }
     }
@@ -61,16 +68,20 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
     /** Reserve unused four-slot Owner recovery budget at registration, independent of normal work. */
     private fun budget(extraRegistration: Boolean = false, extra: Int = 0, reg: UUID? = null, owner: Boolean = false) {
         val records = reservations()
+        val inheritedPath = store.root.resolve("enrollments/transition-budget")
+        val inherited = if (floor == 2) ManagedFiles.decode(ManagedFiles.read(inheritedPath), "breed-transition-capture-budget-1") { i ->
+            Triple(i.readLong(), i.readLong(), i.readLong())
+        } else Triple(0L, 0L, 0L)
         val registrations = store.files("enrollments").count { it.toString().endsWith(".registration") } + if (extraRegistration) 1 else 0
-        val ownerUsed = records.count { it.origin?.kind in setOf("OWNER", "RECOVERY") }
+        val ownerUsed = inherited.second.toInt() + records.count { it.baseline == null && it.origin?.kind in setOf("OWNER", "RECOVERY") }
         val unusedOwner = registrations * 4 - ownerUsed
         val additional = if (owner) 0 else extra
-        managedRequire(records.size.toLong() + unusedOwner + additional <= config.limits.maxCaptures, ManagedCode.CAPACITY)
-        managedRequire((records.size.toLong() + unusedOwner + additional) * perSlot() <= config.limits.maxStoredBytes, ManagedCode.CAPACITY)
+        managedRequire(records.size.toLong() + inherited.first + unusedOwner + additional <= config.limits.maxCaptures, ManagedCode.CAPACITY)
+        managedRequire(inherited.third + (records.size.toLong() + unusedOwner + additional) * perSlot() <= (if (floor == 1) config.limits.maxStoredBytes else minOf(config.limits.maxStoredBytes, 512L * 1024 * 1024)), ManagedCode.CAPACITY)
         if (reg != null) {
             val mine = records.filter { it.registration == reg }
-            val ownUsed = mine.count { it.origin?.kind in setOf("OWNER", "RECOVERY") }
-            managedRequire(mine.size + 4 - ownUsed + additional <= config.limits.maxCapturesPerMission, ManagedCode.CAPACITY)
+            val ownUsed = inherited.second.toInt() + mine.count { it.baseline == null && it.origin?.kind in setOf("OWNER", "RECOVERY") }
+            managedRequire(mine.size + inherited.first + 4 - ownUsed + additional <= config.limits.maxCapturesPerMission, ManagedCode.CAPACITY)
             if (owner) managedRequire(ownUsed < 4, ManagedCode.CAPACITY)
         }
         store.capacity(if (extraRegistration) 131_072 else 0)
@@ -96,13 +107,16 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
         managedRequire(ManagedFiles.read(store.root.resolve("captures/${record.sequence}-${record.registration}-${record.id}.reserved")).contentEquals(store.encode(record)))
         managedRequire(record.breedVersion == record.origin?.label)
         managedRequire(record.registration == p.registration && record.origin?.mission == p.mission && record.origin.birth == p.birth &&
-            record.origin.release == p.release && record.origin.profile == p.profile && record.origin.generation == 1L)
+            record.origin.profile == p.profile)
+        val origin = requireNotNull(record.origin)
+        if (floor == 1) managedRequire(origin.release == p.release && origin.generation == 1L)
+        else managedRequire(control.history(requireNotNull(control.binding(p.mission))).any {
+            it.release == origin.release && it.generation == origin.generation
+        })
         managedRequire(ManagedFiles.read(store.payload(record), imageLimit.toInt()).let { it.size.toLong() == record.bytes && managedHash(it) == record.after })
         managedRequire(ManagedFiles.read(store.descriptor(record)).contentEquals(descriptor(record)))
     }
-    private fun descriptor(c: QueuedCapture): ByteArray = ManagedFiles.encode("breed-managed-capture-descriptor-1") { o ->
-        val bytes = store.encode(c); o.writeInt(bytes.size); o.write(bytes)
-    }
+    private fun descriptor(c: QueuedCapture): ByteArray = captureDescriptor(store, c)
     private fun prepareLocked(p: BirthPlan, reg: ArchiveRegistration, name: String, before: String?, image: ByteArray,
         origin: ManagedOrigin, revision: Long?, phase: String?, attempts: List<UUID>): QueuedCapture {
         managedRequire(image.size.toLong() <= imageLimit, ManagedCode.CAPACITY)
@@ -150,7 +164,10 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
     }
     /** Immutable initial witness, checked without taking a mission/control lock. H0 stays historical. */
     fun validateReady(binding: ReadyBinding) {
-        managedRequire(binding.plan.archivePolicy == policy)
+        managedRequire(binding.archivePolicy == policy)
+        if (floor == 2) {
+            validateTransitionReady(binding); return
+        }
         val reg = store.registration(binding.plan.registration)
         managedRequire(ManagedFiles.read(context(binding.plan)).contentEquals(binding.plan.encode()))
         val initial = store.captures(reg).filter { it.origin?.kind == "BIRTH" }
@@ -198,7 +215,7 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
         revision: Long?, phase: String?): QueuedCapture = store.locked {
         lease.validate(); val p = lease.plan; val reg = store.registration(p.registration)
         managedRequire(if (lease.access == ManagedAccess.OWNER_RECOVERY) origin.kind in setOf("OWNER", "RECOVERY") else origin.kind in setOf("DISPATCH", "SUPPLEMENTAL"))
-        managedRequire(origin.mission == p.mission && origin.birth == p.birth && origin.release == p.release && origin.profile == p.profile)
+        managedRequire(origin.mission == p.mission && origin.birth == p.birth && origin.release == lease.binding.release && origin.profile == p.profile && origin.generation == lease.binding.generation)
         managedRequire(name == "mission.bin" || name == "role-settings.log" || name.matches(Regex("rejected-replies/[A-Za-z0-9._-]{1,180}")))
         store.recoverLocked(reg, name, before)
         val image = ManagedFiles.read(candidate, imageLimit.toInt())

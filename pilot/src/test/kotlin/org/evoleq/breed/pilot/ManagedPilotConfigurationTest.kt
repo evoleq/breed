@@ -1,6 +1,7 @@
 package org.evoleq.breed.pilot
 
 import org.evoleq.breed.versions.*
+import org.evoleq.breed.archive.*
 import java.nio.file.Files
 import java.util.UUID
 
@@ -102,11 +103,35 @@ private fun managedChoiceProjectionUsesReservedScratchAndExactSelection() = Mana
         check(runner.next() is org.evoleq.breed.runner.Tick.Advanced)
     }
 }
+
+private fun activeArchiveRoutePreservesSemanticConfigAndFrozenProfile() = ManagedConfigurationFixture().use { f ->
+    val profile = f.load().freezeManaged()
+    val root = f.root.resolve("new-route"); ManagedFiles.mkdir(root)
+    val id = UUID.randomUUID()
+    ManagedFiles.write(root.resolve(".breed-continuous-id"), "breed-managed-capture-root-2:$id\n".toByteArray())
+    val rescue = RescueConfiguration(f.root.resolve("spool-NOT-OPENED"), UUID.randomUUID().toString(), true,
+        AgeConfiguration(f.executable, "v1.4.0", "c".repeat(64), f.root.resolve("recipients-NOT-OPENED"), "d".repeat(64)))
+    val original = ContinuousConfiguration(f.root.resolve("old-route-NOT-OPENED"), UUID.randomUUID(), f.root.resolve("missions"),
+        InventoryConfiguration(InventoryRequest(listOf(SearchRoot(f.root.resolve("missions")))), f.root.resolve("local-archive-NOT-OPENED"), rescue),
+        true, Classification.SYNTHETIC, "Invented configuration")
+    val p = BirthPlan(UUID.randomUUID(), f.mission, UUID.randomUUID(), UUID.randomUUID(), "a".repeat(64), managedHash(profile),
+        "b".repeat(64), "c".repeat(64), 1, "d".repeat(64), "explicit", List(8) { UUID.randomUUID() })
+    val binding = ReadyBinding(p, UUID.randomUUID(), UUID.randomUUID(), "e".repeat(64), "1:1", "1:2", "1:3",
+        ManagedActivation(f.root.resolve("transition-NOT-OPENED"), UUID.randomUUID(), UUID.randomUUID(), 2,
+            "f".repeat(64), "a".repeat(64), "b".repeat(64), "c".repeat(64), "d".repeat(64), root.toString()))
+    val effective = managedArchiveRoute(original, binding)
+    check(effective.copy(stateRoot = original.stateRoot, installationId = original.installationId) == original)
+    check(effective.installationId == id && effective.archive.destination == original.archive.destination)
+    check(PilotConfiguration.fromManaged(profile).freezeManaged().contentEquals(profile))
+    Files.writeString(root.resolve(".breed-continuous-id"), "breed-managed-capture-root-1:$id\n")
+    check(runCatching { managedArchiveRoute(original, binding) }.isFailure)
+}
+
 fun main() {
     val checks = listOf(::profileFreezesPathsToolsAndInstructionsButNotAllowedDispatchChoice,
         ::driftedInstructionsBlockNewExecuteFrameButStoredOwnerContextSurvives, ::mutableExecutableFailsImmediatelyBeforeUse,
         ::withinLimitAndUnrestrictedChoicesRetainExistingRules, ::boundPolicyCannotBeChangedByPerDispatchChoices,
-        ::relativeExecutionPathsAreResolvedBeforeRetainingProfile, ::managedChoiceProjectionUsesReservedScratchAndExactSelection)
+        ::relativeExecutionPathsAreResolvedBeforeRetainingProfile, ::managedChoiceProjectionUsesReservedScratchAndExactSelection, ::activeArchiveRoutePreservesSemanticConfigAndFrozenProfile)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS managed pilot configuration: ${checks.size} invented helper scenarios; no pilot()/provider/E2E")
 }

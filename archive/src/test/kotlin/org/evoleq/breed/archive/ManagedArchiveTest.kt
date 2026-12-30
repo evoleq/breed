@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Invented in-process component contracts only. No pilot(), CLI, installed release, provider or delivery. */
-private class ManagedFixture(val limits: ManagedLimits = ManagedLimits(), val captures: ContinuousLimits = ContinuousLimits()) : AutoCloseable {
+internal class ManagedFixture(val limits: ManagedLimits = ManagedLimits(), val captures: ContinuousLimits = ContinuousLimits()) : AutoCloseable {
     val root = Files.createTempDirectory("breed78-invented-managed-")
     fun dir(name: String): Path = Files.createDirectory(root.resolve(name), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
     val missions = dir("missions"); val controls = dir("control"); val outbox = dir("outbox"); val spool = dir("spool")
@@ -24,6 +24,7 @@ private class ManagedFixture(val limits: ManagedLimits = ManagedLimits(), val ca
     val genesis = Cooperation.start("invented-mission", listOf(human, reviewer, implementor))
     val profile = "Invented immutable profile; no private data".toByteArray()
     val a = manifest("invented-A"); val b = manifest("invented-B")
+    val c = manifest("invented-C", ReleaseProfile.MANAGED_SWITCH); val d = manifest("invented-D", ReleaseProfile.MANAGED_SWITCH)
     val verified = mutableListOf<Pair<String, Boolean>>()
     var deny = false
     var denyExecuting = false
@@ -35,7 +36,7 @@ private class ManagedFixture(val limits: ManagedLimits = ManagedLimits(), val ca
         control = ManagedControl(roots, ManagedReleaseAuthority { id, executing ->
             check(!deny); verified += id to executing
             managedRequire(!executing || !denyExecuting, ManagedCode.DENIED)
-            listOf(a, b).single { it.id == id }
+            listOf(a, b, c, d).single { it.id == id }
         }, limits)
         control.setDefault(a.id, null)
         val id = UUID.randomUUID()
@@ -54,11 +55,11 @@ private class ManagedFixture(val limits: ManagedLimits = ManagedLimits(), val ca
     fun open(required: Boolean = true, owner: Boolean = false, choose: (Claim) -> DispatchChoice = { choice() }) =
         factory(required).open(mission, genesis, if (owner) ManagedAccess.OWNER_RECOVERY else ManagedAccess.EXECUTE,
             if (owner) null else managedHash(profile), choose)
-    fun manifest(label: String): ReleaseManifest {
+    fun manifest(label: String, profile: ReleaseProfile = ReleaseProfile.MANAGED_LOCAL): ReleaseManifest {
         val components = listOf("core", "workflow", "runner", "reply", "codex", "claude", "copilot", "pilot", "archive", "archive-runner", "versions")
         val files = listOf(ReleaseFile("bin/pilot", 1, "a".repeat(64), true), ReleaseFile("bin/pilot.bat", 1, "b".repeat(64), false)) +
             components.map { ReleaseFile("lib/$it-0.1.jar", 1, "c".repeat(64), false) }
-        return ReleaseManifest(ReleaseMetadata("a".repeat(40), label, ReleaseOs.LINUX, ReleaseArch.AMD64), files, ReleaseProfile.MANAGED_LOCAL)
+        return ReleaseManifest(ReleaseMetadata("a".repeat(40), label, ReleaseOs.LINUX, ReleaseArch.AMD64), files, profile)
     }
     override fun close() { root.toFile().deleteRecursively() }
 }
