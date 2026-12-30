@@ -229,6 +229,33 @@ private fun configuredMissionRootRejectsRemoteFilesystemProfiles() = ContinuousF
     check(ContinuousStore(f.config, true) { "ext4" }.lookup(f.reg.runtime) == f.reg)
 }
 
+private fun archiveCapabilitiesCannotOverlapOperativeOrOutboxRoots() = ContinuousFixture().use { f ->
+    // M1 inventory roots may differ from the new M2 mission root; that must not weaken separation.
+    val unrelated = f.archive.copy(request = InventoryRequest(listOf(SearchRoot(f.root.resolve("unrelated-not-opened")))))
+    for (target in listOf(f.missions.resolve("archive-not-opened"), f.missions, f.root)) {
+        blocked(ContinuousCode.CONFIGURATION) {
+            ContinuousStore(f.config.copy(archive = unrelated.copy(destination = target)), true)
+        }
+        blocked(ContinuousCode.CONFIGURATION) {
+            ContinuousStore(f.config.copy(archive = unrelated.copy(rescue = requireNotNull(unrelated.rescue).copy(spool = target))), true)
+        }
+        // Public API actual delivery capability can differ from a separate/null declaration.
+        for (declared in listOf(null, unrelated.destination)) blocked(ContinuousCode.CONFIGURATION) {
+            ContinuousStore(f.config.copy(archive = unrelated.copy(destination = declared,
+                delivery = DestinationConfiguration(target, UUID.randomUUID()))), true)
+        }
+    }
+    blocked(ContinuousCode.CONFIGURATION) {
+        ContinuousStore(f.config.copy(archive = unrelated.copy(delivery = DestinationConfiguration(f.state.resolve("target-not-opened"), UUID.randomUUID()))), true)
+    }
+    // Normalize aliases supplied through the composable public API before comparing boundaries.
+    blocked(ContinuousCode.CONFIGURATION) {
+        ContinuousStore(f.config.copy(archive = unrelated.copy(destination = f.root.resolve("unused/../missions/archive-not-opened"))), true)
+    }
+    check(ContinuousStore(f.config.copy(archive = unrelated), true).lookup(f.reg.runtime) == f.reg)
+    check(!Files.exists(f.missions.resolve("archive-not-opened")) && !Files.exists(f.state.resolve("target-not-opened")))
+}
+
 fun main() {
     val checks = listOf(::newEnrollmentStableIdentityAndNoAdoption, ::halfEnrollmentRecoversWithoutLegacyFallback,
         ::bytesSurviveBeforeAndAfterPublicationRecovery, ::ambiguousRecoveryBlocksAndPreservesBothImages,
@@ -238,7 +265,7 @@ fun main() {
         ::workerFailureRetainsPartialAndBoundsAttempts, ::workerNeverOwnsCaptureLockDuringEncryption,
         ::workerDetectsImageChangesAndSecretContent, ::workerSpoolBoundRejectsBeforeAnyAttempt,
         ::policyChangeAndSymlinkCannotAdoptCapture, ::productionProfileRejectsTemporaryAndUnconfirmedState, ::notCommittedAttemptStillAnchorsAbsence,
-        ::offlineDeliveryRemainsSeparateAndReportsLocalAcknowledgment, ::readyRecoveryRevalidatesActualSpoolIdentity, ::configuredMissionRootRejectsRemoteFilesystemProfiles)
+        ::offlineDeliveryRemainsSeparateAndReportsLocalAcknowledgment, ::readyRecoveryRevalidatesActualSpoolIdentity, ::configuredMissionRootRejectsRemoteFilesystemProfiles, ::archiveCapabilitiesCannotOverlapOperativeOrOutboxRoots)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS continuous: ${checks.size} synthetic component scenarios; no E2E, NAS or live data")
 }

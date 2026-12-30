@@ -65,7 +65,7 @@ fun openArchivedMission(runtime: Path, genesis: Cooperation, project: String,
         }
         val rescue = requireNotNull(config.archive.rescue)
         val protected = listOfNotNull(configuration.toAbsolutePath().normalize(), directory, config.missionRoot, config.stateRoot, config.archive.source,
-            rescue.spool, rescue.age.recipients, rescue.age.executable, config.archive.destination)
+            rescue.spool, rescue.age.recipients, rescue.age.executable, config.archive.destination, config.archive.delivery?.directory)
         return ArchivedMission(FileMissionStore(directory, genesis, capture), capture, protected, null)
     } catch (_: Exception) {
         throw CaptureRecoveryRequired()

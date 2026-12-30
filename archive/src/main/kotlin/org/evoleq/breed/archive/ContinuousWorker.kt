@@ -168,8 +168,8 @@ fun writeContinuousReport(directory: Path, config: ContinuousConfiguration, name
         continuousRequire(name in setOf("queue-status.txt", "selection.sha256"), ContinuousCode.CONFIGURATION)
         val rescue = requireNotNull(config.archive.rescue)
         val target = directory.toAbsolutePath().normalize()
-        val protected = listOfNotNull(config.stateRoot, config.missionRoot, rescue.spool, config.archive.destination,
-            config.source, config.archive.source, rescue.age.executable, rescue.age.recipients)
+        val protected = listOfNotNull(config.stateRoot, config.missionRoot, rescue.spool, config.archive.destination, config.archive.delivery?.directory,
+            config.source, config.archive.source, rescue.age.executable, rescue.age.recipients).map { it.toAbsolutePath().normalize() }
         continuousRequire(protected.none { target.startsWith(it) || it.startsWith(target) }, ContinuousCode.CONFIGURATION)
         privateLocalDirectory(target) { writeBytes(it, target.fileSystem.getPath(name), bytes) }
     }

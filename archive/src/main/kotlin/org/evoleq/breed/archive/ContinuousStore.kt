@@ -42,9 +42,12 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
                 continuousRequire(listOf("nfs", "cifs", "smb", "tmpfs", "ramfs", "fuse").none { it in type }, ContinuousCode.CONFIGURATION)
             }
             val settings = requireNotNull(config.archive.rescue)
-            val protected = listOfNotNull(config.missionRoot, settings.spool, config.archive.destination,
+            val controls = listOfNotNull(settings.spool, config.archive.destination, config.archive.delivery?.directory,
                 config.source, config.archive.source, settings.age.executable, settings.age.recipients)
+                .map { it.toAbsolutePath().normalize() }
+            val protected = controls + config.missionRoot
             continuousRequire(protected.none { root.startsWith(it) || it.startsWith(root) }, ContinuousCode.CONFIGURATION)
+            continuousRequire(controls.none { config.missionRoot.startsWith(it) || it.startsWith(config.missionRoot) }, ContinuousCode.CONFIGURATION)
             privateLocalDirectory(config.missionRoot) { }
             // Operative journal/candidate I/O must also remain local while the producer holds its lock.
             val missionType = fileStoreType(config.missionRoot).lowercase()

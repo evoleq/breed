@@ -49,7 +49,10 @@ Prepare separate owner-only directories (Linux mode 0700):
 - The persistent local M1 spool with its existing `.breed-spool-id` marker.
 - A fresh private report directory for each report. Keep configuration, recipients,
   state, runtime, spool, tool and archive destination separate. The M2 state root
-  cannot contain or be inside any of those configured locations.
+  cannot contain or be inside any of those configured locations. Mission root must
+  also be disjoint from spool, declared/actual destination and control files,
+  irrespective of the independent M1 inventory roots. Comparisons normalize paths
+  and reject both ancestor and descendant overlaps before enrollment.
 
 A dedicated spool prevents unrelated producers from bypassing the worker's byte
 accounting. Owner-controlled ancestors and namespace are required; this is not a
