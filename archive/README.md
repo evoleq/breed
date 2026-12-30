@@ -1,8 +1,9 @@
-# Breed Archive — M1.1 local inventory
+# Breed Archive — standalone local inventory and rescue
 
 M1.1 locates legacy mission configurations, journals and explicitly named evidence.
-It is a read-only inventory and dry-run, not a backup or a consistent snapshot.
-There is no import, delivery, restore, automatic registration or continuous worker yet.
+Inventory remains a read-only dry-run, not a backup or a consistent snapshot.
+M1.2 adds explicitly approved rescue into encrypted local spool packages.
+There is no destination delivery, restore, automatic registration or continuous worker yet.
 No agent, provider, Docker, HTTP client, or NAS client is used by these modules.
 
 **Never send real mission/research data to an AI system.** This includes inventory
@@ -17,11 +18,13 @@ Java 21 and the repository's Kotlin/Gradle toolchain are prerequisites. With bui
 dependencies provisioned locally:
 
 ```bash
-gradle --offline :archive:archiveTest :archive-cli:archiveCliTest
+gradle --offline :archive:archiveTest :archive:rescueTest :archive-cli:archiveCliTest
 gradle --offline :archive-cli:installDist
 ```
 
-These two named tests use only temporary, explicitly created synthetic sources.
+These named tests use only temporary, explicitly created synthetic sources.
+Rescue workflow tests use a fake cipher and do not claim cryptographic coverage; the
+separately enabled `rescueAgeTest` checks the real local age adapter with invented bytes.
 CLI tests call the command function in-process; they do not launch the application,
 roles, services or transfer data. Do not run root `check`, E2E scripts, push a branch
 or open a PR without the owner's separate E2E approval: existing CI also runs on push/PR.
@@ -156,3 +159,206 @@ junction/reparse replacement is not contained by those checks. A native Windows 
 adapter and actual Windows verification are still required for full Windows support.
 Neither Linux string tests nor the presence of a `.ps1` launcher constitute that proof.
 UNC/NAS E2E and separate-host restoration remain unrun and require owner approval.
+
+## M1.2: explicitly approved local rescue
+
+M1 is a standalone distribution: it bundles its own Kotlin/archive jars and needs
+Java 21 plus separately provisioned age, not an installed Breed runner or its journal
+codec. Unknown journal formats and originating Breed versions can be preserved as
+opaque original bytes; semantic validation stays explicitly unknown. Existing runner
+installations and mission directories are never modified. The owner clarification in
+[issue #77](https://github.com/evoleq/breed/issues/77#issuecomment-8210953450) is binding:
+M2 will be additive for new missions; rolling updates and mission-scoped runner-version
+pinning belong to #78 and are not implemented here.
+
+### Provision locally, without AI or runtime downloads
+
+Use an existing private persistent **local** spool directory, mode 0700, owned by the
+invoking user, with owner-controlled ancestors. Keep it separate from source roots,
+config/selection files, tooling, recipients and the eventual destination. Never choose
+`/tmp`, `/var/tmp`, tmpfs, network/FUSE filesystems or a NAS for production spool.
+Known temporary/remote filesystem types are rejected; an owner attestation is still
+required because type names/markers cannot prove locality or durability.
+
+Create `.breed-spool-id` there containing a locally chosen canonical UUID, mode 0600.
+Do not overwrite an existing marker. Example setup in a local owner terminal only:
+
+```bash
+umask 077
+mkdir -m 700 /example/private/persistent-spool
+# noclobber prevents accidental replacement; replace the example UUID locally.
+(set -C; printf '%s\n' '11111111-1111-1111-1111-111111111111' > /example/private/persistent-spool/.breed-spool-id)
+```
+
+Provision age **v1.4.0** from a trusted source; check the official release archive's
+checksum/provenance before use, and pin the extracted executable SHA-256 in the config.
+This code does not install/update age or any Breed version. It accepts native age
+post-quantum recipients only, without plugins, SSH keys/agents or passphrase prompts.
+A separate local recipients file contains public recipients; private decryption keys
+stay in a separate protected owner store and never enter this application, its config,
+manifest, spool, Git, logs or AI context. Keep an authorized private-key backup separately.
+
+Upstream references: [age v1.4.0 release](https://github.com/FiloSottile/age/releases/tag/v1.4.0),
+[release checksums](https://github.com/FiloSottile/age/releases/expanded_assets/v1.4.0),
+[pinned CLI documentation](https://github.com/FiloSottile/age/blob/v1.4.0/doc/age.1),
+[BSD-3-Clause license](https://github.com/FiloSottile/age/blob/v1.4.0/LICENSE).
+We invoke a separately supplied executable; no age binary or cryptographic implementation
+is bundled or reimplemented in these modules.
+
+Extend the existing local `schema=1` inventory config with all required rescue settings:
+
+```properties
+spool.path=persistent-spool
+spool.id=11111111-1111-1111-1111-111111111111
+spool.localPersistentConfirmed=true
+age.path=/example/private/tools/age
+age.version=v1.4.0
+age.sha256=REPLACE_WITH_VERIFIED_EXECUTABLE_SHA256
+age.recipients=/example/private/keys/public-recipients.txt
+age.recipients.sha256=REPLACE_WITH_EXACT_PUBLIC_RECIPIENT_FILE_SHA256
+age.timeoutSeconds=60
+rescue.maxFiles=128
+rescue.maxFileBytes=16777216
+rescue.maxTotalBytes=33554432
+rescue.maxCiphertextBytes=67108864
+```
+
+Hashes are lowercase hex. All paths are relative to the config file unless absolute.
+Rescue settings do not give inventory any destination-writing capability. The optional
+`destination.path` may still name a localhost folder; neither inventory nor rescue
+opens it. Spool and destination must be separate, even when both are local.
+
+### Approve an exact selection while sources are coordinated and quiescent
+
+Keep selection/config files outside source roots and spool. Select individual regular
+files only, not whole worktrees. Raw Properties config files, known credential/key paths,
+and matching secret patterns are denied. A neutral filename does not bypass content
+checks. Automated checks cannot prove secret absence in arbitrary binary/text data:
+the owner must review the exact content locally and approve its exact hash/size.
+Do not approve content whose sensitivity cannot be assessed.
+
+Each invocation requires real coordination over all selected writers for the entire
+capture/recheck interval. A checkbox, lock-file absence, matching hashes, or this tool
+cannot establish that coordination. Never stop/change a running mission to make the
+precondition true without separate authority; defer it instead. Selection hashes from
+an earlier inventory are observations, not proof of current quiescence.
+
+Example selection schema (placeholders must be filled locally, never sent to AI):
+
+```properties
+schema=1
+project=invented-project
+mission=invented-mission
+missionIdentity=unknown
+classification=UNKNOWN
+classificationReason=Operator classification still unknown
+coordination.reference=Local reference to actual coordination covering all selected writers
+quiescenceConfirmed=true
+contentsApproved=true
+spoolId=11111111-1111-1111-1111-111111111111
+recipientSetSha256=REPLACE_WITH_EXACT_PUBLIC_RECIPIENT_FILE_SHA256
+host=unknown
+breedVersion=unknown
+revision=unknown
+files=1
+file.1.path=source/mission.bin
+file.1.bytes=REPLACE_WITH_EXACT_SIZE
+file.1.sha256=REPLACE_WITH_EXACT_APPROVED_CONTENT_SHA256
+gaps=1
+gap.1=Selected files only; other evidence not included
+```
+
+Paths resolve relative to the selection file. The tool binds approval to the complete
+set, sizes, hashes, classification/reason, coordination reference, declared gaps,
+origin metadata, spool ID and recipient-file hash. It does not infer a globally stable
+mission identity or the originating runner version. Preserve known source versions as
+metadata; leave genuinely unknown facts unknown.
+
+After reviewing the selection and exact contents locally, generate its canonical digest
+into a fresh private local report directory; this command does not read selected source
+files and grants no content approval itself:
+
+```bash
+/example/install/bin/breed-archive --config /example/private/archive.properties approval-digest --selection /example/private/selection.properties --report /example/private/approval-report
+```
+
+Read `selection.sha256` yourself locally and add its value as `approvalSha256` to the
+selection file. Any relevant selection change requires a new digest and renewed local
+review. `contentsApproved=false`, missing/wrong digest or unconfirmed quiescence blocks
+rescue. The digest is an integrity binding within an owner-controlled workflow, not an
+authentication mechanism against another process with the same user's write access.
+
+While the confirmed coordination still holds, invoke locally:
+
+```bash
+/example/install/bin/breed-archive --config /example/private/archive.properties rescue --selection /example/private/selection.properties
+```
+
+The quiet PowerShell launcher accepts the same arguments, but the previously documented
+Windows secure-handle/ACL limitation remains: Windows rescue is not available yet.
+No real run is authorized merely by these examples. No outputs may be copied to AI.
+
+### Package, spool and failure contract
+
+The process keeps a bounded selected-byte snapshot in memory, checks its approved hashes
+and known-secret patterns, and streams a versioned ZIP directly to local age stdin.
+There is no plaintext ZIP staging file. The private manifest is inside encryption and
+contains package/capture IDs, UTC time, provenance, selected sizes/hashes, classification,
+origin metadata, approval binding, coordination claim and explicit gaps. Coverage is
+always `selected-files-only`; successful rescue does not imply the complete mission was
+saved. Identical content is stored once per package with multiple provenance entries.
+Original journal bytes are not redacted or reconstructed; no installed decoder is used.
+
+A new opaque UUID names each create-only `.zip.age` spool file. After encryption has
+completed and its file is closed/synchronized, sources are rechecked and the entire
+ciphertext is reread for size/hash equality. The opaque receipt is written/synchronized
+as `.receipt-pending`, then published create-only with a same-filesystem hardlink named
+`.ready`. Filesystems lacking this operation fail; replace-capable atomic rename is not
+used. The retained pending receipt contains only the same opaque IDs/ciphertext size/hash.
+A valid receipt has the exact `breed-archive-ready-1` format ending in `END` and must match
+the ciphertext. `.zip.age` alone never denotes a completed rescue. Failed/partial files
+and pending receipts are retained; there is no automatic deletion, overwrite or retry
+that treats an uncertain package as complete. A new approved invocation creates a new
+package and preserves prior captures. Delivery/recovery/restore are M1.3, not this CLI.
+
+Ready files do not contain source paths, project/mission, manifests, approval text,
+recipients or plaintext file hashes. These remain inside encryption. As with the local
+runner store, no universal power-loss or distributed transaction guarantee is claimed.
+Trust the private tooling/spool and their ancestors: executable-path/hardlink publication
+still relies on owner-controlled locations; same-user malicious mutation is outside this
+boundary. Source revalidation detects changes, not multi-file coordination. A mismatching
+source, ciphertext corruption, policy failure, interruption, tool mismatch or timeout
+prevents successful readiness. Local output errors return a fixed status and leave any
+incomplete ciphertext for authorized inspection; no raw exceptions are printed.
+
+Resource bounds: at most 128 files, 16 MiB per file, 32 MiB aggregate selected bytes,
+64 MiB ciphertext. Lower limits may be configured. Budget includes snapshot bytes plus
+transient decoding/hash/ZIP/process buffers; the launcher caps JVM heap at 256 MiB and
+active processors at two. One age process at a time has a 1..120 second per-process
+limit, empty inherited environment except fixed locale/Go resource settings, no PATH
+plugins, bounded output and discarded bounded diagnostics. Go memory limit is a soft
+limit, not an OS quota. Timeout/child termination is best effort; private local filesystem
+responsiveness is assumed. The CLI starts no services and performs no runtime downloads.
+
+Additional rescue statuses: 40 approval required; 41 policy blocked; 42 source changed;
+43 tool/encryption failure; 44 invalid selection, budget, cancellation or spool failure.
+Inventory status codes retain their M1.1 meanings. Inspect only fixed codes locally;
+never paste real paths/diagnostics into an AI session.
+
+### Focused synthetic verification
+
+```bash
+gradle --offline :archive:archiveTest :archive:rescueTest :archive-cli:archiveCliTest
+# Explicitly provisioned pinned age test tools; no archive CLI is launched:
+gradle --offline :archive:rescueAgeTest -PbreedAgeTestDirectory=/example/test-tools/age-v1.4.0
+```
+
+`rescueTest` uses fake encryption only for local workflow, manifest, deduplication,
+policy, limits, corruption, interruption and create-only failure cases. Test spools are
+explicitly synthetic temporary directories; production has no option to permit them.
+`rescueAgeTest` separately pins the official Linux-amd64 v1.4.0 tool hashes, generates
+fresh synthetic identities and tests actual encryption/decryption, tampering, tool/
+recipient rejection, output bounds, timeout and silent diagnostics. It does not launch
+the archive application or restore a mission. These focused adapter tests are not a
+separate-host restore or an E2E proof. Native Windows, full CLI bootstrap and any E2E/
+real-data run remain unexecuted and require the owner's separate authorization.

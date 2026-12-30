@@ -39,7 +39,11 @@ internal fun <T> secureDirectory(path: Path, action: (SecureDirectoryStream<Path
             }
             return descend(root, 0)
         }
-    } catch (error: Exception) { throw fixedFailure(error) }
+    } catch (error: Exception) {
+        // A composed local effect already carries a fixed, non-sensitive domain code.
+        if (error is RescueFailure) throw error
+        throw fixedFailure(error)
+    }
 }
 
 internal fun regularAttributes(dir: SecureDirectoryStream<Path>, name: Path): BasicFileAttributes {
@@ -58,7 +62,8 @@ internal data class ReadFile(val observation: FileObservation, val prefix: ByteA
 /** Bounded hashing; prefix is retained only for properties/header parsing, never for a raw report. */
 internal fun readRegular(
     path: Path, maxBytes: Long, retain: Int,
-    charge: (Int) -> Unit = {}, beforeOpen: (Path) -> Unit = {}
+    charge: (Int) -> Unit = {}, beforeOpen: (Path) -> Unit = {},
+    consume: (ByteArray, Int) -> Unit = { _, _ -> }
 ): ReadFile = secureDirectory(path.parent) { dir ->
     val name = path.fileName
     val before = regularAttributes(dir, name)
@@ -80,6 +85,7 @@ internal fun readRegular(
             if (count > maxBytes) throw InventoryFailure(GapCode.BYTE_LIMIT)
             val bytes = buffer.array()
             digest.update(bytes, 0, n)
+            consume(bytes, n)
             prefix.write(bytes, 0, minOf(n, retain - prefix.size()))
         }
         if (channel.size() != count) throw InventoryFailure(GapCode.CHANGED)

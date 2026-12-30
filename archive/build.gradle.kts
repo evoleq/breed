@@ -7,3 +7,16 @@ val archiveTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.evoleq.breed.archive.InventoryTestKt")
 }
 tasks.check { dependsOn(archiveTest) }
+val rescueTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.archive.RescueTestKt")
+}
+// Explicit opt-in local adapter test, not attached to check or a full application/E2E run.
+val rescueAgeTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.archive.RescueAgeTestKt")
+    doFirst { args(providers.gradleProperty("breedAgeTestDirectory").get()) }
+}
+tasks.check { dependsOn(rescueTest) }

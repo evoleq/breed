@@ -7,4 +7,4 @@ unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS JAVA_OPTS CLASSPATH
 app_home=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 java_bin=java
 if [ -n "${JAVA_HOME:-}" ]; then java_bin="$JAVA_HOME/bin/java"; fi
-exec "$java_bin" -cp "$app_home/lib/*" org.evoleq.breed.archive.cli.MainKt "$@"
+exec "$java_bin" -Xmx256m -XX:ActiveProcessorCount=2 -cp "$app_home/lib/*" org.evoleq.breed.archive.cli.MainKt "$@"

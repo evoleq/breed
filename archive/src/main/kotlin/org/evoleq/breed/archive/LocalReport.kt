@@ -4,7 +4,6 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.*
-import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Instant
@@ -69,15 +68,7 @@ private fun <T> privateReportDirectory(
         val source = it.path.toAbsolutePath().normalize()
         target.startsWith(source) || source.startsWith(target)
     }) throw InventoryFailure(GapCode.UNSAFE_PATH)
-    return secureDirectory(target) { dir ->
-        val view = dir.getFileAttributeView(PosixFileAttributeView::class.java)
-            ?: throw InventoryFailure(GapCode.SAFE_ACCESS_UNAVAILABLE)
-        val attrs = view.readAttributes()
-        val owner = target.fileSystem.userPrincipalLookupService.lookupPrincipalByName(System.getProperty("user.name"))
-        if (attrs.owner() != owner || attrs.permissions().any { it.name.startsWith("GROUP_") || it.name.startsWith("OTHERS_") })
-            throw InventoryFailure(GapCode.UNSAFE_PATH)
-        action(dir)
-    }
+    return privateLocalDirectory(target, action)
 }
 
 /** Validate the output capability before any mission source is opened. */

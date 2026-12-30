@@ -22,14 +22,14 @@ private class Fixture : AutoCloseable {
 }
 
 /** Calls the command boundary in-process, never launches a CLI, role, service, network or real scan. */
-private fun silentCommand(args: Array<String>): Int {
+private fun silentCommand(args: Array<String>, command: (Array<String>) -> Int = ::inventoryCommand): Int {
     val out = ByteArrayOutputStream()
     val err = ByteArrayOutputStream()
     val previousOut = System.out
     val previousErr = System.err
     return try {
         System.setOut(PrintStream(out)); System.setErr(PrintStream(err))
-        inventoryCommand(args).also {
+        command(args).also {
             check(out.size() == 0 && err.size() == 0) { "Command leaked synthetic data" }
         }
     } finally { System.setOut(previousOut); System.setErr(previousErr) }
@@ -96,11 +96,62 @@ private fun insecureAndLinkedReportDirectoriesAreRejected() = Fixture().use { f 
     check(Files.list(f.report).use { it.count() } == 0L)
 }
 
+private fun localApprovalDigestDoesNotReadSelectedDataOrStartRescue() = Fixture().use { f ->
+    val selection = f.root.resolve("selection.properties")
+    Files.writeString(selection, """
+        schema=1
+        project=invented
+        mission=invented
+        classification=SYNTHETIC
+        classificationReason=Invented fixture
+        coordination.reference=Invented owner-coordinated scope
+        quiescenceConfirmed=true
+        contentsApproved=true
+        spoolId=11111111-1111-1111-1111-111111111111
+        recipientSetSha256=${"a".repeat(64)}
+        files=1
+        file.1.path=source/does-not-exist.bin
+        file.1.bytes=1
+        file.1.sha256=${"b".repeat(64)}
+    """.trimIndent())
+    val args = arrayOf("--config", f.config.toString(), "approval-digest", "--selection", selection.toString(),
+        "--report", f.report.toString())
+    check(silentCommand(args, ::archiveCommand) == 0)
+    check(Files.readString(f.report.resolve("selection.sha256")).trim().matches(Regex("[0-9a-f]{64}")))
+    check(!Files.exists(f.source.resolve("does-not-exist.bin")))
+    check(!Files.exists(f.root.resolve("not-created")))
+    check(silentCommand(args, ::archiveCommand) == 20)
+    Files.writeString(f.config, """
+        schema=1
+        roots=1
+        root.1.path=source
+        spool.path=spool-not-created
+        spool.id=11111111-1111-1111-1111-111111111111
+        spool.localPersistentConfirmed=true
+        age.path=age-not-invoked
+        age.version=v1.4.0
+        age.sha256=${"c".repeat(64)}
+        age.recipients=recipients-not-opened
+        age.recipients.sha256=${"a".repeat(64)}
+    """.trimIndent())
+    check(silentCommand(arrayOf("--config", f.config.toString(), "rescue", "--selection", selection.toString()),
+        ::archiveCommand) == 40)
+    check(!Files.exists(f.root.resolve("spool-not-created")))
+}
+
+private fun malformedRescueNeverPrintsPathsOrData() = Fixture().use { f ->
+    check(silentCommand(arrayOf("--config", f.config.toString(), "rescue", "--selection", "INVENTED_PRIVATE_PATH"),
+        ::archiveCommand) == 44)
+    check(silentCommand(arrayOf("--config", f.config.toString(), "rescue", "--report", f.report.toString()),
+        ::archiveCommand) == 20)
+}
+
 fun main() {
     val checks = listOf(::writesOnlyPrivateInventoryAndKeepsDestinationInert, ::dryRunIsAnIdenticalReadOnlyOperation,
         ::rejectsWrongCommandsAndArguments, ::invalidSettingsAndMissingConfigStaySilent,
         ::rawMissionSettingsNeverAppearInReport, ::reportOverlapAndOverwriteAreRejected,
-        ::insecureAndLinkedReportDirectoriesAreRejected)
+        ::insecureAndLinkedReportDirectoriesAreRejected, ::localApprovalDigestDoesNotReadSelectedDataOrStartRescue,
+        ::malformedRescueNeverPrintsPathsOrData)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS archive-cli: ${checks.size} focused synthetic scenarios")
 }

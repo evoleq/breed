@@ -10,6 +10,6 @@ try {
     $appHome = Split-Path -Parent $PSScriptRoot
     $java = 'java.exe'
     if ($env:JAVA_HOME) { $java = Join-Path $env:JAVA_HOME 'bin/java.exe' }
-    & $java '-cp' (Join-Path $appHome 'lib/*') 'org.evoleq.breed.archive.cli.MainKt' @args *> $null
+    & $java '-Xmx256m' '-XX:ActiveProcessorCount=2' '-cp' (Join-Path $appHome 'lib/*') 'org.evoleq.breed.archive.cli.MainKt' @args *> $null
     exit $LASTEXITCODE
 } catch { exit 30 }

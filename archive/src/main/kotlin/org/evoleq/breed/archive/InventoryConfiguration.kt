@@ -4,14 +4,17 @@ import java.nio.file.Path
 import java.util.Properties
 
 /** Schema v1. The optional destination is a declaration only; inventory never opens it. */
-data class InventoryConfiguration(val request: InventoryRequest, val destination: Path?) {
+data class InventoryConfiguration(val request: InventoryRequest, val destination: Path?,
+    val rescue: RescueConfiguration? = null, val source: Path? = null) {
     companion object {
         fun load(file: Path): InventoryConfiguration = from(readLocalSettings(file), file.toAbsolutePath().parent)
+            .copy(source = file.toAbsolutePath().normalize())
 
         fun from(settings: Properties, directory: Path): InventoryConfiguration = try {
             val base = directory.toAbsolutePath().normalize()
             val known = mutableSetOf("schema", "roots", "maxDepth", "maxEntries", "maxFileBytes",
                 "maxTotalBytes", "maxConfigBytes", "configurationNames", "evidenceNames", "destination.path")
+            known += RescueConfiguration.keys
             fun required(key: String) = requireNotNull(settings.getProperty(key)?.takeIf(String::isNotBlank))
             fun number(key: String, default: Long) = settings.getProperty(key)?.toLong() ?: default
             require(required("schema") == "1")
@@ -42,7 +45,8 @@ data class InventoryConfiguration(val request: InventoryRequest, val destination
                 names("configurationNames", setOf("pilot.properties")), names("evidenceNames", emptySet()),
                 InventoryLimits(depth.toInt(), entries.toInt(), number("maxFileBytes", 67_108_864),
                     number("maxTotalBytes", 268_435_456), configBytes.toInt())),
-                settings.getProperty("destination.path")?.let { require(it.isNotBlank()); base.resolve(it).normalize() })
+                settings.getProperty("destination.path")?.let { require(it.isNotBlank()); base.resolve(it).normalize() },
+                RescueConfiguration.from(settings, base))
         } catch (_: Exception) { throw InventoryFailure(GapCode.INVALID_CONFIGURATION) }
     }
 }
