@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-bash "$(dirname "${BASH_SOURCE[0]}")/test-recorded-approval.sh"
+for check in "$(dirname "${BASH_SOURCE[0]}")"/test-*.sh; do
+  bash "$check"
+done
+source "$(dirname "${BASH_SOURCE[0]}")/replay-navigation.sh"
 
 ide=$(realpath "$1")
 delivery=$(realpath "$2")
@@ -667,8 +670,46 @@ replay_manifest() {
   find "$replay_source" -type f -print0 | sort -z | xargs -0 sha256sum
 }
 replay_manifest > "$evidence/replay-source-before.txt"
-wait_for_demo replay-tab '^replay$' '' header
-click_demo_point
+# Navigation alone differs; all catalog/history/read-only checks below remain.
+replay_capture_header() {
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+  import -window "$window" "$evidence/replay-tab.png" || return 1
+  read -r replay_width replay_height < <(identify -format '%w %h\n' "$evidence/replay-tab.png")
+  replay_words="$evidence/replay-tab-lab.tsv"
+  demo_words replay-tab header > "$replay_words"
+}
+
+replay_capture_menu() {
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+  # Swing popup windows may be siblings of the frame. Capture root, crop to
+  # the actual client origin, then keep OCR/click coordinates client-relative.
+  local geometry client_x client_y client_w client_h
+  geometry=$(xdotool getwindowgeometry --shell "$window") || return 1
+  client_x=$(awk -F= '$1 == "X" {print $2}' <<< "$geometry")
+  client_y=$(awk -F= '$1 == "Y" {print $2}' <<< "$geometry")
+  client_w=$(awk -F= '$1 == "WIDTH" {print $2}' <<< "$geometry")
+  client_h=$(awk -F= '$1 == "HEIGHT" {print $2}' <<< "$geometry")
+  [[ $client_x =~ ^[0-9]+$ && $client_y =~ ^[0-9]+$ &&
+     $client_w == "$replay_width" && $client_h == "$replay_height" ]] || return 1
+  import -window root "$evidence/replay-menu-root.png" || return 1
+  convert "$evidence/replay-menu-root.png" -crop "${client_w}x${client_h}+${client_x}+${client_y}" \
+    +repage "$evidence/replay-menu.png" || return 1
+  [[ $(identify -format '%w %h' "$evidence/replay-menu.png") == "$client_w $client_h" ]] || return 1
+  replay_words="$evidence/replay-menu.tsv"
+  demo_region replay-menu replay-menu 0 0 "$client_w" "$client_h" 11 > "$replay_words"
+}
+
+replay_click() {
+  local x=$1 y=$2
+  [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
+  (( x < replay_width && y < replay_height )) || return 1
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+  xdotool mousemove --window "$window" "$x" "$y" click 1
+}
+
+replay_poll_pause() { sleep 1; }
+
+navigate_replay
 wait_for_demo replay-catalog catalog '' replay-control
 click_demo_point
 wait_for_demo replay-latest 'revision: 2' replay-approval
