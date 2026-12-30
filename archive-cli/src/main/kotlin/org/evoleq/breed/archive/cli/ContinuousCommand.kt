@@ -29,7 +29,7 @@ fun continuousCommand(args: Array<String>): Int {
         val worker = ContinuousWorker(store)
         when (operation) {
             "queue-status" -> writeContinuousReport(Path.of(args[6]), config, "queue-status.txt",
-                worker.status(reg).joinToString("\n", postfix = "\n") { "${it.sequence} ${it.capture} ${it.state} ${it.archival} revision=${it.revision ?: "unknown"} phase=${it.phase ?: "unknown"} preparedAt=${it.preparedAt}" }.toByteArray())
+                worker.status(reg).joinToString("\n", postfix = "\n") { "${it.sequence} ${it.capture} ${it.state} ${it.archival} revision=${it.revision ?: "unknown"} phase=${it.phase ?: "unknown"} preparedAt=${it.preparedAt} attempts=${it.attempts}/${it.attemptLimit} package=${it.packageId ?: "none"}" }.toByteArray())
             "queue-plan" -> writeContinuousReport(Path.of(args[8]), config, "selection.sha256", (worker.plan(reg, requireNotNull(capture)).digest() + "\n").toByteArray())
             "queue-archive" -> worker.archive(reg, requireNotNull(capture), args[8])
             "queue-deliver" -> {

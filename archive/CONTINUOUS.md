@@ -45,7 +45,7 @@ Prepare separate owner-only directories (Linux mode 0700):
 - A persistent **local** state root containing `.breed-continuous-id`, whose sole
   value is a newly generated installation UUID. It must not be a temporary path,
   NAS, tmpfs, FUSE, or symlinked path. The root is registry and plaintext outbox.
-- A dedicated private mission root. Desired runtime directories are absent.
+- A dedicated private local mission root (known NFS/SMB/FUSE profiles are rejected). Desired runtime directories are absent.
 - The persistent local M1 spool with its existing `.breed-spool-id` marker.
 - A fresh private report directory for each report. Keep configuration, recipients,
   state, runtime, spool, tool and archive destination separate. The M2 state root
@@ -163,7 +163,8 @@ are still checked before encryption; those checks cannot prove absence of secret
 
 `queue-archive` creates at most one new encrypted package per invocation. It does
 not deliver. A post-ready crash reuses the expected package only after revalidating
-the complete ready receipt and ciphertext hash against the bound intent. Incomplete
+the actual private/persistent spool capability and marker, complete ready receipt
+and ciphertext hash against the bound intent. Incomplete
 attempts are retained. The configurable **lifetime** attempt cap per capture (1–5)
 blocks unbounded failed copies; at the cap, stop for local operator investigation
 rather than deleting/replacing attempts. There is deliberately no reset/delete
@@ -179,7 +180,10 @@ approval requirement before real NAS delivery. CLI delivery failure returns a fi
 nonzero status, not raw diagnostics. Queue status uses only local evidence:
 POLICY_BLOCKED (no verified ready package), LOCAL_READY, or DELIVERED_LOCAL_ACK.
 The latter verifies the local delivery receipt; it does not re-probe the destination.
-Status also lists sequence, declared revision, phase and capture preparation time.
+Status also lists sequence, declared revision, phase, capture preparation time,
+attempt count/limit and verified ready package UUID. A blocked item with attempts at
+the limit needs local investigation; POLICY_BLOCKED alone does not distinguish an
+unreviewed item from a failed archival attempt.
 Any PREPARED, AMBIGUOUS or NOT_COMMITTED entries remain visible; only COMMITTED
 entries are eligible for archival. NO_CHANGE is explicit and not an extra revision.
 There is no background automatic content approval or hidden daemon; schedule bounded

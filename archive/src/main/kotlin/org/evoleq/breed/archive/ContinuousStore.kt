@@ -27,7 +27,8 @@ internal fun <T> readDocument(path: Path, magic: String, read: (DataInputStream)
 }
 
 /** Private LOCAL append-only registry/outbox. Workers never hold this lock through processes or delivery. */
-class ContinuousStore internal constructor(val config: ContinuousConfiguration, private val synthetic: Boolean) {
+class ContinuousStore internal constructor(val config: ContinuousConfiguration, private val synthetic: Boolean,
+    private val fileStoreType: (Path) -> String = { Files.getFileStore(it).type() }) {
     constructor(config: ContinuousConfiguration) : this(config, false)
     internal val root = config.stateRoot
     init {
@@ -37,7 +38,7 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
             if (!synthetic) {
                 continuousRequire(!root.startsWith(Path.of(System.getProperty("java.io.tmpdir"))) &&
                     !root.startsWith(Path.of("/var/tmp")), ContinuousCode.CONFIGURATION)
-                val type = Files.getFileStore(root).type().lowercase()
+                val type = fileStoreType(root).lowercase()
                 continuousRequire(listOf("nfs", "cifs", "smb", "tmpfs", "ramfs", "fuse").none { it in type }, ContinuousCode.CONFIGURATION)
             }
             val settings = requireNotNull(config.archive.rescue)
@@ -45,6 +46,9 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
                 config.source, config.archive.source, settings.age.executable, settings.age.recipients)
             continuousRequire(protected.none { root.startsWith(it) || it.startsWith(root) }, ContinuousCode.CONFIGURATION)
             privateLocalDirectory(config.missionRoot) { }
+            // Operative journal/candidate I/O must also remain local while the producer holds its lock.
+            val missionType = fileStoreType(config.missionRoot).lowercase()
+            continuousRequire(listOf("nfs", "cifs", "smb", "fuse").none { it in missionType }, ContinuousCode.CONFIGURATION)
             continuousRequire(readRegular(root.resolve(".breed-continuous-id"), 128, 128).prefix.toString(Charsets.UTF_8).trim() ==
                 config.installationId.toString(), ContinuousCode.CONFLICT)
             locked {
@@ -56,6 +60,8 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
             }
         }
     }
+
+    internal fun validateSpool() = LocalSpool(requireNotNull(config.archive.rescue), synthetic).validate()
 
     internal fun <T> locked(action: () -> T): T = continuousGuard {
         continuousRequire(!continuousWriter.isHeldByCurrentThread && continuousWriter.tryLock(), ContinuousCode.BUSY)

@@ -8,7 +8,8 @@ import java.util.concurrent.locks.ReentrantLock
 
 private val workerWriter = ReentrantLock()
 data class ContinuousStatus(val capture: UUID, val state: CaptureState, val archival: String,
-    val sequence: Long, val revision: Long?, val phase: String?, val preparedAt: String)
+    val sequence: Long, val revision: Long?, val phase: String?, val preparedAt: String,
+    val attempts: Int, val attemptLimit: Int, val packageId: UUID?)
 private data class ArchiveIntent(val packageId: UUID, val captureId: UUID, val registration: UUID,
     val selection: String, val policy: String)
 
@@ -49,6 +50,7 @@ class ContinuousWorker internal constructor(private val store: ContinuousStore,
         .sortedBy { it.packageId.toString() }
 
     private fun verified(intent: ArchiveIntent): SpoolReceipt? {
+        store.validateSpool()
         if (!existsRegular(settings.spool.resolve("${intent.packageId}.ready"))) return null
         val receipt = readReceipt(settings.spool, intent.packageId)
         continuousRequire(receipt.captureId == intent.captureId, ContinuousCode.CONFLICT)
@@ -67,13 +69,17 @@ class ContinuousWorker internal constructor(private val store: ContinuousStore,
         store.validateEnrollment(reg)
         store.captures(reg).map { capture ->
             val state = store.state(capture)
+            var attemptCount = 0
+            var readyPackage: UUID? = null
             val archival = if (state != CaptureState.COMMITTED) "NOT_ELIGIBLE" else {
                 val selection = plan(reg, capture.id)
                 val attempts = intents(capture.id)
+                attemptCount = attempts.size
                 attempts.forEach { requireBinding(it, reg, selection) }
                 val receipts = attempts.mapNotNull(::verified)
                 continuousRequire(receipts.size <= 1, ContinuousCode.CONFLICT)
                 val receipt = receipts.singleOrNull()
+                readyPackage = receipt?.packageId
                 if (receipt == null) "POLICY_BLOCKED" else {
                     val destination = store.config.archive.delivery
                     val ack = destination?.let { settings.spool.resolve("${it.expectedId}.${receipt.packageId}.delivered") }
@@ -83,12 +89,13 @@ class ContinuousWorker internal constructor(private val store: ContinuousStore,
                     } else "LOCAL_READY"
                 }
             }
-            ContinuousStatus(capture.id, state, archival, capture.sequence, capture.revision, capture.phase, capture.preparedAt)
+            ContinuousStatus(capture.id, state, archival, capture.sequence, capture.revision, capture.phase, capture.preparedAt, attemptCount, store.config.limits.maxArchiveAttempts, readyPackage)
         }
     }
 
     /** One new encryption attempt per call; uncertain older ciphertext is retained. No delivery here. */
     fun archive(reg: ArchiveRegistration, id: UUID, approvalSha256: String): SpoolReceipt = workerLock {
+        store.validateSpool()
         val selection = plan(reg, id)
         continuousRequire(hashValue(approvalSha256) && selection.digest() == approvalSha256, ContinuousCode.POLICY_BLOCKED)
         val attempts = intents(id)

@@ -11,13 +11,14 @@ private class Fixture : AutoCloseable {
     val events = mutableListOf<String>()
     var failPrepare = false
     var failConfirm = false
+    var expectedBefore = localBytesHash(byteArrayOf())
     val hook = object : LocalFileCapture {
         override fun recover(name: String, currentSha256: String?) { events += "recover:$name" }
         override fun prepare(name: String, beforeSha256: String?, candidate: Path, revision: Long?, phase: String?): CaptureToken {
             events += "prepare:$name"
             check(Files.size(candidate) > 0)
             if (name == "role-settings.log") {
-                check(localBytesHash(Files.readAllBytes(root.resolve(name))) == beforeSha256)
+                check(expectedBefore == beforeSha256)
                 // The producer still owns this lock. Do not reopen that inode here.
             } else check(!Files.exists(root.resolve(name)))
             if (failPrepare) error("Invented preparation failure")
@@ -29,8 +30,11 @@ private class Fixture : AutoCloseable {
             if (failConfirm) error("Invented confirmation failure")
         }
     }
-    fun choice(capture: LocalFileCapture? = hook, model: String = "invented-small") =
+    fun choice(capture: LocalFileCapture? = hook, model: String = "invented-small") {
+        // Compute before the producer opens/locks the log. Never reopen that inode from a callback.
+        expectedBefore = localFileHash(root.resolve("role-settings.log")) ?: localBytesHash(byteArrayOf())
         recordChoice(root, "reviewer", 7, AgentChoice(Provider.CODEX, model, "low"), "Invented reason", Instant.EPOCH, capture)
+    }
     fun reject(capture: LocalFileCapture? = hook) = RejectedReplyFiles(root, capture).keep(
         Claim("invented-dispatch", 7, Participant("invented-reviewer", Role.REVIEWER), "invented-runner"),
         AgentOutput(Command.Propose("Invented invalid reply")), "Invented rejection")

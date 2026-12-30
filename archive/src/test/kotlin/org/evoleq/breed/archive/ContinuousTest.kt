@@ -201,11 +201,32 @@ private fun offlineDeliveryRemainsSeparateAndReportsLocalAcknowledgment() = Cont
         DeliveryResult(id, DeliveryState.OFFLINE, 1)
     })
     val receipt = worker.archive(f.reg, item.id, worker.plan(f.reg, item.id).digest())
+    check(worker.status(f.reg).single().attempts == 1)
     check(calls == 0 && worker.deliver(f.reg, item.id).state == DeliveryState.OFFLINE && calls == 1)
     check(worker.status(f.reg).single().archival == "LOCAL_READY")
     Files.write(f.spool.resolve("${target.expectedId}.${receipt.packageId}.delivered"), receipt.encode())
     check(worker.status(f.reg).single().archival == "DELIVERED_LOCAL_ACK")
     check(!Files.exists(target.directory))
+}
+
+private fun readyRecoveryRevalidatesActualSpoolIdentity() = ContinuousFixture().use { f ->
+    val item = f.committed(); val worker = f.service(); val digest = worker.plan(f.reg, item.id).digest()
+    worker.archive(f.reg, item.id, digest)
+    Files.writeString(f.spool.resolve(".breed-spool-id"), UUID.randomUUID().toString())
+    blocked(ContinuousCode.IO) { worker.archive(f.reg, item.id, digest) }
+    blocked(ContinuousCode.IO) { worker.status(f.reg) }
+    Files.delete(f.spool.resolve(".breed-spool-id"))
+    blocked(ContinuousCode.IO) { worker.archive(f.reg, item.id, digest) }
+}
+
+private fun configuredMissionRootRejectsRemoteFilesystemProfiles() = ContinuousFixture().use { f ->
+    for (profile in listOf("nfs", "nfs4", "CIFS", "smb3", "fuse.sshfs")) {
+        blocked(ContinuousCode.CONFIGURATION) {
+            ContinuousStore(f.config, true) { path -> if (path == f.missions) profile else "ext4" }
+        }
+    }
+    // Temporary local operative roots remain allowed; only the separate outbox must be persistent.
+    check(ContinuousStore(f.config, true) { "ext4" }.lookup(f.reg.runtime) == f.reg)
 }
 
 fun main() {
@@ -217,7 +238,7 @@ fun main() {
         ::workerFailureRetainsPartialAndBoundsAttempts, ::workerNeverOwnsCaptureLockDuringEncryption,
         ::workerDetectsImageChangesAndSecretContent, ::workerSpoolBoundRejectsBeforeAnyAttempt,
         ::policyChangeAndSymlinkCannotAdoptCapture, ::productionProfileRejectsTemporaryAndUnconfirmedState, ::notCommittedAttemptStillAnchorsAbsence,
-        ::offlineDeliveryRemainsSeparateAndReportsLocalAcknowledgment)
+        ::offlineDeliveryRemainsSeparateAndReportsLocalAcknowledgment, ::readyRecoveryRevalidatesActualSpoolIdentity, ::configuredMissionRootRejectsRemoteFilesystemProfiles)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS continuous: ${checks.size} synthetic component scenarios; no E2E, NAS or live data")
 }
