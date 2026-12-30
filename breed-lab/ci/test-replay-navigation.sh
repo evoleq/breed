@@ -80,22 +80,8 @@ reject 'invalid selector coordinates' replay_menu_target "$fixture/menu" 1400 90
 awk -F '\t' -v OFS='\t' '{$8 += 20; print}' "$ci/fixtures/replay-hidden-menu.tsv" > "$fixture/client-menu"
 [[ $(replay_menu_target "$fixture/client-menu" 1400 900 1288 52) == '1215 110' ]]
 reject 'mixed capture and selector frames' replay_menu_target "$ci/fixtures/replay-hidden-menu.tsv" 1400 900 1288 52
-# Real click adapter: reject focus loss/invalid coordinates before any input.
+# Verified native click order/failures are exercised by test-replay-click.sh.
 window=42 replay_width=1400 replay_height=900 active=42
-xdotool() {
-  if [[ $1 == getactivewindow ]]; then printf '%s\n' "$active"
-  else printf '%s\n' "$*" >> "$fixture/input"; fi
-}
-: > "$fixture/input"
-replay_click 1215 109
-[[ $(cat "$fixture/input") == 'mousemove --window 42 1215 109 click 1' ]]
-: > "$fixture/input"
-active=43
-reject 'inactive window' replay_click 1215 109
-active=42
-reject 'negative click' replay_click -1 160
-reject 'outside client click' replay_click 1400 160
-[[ ! -s $fixture/input ]]
 
 # Real root-capture adapter: geometry translates the root crop, while the
 # OCR and eventual click remain client-relative (no desktop origin added twice).

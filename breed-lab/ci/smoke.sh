@@ -700,7 +700,7 @@ replay_client_geometry() {
 replay_capture_menu() {
   [[ $(xdotool getactivewindow) == "$window" ]] || return 1
   # Root includes sibling Swing popups. Map its pixels back to the same X
-  # client used by header import and mousemove --window; no fixed y correction.
+  # client used by header import and verified root input; no fixed y correction.
   local geometry client_x client_y client_w client_h left top crop_height
   geometry=$(replay_client_geometry) || return 1
   read -r client_x client_y client_w client_h <<< "$geometry"
@@ -719,12 +719,56 @@ replay_capture_menu() {
   demo_region replay-menu replay-menu "$left" "$top" "$((client_w - left))" "$crop_height" 6 > "$replay_words"
 }
 
+# Root evidence includes sibling popup windows; the active client need not own
+# the window under the pointer. Diagnostics never authorize another click.
+replay_click_evidence() {
+  local prefix=$1
+  xdotool getmouselocation --shell > "$prefix-after-pointer.log" 2>&1 || true
+  xwininfo -id "$window" > "$prefix-after-client.log" 2>&1 || true
+  xwininfo -root -tree > "$prefix-after-tree.log" 2>&1 || true
+  import -window root "$prefix-after-root.png"
+}
+
 replay_click() {
-  local x=$1 y=$2
+  local x=$1 y=$2 geometry client_x client_y client_w client_h root_x root_y
+  local pointer observed_x observed_y screen status prefix log
   [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
   (( x < replay_width && y < replay_height )) || return 1
+  replay_click_sequence=$((${replay_click_sequence:-0} + 1))
+  prefix="$evidence/replay-click-$replay_click_sequence"
+  log="$prefix.log"
+  geometry=$(replay_client_geometry) || return 1
+  read -r client_x client_y client_w client_h <<< "$geometry"
+  [[ $client_w == "$replay_width" && $client_h == "$replay_height" ]] || return 1
+  root_x=$((client_x + x)) root_y=$((client_y + y))
+  printf 'client_origin=%s,%s client_size=%s,%s client_target=%s,%s screen=0 root_origin=0,0 root_target=%s,%s\n' \
+    "$client_x" "$client_y" "$client_w" "$client_h" "$x" "$y" "$root_x" "$root_y" > "$log"
   [[ $(xdotool getactivewindow) == "$window" ]] || return 1
-  xdotool mousemove --window "$window" "$x" "$y" click 1
+  # Supersedes combined --window move/click: finish root motion, then obtain a
+  # receipt before native XTEST input. No --window click (SendEvent to main).
+  timeout 3s xdotool mousemove --sync --screen 0 "$root_x" "$root_y" >> "$log" 2>&1 || return 1
+  pointer=$(timeout 3s xdotool getmouselocation --shell) || return 1
+  printf '%s\n' "$pointer" >> "$log"
+  # Parse data without eval; require one numeric coordinate per field.
+  pointer=$(awk -F= '
+    $1 == "X" { x=$2; nx++ }
+    $1 == "Y" { y=$2; ny++ }
+    $1 == "SCREEN" { s=$2; ns++ }
+    END {
+      if (nx != 1 || ny != 1 || ns != 1 || x !~ /^[0-9]+$/ ||
+          y !~ /^[0-9]+$/ || s !~ /^[0-9]+$/) exit 1
+      print x, y, s
+    }' <<< "$pointer") || return 1
+  read -r observed_x observed_y screen <<< "$pointer"
+  [[ $observed_x == "$root_x" && $observed_y == "$root_y" && $screen == 0 ]] || return 1
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+  # Reject geometry changes during motion; recognition and input share a frame.
+  [[ $(replay_client_geometry) == "$geometry" ]] || return 1
+  status=0
+  timeout 3s xdotool click 1 >> "$log" 2>&1 || status=$?
+  printf 'native_click_status=%s\n' "$status" >> "$log"
+  replay_click_evidence "$prefix" || return 1
+  return "$status"
 }
 
 replay_poll_pause() { sleep 1; }
