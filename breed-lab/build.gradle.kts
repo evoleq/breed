@@ -21,7 +21,7 @@ dependencies {
     implementation(project(":runner"))
     implementation("org.evoleq.toolkit:toolkit-evolution:$toolkitVersion")
     testImplementation(kotlin("test"))
-    testImplementation("org.evoleq.toolkit:toolkit-graph:$toolkitVersion")
+    implementation("org.evoleq.toolkit:toolkit-graph:$toolkitVersion")
     testImplementation("org.evoleq.toolkit:toolkit-graph-json:$toolkitVersion")
     testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     intellijPlatform {

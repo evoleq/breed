@@ -10,7 +10,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
-internal data class LayoutPoint(val x: Float, val y: Float)
 internal sealed interface LayoutMembership {
     data class Group(val id: String) : LayoutMembership
     data object Free : LayoutMembership

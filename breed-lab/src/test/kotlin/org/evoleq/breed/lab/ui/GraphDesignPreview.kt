@@ -5,11 +5,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -27,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,36 +56,17 @@ private fun groupFor(kind: DraftKind): DraftGroupKind = when (kind) {
     DraftKind.SERVICE, DraftKind.MCP -> DraftGroupKind.SERVICES
     DraftKind.RESOURCE -> DraftGroupKind.RESOURCES
 }
-internal data class DraftRoute(val points: List<Offset>, val label: Offset)
+/** Gallery-only source1 presentation; generic routing has one main owner. */
 internal fun route(edge: DraftEdge, positions: Map<String, Offset>): DraftRoute {
-    val a = positions.getValue(edge.from)
-    val b = positions.getValue(edge.to)
-    val horizontal = abs(b.x-a.x) >= abs(b.y-a.y)
-    val forward = if (horizontal) b.x >= a.x else b.y >= a.y
-    val start = if (edge.bottom) a+Offset(90f,66f) else if (horizontal) a+Offset(if(forward)180f else 0f,33f) else a+Offset(90f,if(forward)66f else 0f)
-    val end = if (edge.bottom) b+Offset(90f,66f) else if (horizontal) b+Offset(if(forward)0f else 180f,33f) else b+Offset(90f,if(forward)0f else 66f)
     if (edge.id == "source1") {
+        val a = positions.getValue(edge.from)
+        val b = positions.getValue(edge.to)
         val x = max(a.x,b.x)+235f
         val from = a+Offset(180f,33f)
         val to = b+Offset(180f,33f)
         return DraftRoute(listOf(from,Offset(x,from.y),Offset(x,to.y),to),Offset(x,(from.y+to.y)/2))
     }
-    if (edge.bottom) {
-        val y = max(start.y,end.y)+65f
-        return DraftRoute(listOf(start,Offset(start.x,y),Offset(end.x,y),end),Offset((start.x+end.x)/2,y))
-    }
-    val middle = (start+end)/2f
-    val c1 = if (horizontal) Offset(middle.x,start.y) else Offset(start.x,middle.y)
-    val c2 = if (horizontal) Offset(middle.x,end.y) else Offset(end.x,middle.y)
-    val points=(0..30).map { i ->
-        val t=i/30f;val u=1f-t
-        start*(u*u*u)+c1*(3f*u*u*t)+c2*(3f*u*t*t)+end*(t*t*t)
-    }
-    return DraftRoute(points,points[15])
-}
-@Composable
-private fun DraftText(value: String, color: Color, size: Int = 14, bold: Boolean = false, modifier: Modifier = Modifier) {
-    BasicText(value,modifier,style=TextStyle(color=color,fontSize=size.sp,lineHeight=(size+4).sp,fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal))
+    return graphRoute(edge,positions)
 }
 @Composable
 private fun DraftAction(value: String, ink: Color, surface: Color, modifier: Modifier = Modifier, enabled: Boolean = true, action: () -> Unit) {
@@ -557,16 +534,9 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
         val textMeasurer=rememberTextMeasurer()
         val routes=preview.edges.associate { it.id to route(it,positions) }
         val paintedNodes=preview.nodes.sortedBy { it.id==nodeDrag?.id }
-        val baseScene=GraphHitScene(
-            paintedNodes.associate { node -> positions.getValue(node.id).let { node.id to GraphBounds(it.x,it.y,180f,66f) } },
+        val baseScene=measuredGraphHitScene(paintedNodes,positions,
             regions.associate { it.group.id to GraphBounds(it.x,it.y,it.width,it.height) },
-            routes.mapValues { (_,r) -> r.points.map { LayoutPoint(it.x,it.y) } },
-            routes.mapValues { (id,r) ->
-                val size=textMeasurer.measure(preview.edges.first { it.id==id }.label,
-                    TextStyle(fontSize=11.sp,lineHeight=15.sp)).size
-                GraphBounds(r.label.x-28f,r.label.y-9f,size.width/density+6f,size.height/density+6f)
-            },
-        )
+            preview.edges,routes,textMeasurer,density)
         // Accepted draft geometry participates in picking; the transient preview never does.
         val draftRoutes=connections.drafts.mapNotNull { draft ->
             val a=endpointBounds(draft.source,baseScene)
@@ -1047,38 +1017,18 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                 }
                             }
                         }
-                        Canvas(Modifier.matchParentSize()) {
-                            for(edge in preview.edges) {
-                                val points=routes.getValue(edge.id).points.map { (it-boardOrigin)*density }
-                                val ink=if(edge.id==edgeSelection) Color(0xFF3C78B8) else card.secondary
-                                val path=Path().apply { moveTo(points.first().x,points.first().y);points.drop(1).forEach { lineTo(it.x,it.y) } }
-                                drawPath(path,ink,style=Stroke(if(edge.id==edgeSelection)3.dp.toPx() else 1.5.dp.toPx(),
-                                    pathEffect=if(edge.pending)PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),5.dp.toPx())) else null))
-                                val end=points.last();val before=points[points.lastIndex-1]
-                                val angle=atan2(end.y-before.y,end.x-before.x);val r=7.dp.toPx()
-                                val arrow=Path().apply {
-                                    moveTo(end.x,end.y)
-                                    lineTo(end.x-r*cos(angle-.5f),end.y-r*sin(angle-.5f))
-                                    lineTo(end.x-r*cos(angle+.5f),end.y-r*sin(angle+.5f));close()
-                                }
-                                drawPath(arrow,ink)
-                            }
-                        }
+                        GraphEdges(preview.edges,routes,boardOrigin,density,edgeSelection,card,
+                            Modifier.matchParentSize())
                         if(connectionEnabled) ConnectionOverlay(connections,scene,connectionScope,connectionAvailable,
                             ConnectionCue.OUTLINE,-boardOrigin*density,density,1f,card.secondary,drawingAccent=if(dark) Color(0xFFFF86DD) else Color(0xFF94006F),
                             tolerance=7f/(density*zoom), names=nodeLabels.mapKeys { "node:${it.key}" }+
                                 groups.associate { "group:${it.id}" to it.title },presentationZoom=zoom,labelSurface=card.surface,resolvedRoutes=draftRoutes,captions=draftCaptions,
                             captionVariant=labelVariant,hoveredCaption=hoveredDraftCaption(scene,connections.drafts,captionPointer?.let(::worldPoint)))
-                        for(edge in preview.edges) {
-                            val label=routes.getValue(edge.id).label-boardOrigin
-                            DraftText(edge.label,card.secondary,11,modifier=Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}").offset(label.x.dp-28.dp,label.y.dp-9.dp)
-                                .background(card.surface,RoundedCornerShape(4.dp)).padding(3.dp))
+                        GraphLabels(preview.edges,routes,boardOrigin,card) { edge ->
+                            Modifier.graphFocus(GraphTarget.Edge(edge.id),"Verbindung: ${edge.label}")
                         }
-                        for(node in paintedNodes) {
-                            key(node.id) {
-                                val xy=positions.getValue(node.id)-boardOrigin
-                                val interaction=remember(node.id) { MutableInteractionSource() }
-                                val hovered by interaction.collectIsHoveredAsState()
+                        GraphNodes(paintedNodes,positions,boardOrigin,card,
+                            presentation = { node ->
                                 val active=node.id=="owner"
                                 val fill=when {
                                     active -> if(dark)Color(0xFF493018)else Color(0xFFFFE7C7)
@@ -1086,27 +1036,26 @@ internal fun graphDesignPreview(source: State<PreviewRevision>, proof: GraphHost
                                     else -> palette.background
                                 }
                                 val invalid=boundaryProblem!=null && nodeDrag?.id==node.id
-                                Column(Modifier.graphFocus(GraphTarget.Node(node.id),"${node.title} · ${node.kind.label} · ${node.status}").offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp)
-                                    .then(proof?.measured("node:${node.id}") ?: Modifier).background(fill,RoundedCornerShape(10.dp))
-                                    .border(if(invalid || selected==node.id || node.id in areaNodes)2.dp else 1.dp,when {
+                                GraphNodePresentation(fill,
+                                    if(invalid || selected==node.id || node.id in areaNodes)2.dp else 1.dp,
+                                    when {
                                         invalid -> errorInk
                                         selected==node.id || node.id in areaNodes -> Color(0xFF3C78B8)
                                         else -> card.border
-                                    },RoundedCornerShape(10.dp))
-                                    .hoverable(interaction)
-                                    .padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                                    DraftText(node.title,card.text,14,true)
-                                    DraftText("${node.kind.label} · ${if(active)"Deine Freigabe" else node.status}",card.secondary,11)
-                                }
-                                if (graphPositions.memberships[node.id] == LayoutMembership.Free) {
-                                    DraftText("frei", card.text, 10, true,
-                                        Modifier.offset((xy.x+146f).dp,(xy.y-8f).dp)
-                                            .then(proof?.measured("free:${node.id}") ?: Modifier)
-                                            .background(card.accentSurface,RoundedCornerShape(4.dp)).padding(3.dp))
-                                }
-                                if(hovered) DraftText(node.status,card.text,12,modifier=Modifier.offset(xy.x.dp,xy.y.dp-28.dp)
-                                    .background(card.accentSurface,RoundedCornerShape(6.dp)).padding(5.dp))
+                                    },"${node.kind.label} · ${if(active)"Deine Freigabe" else node.status}")
+                            },
+                            focusModifier = { node -> Modifier.graphFocus(GraphTarget.Node(node.id),
+                                "${node.title} · ${node.kind.label} · ${node.status}") },
+                            measurementModifier = { node -> proof?.measured("node:${node.id}") ?: Modifier },
+                        ) { node, xy, hovered ->
+                            if (graphPositions.memberships[node.id] == LayoutMembership.Free) {
+                                DraftText("frei", card.text, 10, true,
+                                    Modifier.offset((xy.x+146f).dp,(xy.y-8f).dp)
+                                        .then(proof?.measured("free:${node.id}") ?: Modifier)
+                                        .background(card.accentSurface,RoundedCornerShape(4.dp)).padding(3.dp))
                             }
+                            if(hovered) DraftText(node.status,card.text,12,modifier=Modifier.offset(xy.x.dp,xy.y.dp-28.dp)
+                                .background(card.accentSurface,RoundedCornerShape(6.dp)).padding(5.dp))
                         }
                     }
                     proof?.connectionCursor?.let { cursor ->

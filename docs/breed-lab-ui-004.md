@@ -174,3 +174,10 @@ Keep Tail, Body and Tip as the interaction vocabulary. Separate endpoint attachm
 ## UI 004.d preparation after the title slice
 
 UI 004.c is DONE and integrated on `a31b976`; its accepted slice covers session-only synthetic node titles, with existing draft-edge caption editing retained. [UI 004.d](breed-lab-ui-004-d.md) proposes the next bounded contextual comparison for existing group titles. Target kind, definition ownership and persistence must be decided during planning. This extends the existing interaction contract without reopening accepted membership, connection or conversation design. Prepared only; production adoption and broader creation/deletion remain open.
+
+
+## UI004.d accepted and first production-adoption proposal
+
+UI004.d is DONE on `96fa5b13a8e9e2125d3f21a354829e0c3ae1e664` at revision64 and integrated here by fast-forward, preserving both histories without a merge commit. Parent CI: [Core SUCCESS](https://github.com/evoleq/breed/actions/runs/52491207408) and [Lab SUCCESS](https://github.com/evoleq/breed/actions/runs/52491207421), exact `96fa5b1`. Custom group-title JSON persistence, uncertainty/recovery and ordinary null-mode Reload are accepted gallery behavior; existing node title, memberships, connections, labels and source authority remain. No production editing is enabled by this integration.
+
+[UI004.e](breed-lab-ui-004-e.md) prepares a proposed first read-only Tool Window graph adoption. Independent planning must select the smallest consumer/extraction and explicit read-only/layout scope. This does not start the mission or reopen the accepted conversation/graph design. Existing maintenance/evidence follow-ups and historical deviations remain explicit. No merge to main or IDE installation here.
