@@ -27,28 +27,32 @@ replay_header_target() {
 }
 
 replay_menu_target() {
-  local words=$1 width=$2 height=$3 selector_x=$4 selector_y=$5 menu label point x y
+  local words=$1 width=$2 height=$3 selector_x=$4 selector_y=$5 menu point x y
   [[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ &&
      $selector_x =~ ^[0-9]+$ && $selector_y =~ ^[0-9]+$ ]] || return 1
   (( width >= 1000 && height >= 400 && selector_x >= width * 9 / 10 &&
-     selector_x < width && selector_y >= 34 && selector_y < 67 )) || return 1
-  # A content chooser below the right header, not editor/history Replay text.
-  # No header crop: the separate popup is observed in the client-sized root crop.
-  menu=$(awk -F '\t' -v w="$width" -v h="$height" -v sx="$selector_x" '
-    $2 == "replay-menu" && $7 >= int(w * 9 / 14) && $7 + $9 <= w &&
-      $7 + $9 <= sx + 100 && $8 >= 67 && $8 + $10 <= 387 && $8 + $10 <= h { print }
+     selector_x < width && selector_y >= 20 && selector_y < 67 )) || return 1
+  # Popup pixels and selector must share the client frame. Hidden-only rows
+  # sit directly below the selector; visible header names are not menu items.
+  menu=$(awk -F '\t' -v w="$width" -v h="$height" -v sx="$selector_x" -v sy="$selector_y" '
+    $2 == "replay-menu" && $7 >= sx - 110 && $7 + $9 <= w &&
+      $8 >= sy + 14 && $8 + $10 <= sy + 100 && $8 + $10 <= h { print }
   ' "$words") || return 1
-  local replay_x replay_y
+  local replay_x replay_y context
   point=$(agreement_point - '^replay$' <<< "$menu") || return 1
   read -r replay_x replay_y <<< "$point"
-  # The pinned content list must expose all four exact tab names in one column.
-  # Missing/ambiguous context is an observation failure, never a guessed click.
-  for label in '^mission$' '^synthetic demo$' '^demo preview [(]read only[)]$'; do
-    point=$(agreement_point - "$label" <<< "$menu") || return 1
-    read -r x y <<< "$point"
-    (( x - replay_x >= -40 && x - replay_x <= 40 &&
-       y != replay_y && y - replay_y >= -160 && y - replay_y <= 160 )) || return 1
-  done
+  # Full-frame PSM11 may join the first popup row to the underlying Demo.
+  # Keep only the three exact read-only context words in the preceding row.
+  # No fuzzy Replay match or dependency on the corrupted leading Demo token.
+  context=$(awk -F '\t' -v rx="$replay_x" -v ry="$replay_y" '
+    $7 >= rx - 8 && $8 < ry - 8 && $8 >= ry - 40 &&
+      (tolower($12) == "preview" || tolower($12) == "(read" ||
+       tolower($12) == "only)" || tolower($12) == "only),") { print }
+  ' <<< "$menu") || return 1
+  point=$(agreement_point - '^preview [(]read only[)],?$' <<< "$context") || return 1
+  read -r x y <<< "$point"
+  (( x > replay_x && x - replay_x <= 100 && y < replay_y &&
+     replay_y - y <= 40 )) || return 1
   printf '%s %s\n' "$replay_x" "$replay_y"
 }
 
@@ -62,6 +66,7 @@ navigate_replay() {
   read -r kind x y <<< "$target"
   replay_click "$x" "$y" || return 1
   [[ $kind == selector ]] || return 0
+  replay_selector_x=$x replay_selector_y=$y
   for ((sample = 0; sample < 10 && SECONDS < deadline; sample++)); do
     replay_capture_menu || return 1
     if point=$(replay_menu_target "$replay_words" "$replay_width" "$replay_height" "$x" "$y"); then

@@ -679,24 +679,44 @@ replay_capture_header() {
   demo_words replay-tab header > "$replay_words"
 }
 
+# xwininfo reports the selected X client, unlike decorated window geometry.
+# Parse data only; never eval window-tool output.
+replay_client_geometry() {
+  local geometry
+  geometry=$(xwininfo -id "$window") || return 1
+  awk '
+    /Absolute upper-left X:/ { x=$NF; nx++ }
+    /Absolute upper-left Y:/ { y=$NF; ny++ }
+    /^[[:space:]]*Width:/ { w=$NF; nw++ }
+    /^[[:space:]]*Height:/ { h=$NF; nh++ }
+    END {
+      if (nx != 1 || ny != 1 || nw != 1 || nh != 1 ||
+          x !~ /^[0-9]+$/ || y !~ /^[0-9]+$/ ||
+          w !~ /^[0-9]+$/ || h !~ /^[0-9]+$/ || w < 1 || h < 1) exit 1
+      print x, y, w, h
+    }' <<< "$geometry"
+}
+
 replay_capture_menu() {
   [[ $(xdotool getactivewindow) == "$window" ]] || return 1
-  # Swing popup windows may be siblings of the frame. Capture root, crop to
-  # the actual client origin, then keep OCR/click coordinates client-relative.
-  local geometry client_x client_y client_w client_h
-  geometry=$(xdotool getwindowgeometry --shell "$window") || return 1
-  client_x=$(awk -F= '$1 == "X" {print $2}' <<< "$geometry")
-  client_y=$(awk -F= '$1 == "Y" {print $2}' <<< "$geometry")
-  client_w=$(awk -F= '$1 == "WIDTH" {print $2}' <<< "$geometry")
-  client_h=$(awk -F= '$1 == "HEIGHT" {print $2}' <<< "$geometry")
-  [[ $client_x =~ ^[0-9]+$ && $client_y =~ ^[0-9]+$ &&
-     $client_w == "$replay_width" && $client_h == "$replay_height" ]] || return 1
+  # Root includes sibling Swing popups. Map its pixels back to the same X
+  # client used by header import and mousemove --window; no fixed y correction.
+  local geometry client_x client_y client_w client_h left top crop_height
+  geometry=$(replay_client_geometry) || return 1
+  read -r client_x client_y client_w client_h <<< "$geometry"
+  [[ $client_w == "$replay_width" && $client_h == "$replay_height" ]] || return 1
+  [[ $replay_selector_x =~ ^[0-9]+$ && $replay_selector_y =~ ^[0-9]+$ ]] || return 1
+  left=$((replay_selector_x - 110))
+  top=$((replay_selector_y + 14))
+  crop_height=86
+  (( left >= 0 && left < client_w && top + crop_height <= client_h )) || return 1
   import -window root "$evidence/replay-menu-root.png" || return 1
   convert "$evidence/replay-menu-root.png" -crop "${client_w}x${client_h}+${client_x}+${client_y}" \
     +repage "$evidence/replay-menu.png" || return 1
   [[ $(identify -format '%w %h' "$evidence/replay-menu.png") == "$client_w $client_h" ]] || return 1
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
   replay_words="$evidence/replay-menu.tsv"
-  demo_region replay-menu replay-menu 0 0 "$client_w" "$client_h" 11 > "$replay_words"
+  demo_region replay-menu replay-menu "$left" "$top" "$((client_w - left))" "$crop_height" 6 > "$replay_words"
 }
 
 replay_click() {
