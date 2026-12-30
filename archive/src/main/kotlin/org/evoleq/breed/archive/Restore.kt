@@ -34,14 +34,14 @@ class RestoreService internal constructor(private val decrypt: Decryption, priva
                 while (true) {
                     val entry = input.nextEntry ?: break
                     transferRequire(entry.name in names && entry.name !in objects && !entry.isDirectory, TransferCode.INVALID_ARCHIVE)
-                    val limit = if (entry.name == "manifest.properties") 1_048_576 else 16_777_216
+                    val limit = if (entry.name == "manifest.properties") ArchiveFormat.MANIFEST_BYTES.toLong() else ArchiveFormat.OBJECT_BYTES
                     val out = ByteArrayOutputStream()
                     val buffer = ByteArray(8192)
                     while (true) {
                         val n = input.read(buffer)
                         if (n < 0) break
                         total += n
-                        transferRequire(out.size().toLong() + n <= limit && total <= 34_603_008, TransferCode.BUDGET)
+                        transferRequire(out.size().toLong() + n <= limit && total <= ArchiveFormat.INFLATED_BYTES, TransferCode.BUDGET)
                         out.write(buffer, 0, n)
                     }
                     objects[entry.name] = out.toByteArray()
@@ -93,7 +93,7 @@ class RestoreService internal constructor(private val decrypt: Decryption, priva
     private fun strictManifest(bytes: ByteArray): Properties {
         val properties = object : Properties() {
             override fun put(key: Any, value: Any): Any? {
-                transferRequire(!containsKey(key) && size < 1000, TransferCode.INVALID_ARCHIVE)
+                transferRequire(!containsKey(key) && size < ArchiveFormat.MANIFEST_FIELDS, TransferCode.INVALID_ARCHIVE)
                 return super.put(key, value)
             }
         }
@@ -102,7 +102,7 @@ class RestoreService internal constructor(private val decrypt: Decryption, priva
     }
 
     private fun validateManifest(p: Properties, receipt: SpoolReceipt, objects: Map<String, ByteArray>): List<RestoreFile> {
-        fun value(key: String) = requireNotNull(p.getProperty(key)?.takeIf { it.isNotBlank() && it.length <= 8192 })
+        fun value(key: String) = requireNotNull(p.getProperty(key)?.takeIf { it.isNotBlank() && it.length <= ArchiveFormat.METADATA_CHARS })
         transferRequire(value("schema") == "breed-archive-manifest-1" && value("coverage") == "selected-files-only", TransferCode.INVALID_ARCHIVE)
         transferRequire(canonicalUuid(value("packageId")) == receipt.packageId && canonicalUuid(value("captureId")) == receipt.captureId,
             TransferCode.INTEGRITY_FAILURE)
@@ -119,8 +119,8 @@ class RestoreService internal constructor(private val decrypt: Decryption, priva
         listOf("selectionSha256", "recipientSetSha256", "encryptionToolSha256").forEach {
             transferRequire(hashValue(value(it)), TransferCode.INVALID_ARCHIVE)
         }
-        val count = value("files").toInt().also { transferRequire(it in 1..128, TransferCode.BUDGET) }
-        val gaps = value("gaps").toInt().also { transferRequire(it in 0..128, TransferCode.BUDGET) }
+        val count = value("files").toInt().also { transferRequire(it in 1..ArchiveFormat.FILES, TransferCode.BUDGET) }
+        val gaps = value("gaps").toInt().also { transferRequire(it in 0..ArchiveFormat.GAPS, TransferCode.BUDGET) }
         (0 until gaps).forEach { i -> known += "gap.$i"; value("gap.$i") }
         val files = (0 until count).map { i ->
             known += listOf("file.$i.source", "file.$i.bytes", "file.$i.sha256", "file.$i.object")
@@ -128,12 +128,12 @@ class RestoreService internal constructor(private val decrypt: Decryption, priva
             val size = value("file.$i.bytes").toLong()
             val hash = value("file.$i.sha256")
             val name = value("file.$i.object")
-            transferRequire(size in 0..16_777_216 && hashValue(hash) && name == "objects/$hash", TransferCode.INVALID_ARCHIVE)
+            transferRequire(size in 0..ArchiveFormat.OBJECT_BYTES && hashValue(hash) && name == "objects/$hash", TransferCode.INVALID_ARCHIVE)
             val bytes = objects[name] ?: throw TransferFailure(TransferCode.INVALID_ARCHIVE)
             transferRequire(bytes.size.toLong() == size && sha256(bytes) == hash, TransferCode.INTEGRITY_FAILURE)
             RestoreFile(source, name, size, hash)
         }
-        transferRequire(p.stringPropertyNames() == known && files.sumOf { it.bytes } <= 33_554_432, TransferCode.INVALID_ARCHIVE)
+        transferRequire(p.stringPropertyNames() == known && files.sumOf { it.bytes } <= ArchiveFormat.SELECTED_BYTES, TransferCode.INVALID_ARCHIVE)
         transferRequire(files.map { it.source }.distinct().size == files.size &&
             objects.keys == files.map { it.objectName }.toSet() + "manifest.properties", TransferCode.INVALID_ARCHIVE)
         return files

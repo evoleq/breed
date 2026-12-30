@@ -158,12 +158,48 @@ private fun deliveryAndRestoreInvocationErrorsStaySilent() = Fixture().use { f -
     check(!Files.exists(f.root.resolve("missing")))
 }
 
+private fun validConfigurationRuntimeFailuresAreNotInputErrors() = Fixture().use { f ->
+    Files.writeString(f.config, """
+        schema=1
+        roots=1
+        root.1.path=source
+        spool.path=missing-spool
+        spool.id=11111111-1111-1111-1111-111111111111
+        spool.localPersistentConfirmed=true
+        age.path=unused-age
+        age.version=v1.4.0
+        age.sha256=${"a".repeat(64)}
+        age.recipients=unused-recipients
+        age.recipients.sha256=${"b".repeat(64)}
+        destination.path=missing-destination
+        destination.expectedId=22222222-2222-2222-2222-222222222222
+    """.trimIndent())
+    check(silentCommand(arrayOf("--config", f.config.toString(), "deliver", "--package", "33333333-3333-3333-3333-333333333333"), ::archiveCommand) == 53)
+    val restore = f.root.resolve("restore.properties")
+    Files.writeString(restore, """
+        schema=1
+        archive.path=missing-archive
+        archive.kind=DESTINATION
+        archive.id=22222222-2222-2222-2222-222222222222
+        output.path=missing-output
+        output.layout=indexed-v1
+        age.path=unused-age
+        age.version=v1.4.0
+        age.sha256=${"a".repeat(64)}
+        identity.path=unused-key
+        identity.sha256=${"b".repeat(64)}
+    """.trimIndent())
+    check(silentCommand(arrayOf("--restore-config", restore.toString(), "restore", "--package", "33333333-3333-3333-3333-333333333333"), ::archiveCommand) == 61)
+    check(!Files.exists(f.root.resolve("missing-destination")) && !Files.exists(f.root.resolve("missing-output")))
+}
+
 fun main() {
     val checks = listOf(::writesOnlyPrivateInventoryAndKeepsDestinationInert, ::dryRunIsAnIdenticalReadOnlyOperation,
         ::rejectsWrongCommandsAndArguments, ::invalidSettingsAndMissingConfigStaySilent,
         ::rawMissionSettingsNeverAppearInReport, ::reportOverlapAndOverwriteAreRejected,
         ::insecureAndLinkedReportDirectoriesAreRejected, ::localApprovalDigestDoesNotReadSelectedDataOrStartRescue,
-        ::malformedRescueNeverPrintsPathsOrData, ::deliveryAndRestoreInvocationErrorsStaySilent)
+        ::malformedRescueNeverPrintsPathsOrData, ::deliveryAndRestoreInvocationErrorsStaySilent,
+        ::validConfigurationRuntimeFailuresAreNotInputErrors)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS archive-cli: ${checks.size} focused synthetic scenarios")
 }

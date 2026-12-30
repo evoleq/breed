@@ -39,8 +39,8 @@ data class RescueSelection(
     val source: Path? = null
 ) {
     init {
-        require(files.isNotEmpty() && files.size <= 128 && gaps.size <= 128)
-        require(files.all { it.path.isAbsolute && it.path == it.path.normalize() && it.bytes in 0..16_777_216 && hashValue(it.sha256) })
+        require(files.isNotEmpty() && files.size <= ArchiveFormat.FILES && gaps.size <= ArchiveFormat.GAPS)
+        require(files.all { it.path.isAbsolute && it.path == it.path.normalize() && it.bytes in 0..ArchiveFormat.OBJECT_BYTES && hashValue(it.sha256) })
         require(files.map { it.path }.distinct().size == files.size)
         require(hashValue(recipientSetSha256))
         java.util.UUID.fromString(spoolId)
@@ -80,8 +80,8 @@ data class RescueSelection(
             fun value(key: String) = requireNotNull(p.getProperty(key)?.takeIf(String::isNotBlank))
             require(value("schema") == "1")
             fun bool(key: String) = value(key).toBooleanStrict()
-            val count = value("files").toInt().also { require(it in 1..128) }
-            val gaps = (p.getProperty("gaps") ?: "0").toInt().also { require(it in 0..128) }
+            val count = value("files").toInt().also { require(it in 1..ArchiveFormat.FILES) }
+            val gaps = (p.getProperty("gaps") ?: "0").toInt().also { require(it in 0..ArchiveFormat.GAPS) }
             val selected = (1..count).map { i ->
                 known += listOf("file.$i.path", "file.$i.bytes", "file.$i.sha256")
                 SelectedFile(directory.resolve(value("file.$i.path")).toAbsolutePath().normalize(),

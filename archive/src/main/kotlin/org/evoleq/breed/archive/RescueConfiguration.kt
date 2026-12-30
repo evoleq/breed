@@ -3,11 +3,11 @@ package org.evoleq.breed.archive
 import java.nio.file.Path
 import java.util.Properties
 
-data class RescueLimits(val maxFiles: Int = 128, val maxFileBytes: Long = 16_777_216,
-    val maxTotalBytes: Long = 33_554_432, val maxCiphertextBytes: Long = 67_108_864) {
+data class RescueLimits(val maxFiles: Int = ArchiveFormat.FILES, val maxFileBytes: Long = ArchiveFormat.OBJECT_BYTES,
+    val maxTotalBytes: Long = ArchiveFormat.SELECTED_BYTES, val maxCiphertextBytes: Long = ArchiveFormat.CIPHER_BYTES) {
     init {
-        require(maxFiles in 1..128 && maxFileBytes in 1..16_777_216 && maxTotalBytes in 1..33_554_432)
-        require(maxCiphertextBytes in 1024..67_108_864)
+        require(maxFiles in 1..ArchiveFormat.FILES && maxFileBytes in 1..ArchiveFormat.OBJECT_BYTES && maxTotalBytes in 1..ArchiveFormat.SELECTED_BYTES)
+        require(maxCiphertextBytes in 1024..ArchiveFormat.CIPHER_BYTES)
     }
 }
 
@@ -30,13 +30,13 @@ data class RescueConfiguration(val spool: Path, val spoolId: String, val localPe
             if (p.stringPropertyNames().none { it in keys }) return null
             fun value(key: String) = requireNotNull(p.getProperty(key)?.takeIf(String::isNotBlank))
             fun number(key: String, default: Long) = p.getProperty(key)?.toLong() ?: default
-            val count = number("rescue.maxFiles", 128).also { require(it in 1..128) }
+            val count = number("rescue.maxFiles", ArchiveFormat.FILES.toLong()).also { require(it in 1..ArchiveFormat.FILES) }
             return RescueConfiguration(base.resolve(value("spool.path")).normalize(), value("spool.id"),
                 value("spool.localPersistentConfirmed").toBooleanStrict(),
                 AgeConfiguration(base.resolve(value("age.path")).normalize(), value("age.version"), value("age.sha256"),
                     base.resolve(value("age.recipients")).normalize(), value("age.recipients.sha256"), number("age.timeoutSeconds", 60)),
-                RescueLimits(count.toInt(), number("rescue.maxFileBytes", 16_777_216),
-                    number("rescue.maxTotalBytes", 33_554_432), number("rescue.maxCiphertextBytes", 67_108_864)))
+                RescueLimits(count.toInt(), number("rescue.maxFileBytes", ArchiveFormat.OBJECT_BYTES),
+                    number("rescue.maxTotalBytes", ArchiveFormat.SELECTED_BYTES), number("rescue.maxCiphertextBytes", ArchiveFormat.CIPHER_BYTES)))
         }
     }
 }

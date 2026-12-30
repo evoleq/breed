@@ -32,25 +32,34 @@ private fun transferExit(state: DeliveryState): Int = when (state) {
 
 fun deliveryCommand(args: Array<String>): Int {
     if (args.size != 5 || args[0] != "--config" || args[2] !in setOf("deliver", "recover", "delivery-status") || args[3] != "--package") return 20
+    val config: InventoryConfiguration
+    val id: java.util.UUID
+    try {
+        config = InventoryConfiguration.load(Path.of(args[1]))
+        id = java.util.UUID.fromString(args[4]).also { require(it.toString() == args[4]) }
+    } catch (_: Exception) { return 20 }
     return try {
-        val config = InventoryConfiguration.load(Path.of(args[1]))
-        val id = java.util.UUID.fromString(args[4]).also { require(it.toString() == args[4]) }
         val service = DeliveryService()
         transferExit(if (args[2] == "delivery-status") service.localStatus(config, id) else service.deliver(config, id).state)
     } catch (error: TransferFailure) {
         when (error.code) { TransferCode.INVALID_CONFIGURATION -> 20; TransferCode.CONFLICT, TransferCode.FOREIGN_RESERVATION -> 51; TransferCode.INTEGRITY_FAILURE -> 52; else -> 53 }
-    } catch (_: Exception) { 20 }
+    } catch (_: Exception) { 53 }
 }
 
 fun restoreCommand(args: Array<String>): Int {
     if (args.size != 5 || args[0] != "--restore-config" || args[2] != "restore" || args[3] != "--package") return 20
+    val config: RestoreConfiguration
+    val id: java.util.UUID
+    try {
+        config = RestoreConfiguration.load(Path.of(args[1]))
+        id = java.util.UUID.fromString(args[4]).also { require(it.toString() == args[4]) }
+    } catch (_: Exception) { return 20 }
     return try {
-        val id = java.util.UUID.fromString(args[4]).also { require(it.toString() == args[4]) }
-        RestoreService().restore(RestoreConfiguration.load(Path.of(args[1])), id)
+        RestoreService().restore(config, id)
         0
     } catch (error: TransferFailure) {
         when (error.code) { TransferCode.INVALID_CONFIGURATION -> 20; TransferCode.DECRYPTION_FAILED -> 60; TransferCode.BUDGET -> 62; else -> 61 }
-    } catch (_: Exception) { 20 }
+    } catch (_: Exception) { 61 }
 }
 
 fun rescueCommand(args: Array<String>): Int {

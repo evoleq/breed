@@ -47,7 +47,7 @@ internal class AgeDecryption : Decryption {
                         stdin.write(buffer.array(), 0, n)
                     }
                     transferRequire(count == receipt.bytes && digest.digest().hex() == receipt.sha256, TransferCode.INTEGRITY_FAILURE)
-                }, output, 41_943_040)
+                }, output, ArchiveFormat.ZIP_BYTES)
             }
             // The identity path/tool and ancestors are owner-controlled; no plugin or passphrase mode.
             return output.toByteArray()

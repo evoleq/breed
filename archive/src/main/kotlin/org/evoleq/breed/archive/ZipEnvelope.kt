@@ -10,11 +10,11 @@ internal fun validateZipEnvelope(bytes: ByteArray): Set<String> {
     fun bounds(offset: Int, length: Int) = requireZip(offset >= 0 && length >= 0 && offset.toLong() + length <= bytes.size)
     fun u16(offset: Int): Int { bounds(offset, 2); return ByteBuffer.wrap(bytes, offset, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt() and 65535 }
     fun u32(offset: Int): Long { bounds(offset, 4); return ByteBuffer.wrap(bytes, offset, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL }
-    requireZip(bytes.size in 22..41_943_040)
+    requireZip(bytes.size.toLong() in 22..ArchiveFormat.ZIP_BYTES)
     val end = bytes.size - 22
     requireZip(u32(end) == 0x06054b50L && u16(end + 4) == 0 && u16(end + 6) == 0 && u16(end + 20) == 0)
     val count = u16(end + 10)
-    requireZip(count in 2..129 && u16(end + 8) == count)
+    requireZip(count in 2..ArchiveFormat.ZIP_ENTRIES && u16(end + 8) == count)
     val start = u32(end + 16)
     val size = u32(end + 12)
     requireZip(start + size == end.toLong() && start <= end)
@@ -45,8 +45,8 @@ internal fun validateZipEnvelope(bytes: ByteArray): Set<String> {
         catch (_: Exception) { throw TransferFailure(TransferCode.INVALID_ARCHIVE) }
         requireZip(name == "manifest.properties" || name.matches(Regex("objects/[0-9a-f]{64}")))
         requireZip(names.add(name))
-        requireZip(expanded <= if (name == "manifest.properties") 1_048_576 else 16_777_216)
-        requireZip(compressed <= 41_943_040 && offset == localEnd && offset + 30 <= start)
+        requireZip(expanded <= if (name == "manifest.properties") ArchiveFormat.MANIFEST_BYTES.toLong() else ArchiveFormat.OBJECT_BYTES)
+        requireZip(compressed <= ArchiveFormat.ZIP_BYTES && offset == localEnd && offset + 30 <= start)
         val local = offset.toInt()
         requireZip(u32(local) == 0x04034b50L && u16(local + 4) == needed && u16(local + 6) == flags && u16(local + 8) == method)
         requireZip(u16(local + 26) == nameLength && u16(local + 28) == 0)

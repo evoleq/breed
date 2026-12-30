@@ -18,7 +18,7 @@ internal fun parseReceipt(bytes: ByteArray, expected: UUID): SpoolReceipt = try 
     val receipt = SpoolReceipt(canonicalUuid(lines[1].removePrefix("packageId=")),
         canonicalUuid(lines[2].removePrefix("captureId=")), lines[3].removePrefix("bytes=").toLong(),
         lines[4].removePrefix("sha256="))
-    require(receipt.packageId == expected && receipt.bytes in 1..67_108_864 && hashValue(receipt.sha256))
+    require(receipt.packageId == expected && receipt.bytes in 1..ArchiveFormat.CIPHER_BYTES && hashValue(receipt.sha256))
     require(receipt.encode().contentEquals(bytes))
     receipt
 } catch (_: Exception) { throw TransferFailure(TransferCode.INTEGRITY_FAILURE) }
@@ -55,7 +55,7 @@ internal fun hashChannel(channel: FileChannel, limit: Long): Pair<Long, String> 
 }
 
 internal fun verifyCipher(directory: Path, receipt: SpoolReceipt) {
-    val observed = readRegular(directory.resolve("${receipt.packageId}.zip.age"), 67_108_864, 0).observation
+    val observed = readRegular(directory.resolve("${receipt.packageId}.zip.age"), ArchiveFormat.CIPHER_BYTES, 0).observation
     transferRequire(observed.bytes == receipt.bytes && observed.sha256 == receipt.sha256, TransferCode.INTEGRITY_FAILURE)
 }
 

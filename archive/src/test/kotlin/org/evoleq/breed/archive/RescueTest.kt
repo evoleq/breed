@@ -220,6 +220,20 @@ private fun selectionParserAndLocalDigestUseNoSourceRead() = RescueFixture().use
     fails(RescueCode.INVALID_SELECTION) { RescueSelection.from(p, f.root) }
 }
 
+private fun expandedUnicodeProvenanceCannotPublishAnUnrestorableManifest() = RescueFixture().use { f ->
+    var parent = f.source
+    repeat(16) { i -> parent = Files.createDirectory(parent.resolve("$i-" + "ä".repeat(90))) }
+    val selected = (0 until 128).map { i ->
+        val file = parent.resolve("evidence-$i.bin")
+        Files.write(file, byteArrayOf(7))
+        f.selected(file)
+    }
+    // Short relative selection names fit config limits; resolved paths expand under Properties escaping.
+    val selection = f.approved(f.selection(selected))
+    fails(RescueCode.BYTE_LIMIT) { f.service().rescue(f.config, selection) }
+    check(f.ready().isEmpty())
+}
+
 fun main() {
     val checks = listOf(::snapshotManifestAndOpaqueReceiptPreserveSelectedBytes, ::approvalBindsWholeSelectionAndCoverage,
         ::changedMissingOrLinkedSourceProducesNoReady, ::neutralFilenameSecretAndRawConfigurationAreBlocked,
@@ -227,7 +241,8 @@ fun main() {
         ::resourceLimitsRejectBeforeReadingAndCiphertextIsBounded, ::failedEncryptionPreservesIncompleteFileWithoutReady,
         ::postCaptureChangeAndMarkerMismatchNeverProduceReady, ::spoolAndSourcesMustBeSeparatePrivateAndOwnerConfirmed,
         ::ciphertextCorruptionBeforeReadinessIsDetected, ::receiptCollisionNeverOverwritesAnExistingFile,
-        ::productionSpoolRejectsTemporaryStorageAndCancellation, ::selectionParserAndLocalDigestUseNoSourceRead)
+        ::productionSpoolRejectsTemporaryStorageAndCancellation, ::selectionParserAndLocalDigestUseNoSourceRead,
+        ::expandedUnicodeProvenanceCannotPublishAnUnrestorableManifest)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS rescue: ${checks.size} focused synthetic scenarios; fake cipher tests workflow only")
 }

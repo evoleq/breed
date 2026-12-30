@@ -521,6 +521,16 @@ Unsupported profiles fail instead of guessing. All inflated objects and metadata
 match the exact manifest schema; unknown/duplicate manifest keys and unexplained objects
 are rejected. Original path strings are never used as extraction paths.
 
+Producer and consumer now share the v1 budgets in ArchiveFormat: in particular, a
+serialized manifest is limited to 1 MiB and each decoded metadata value to 8192 characters.
+Rescue checks Properties-escaped output through a bounded stream and limits the complete
+ZIP stream before Ready, so long Unicode provenance cannot silently produce a new package
+that this restore profile cannot consume. This is a compatibility correction from the
+M1.3 independent review. Earlier M1.2 builds did not enforce these metadata/ZIP budgets;
+an already existing over-budget package is preserved and rejected by the bounded restore
+profile, never rewritten or deleted. Do not assume every historically produced package
+fits this profile; a larger legacy profile needs explicit review and resource authority.
+
 Limits: at most 40 MiB authenticated ZIP bytes, 129 ZIP entries, 1 MiB manifest, 16 MiB
 per object, 32 MiB sum of selected restored bytes, 128 files. Bounds are checked before
 unbounded allocation/inflation; JVM/age limits from M1.2 remain. After writing, reread

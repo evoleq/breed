@@ -1,6 +1,5 @@
 package org.evoleq.breed.archive
 
-import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.time.Instant
 import java.util.Properties
@@ -73,11 +72,11 @@ internal fun encryptedBundle(
             setProperty("file.$i.object", "objects/${file.selected.sha256}")
         }
     }
-    // Check decoded values before Properties escaping can conceal separators from deny-patterns.
+    val metadata = ArchiveFormat.manifestBytes(manifest)
+    // Check decoded values because Properties escaping can conceal separators from deny-patterns.
     manifest.stringPropertyNames().forEach { RescuePolicy.checkContent(manifest.getProperty(it).toByteArray(Charsets.UTF_8)) }
-    val metadata = ByteArrayOutputStream().also { manifest.store(it, "Breed Archive manifest v1") }.toByteArray()
     RescuePolicy.checkContent(metadata)
-    ZipOutputStream(output).use { zip ->
+    ZipOutputStream(BoundedArchiveOutput(output, ArchiveFormat.ZIP_BYTES)).use { zip ->
         zip.putNextEntry(ZipEntry("manifest.properties")); zip.write(metadata); zip.closeEntry()
         files.distinctBy { it.selected.sha256 }.forEach { file ->
             zip.putNextEntry(ZipEntry("objects/${file.selected.sha256}"))
