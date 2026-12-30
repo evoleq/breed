@@ -29,6 +29,7 @@ cleanup() {
   rm -rf -- "$work"
 }
 trap cleanup EXIT
+trap 'echo "FAIL line $LINENO" >&2' ERR
 expect() { # exit code, text, participant, command
   local want=$1 text=$2 got=0; shift 2
   output="$(as "$@" 2>&1)" || got=$?
