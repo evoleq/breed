@@ -19,12 +19,17 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 
 @Composable
-internal fun DraftText(value: String, color: Color, size: Int = 14, bold: Boolean = false, modifier: Modifier = Modifier) {
-    BasicText(value,modifier,style=TextStyle(color=color,fontSize=size.sp,lineHeight=(size+4).sp,fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal))
+internal fun DraftText(
+    value: String, color: Color, size: Int = 14, bold: Boolean = false, modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Clip,
+) {
+    BasicText(value,modifier,style=TextStyle(color=color,fontSize=size.sp,lineHeight=(size+4).sp,fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal),
+        maxLines=maxLines,overflow=overflow)
 }
 
 /** Compose text measurement owns label bounds; routes and node order are the painted inputs. */
@@ -78,7 +83,9 @@ internal fun GraphLabels(
 ) {
     for(edge in edges) {
         val label=routes.getValue(edge.id).label-boardOrigin
-        DraftText(edge.label,card.secondary,11,modifier=focusModifier(edge).offset(label.x.dp-28.dp,label.y.dp-9.dp)
+        // Focus/semantics must observe the same positioned, padded surface as painting and picking.
+        DraftText(edge.label,card.secondary,11,modifier=Modifier.offset(label.x.dp-28.dp,label.y.dp-9.dp)
+            .then(focusModifier(edge))
             .background(card.surface,RoundedCornerShape(4.dp)).padding(3.dp))
     }
 }
@@ -102,13 +109,14 @@ internal fun GraphNodes(
             val interaction=remember(node.id) { MutableInteractionSource() }
             val hovered by interaction.collectIsHoveredAsState()
             val style=presentation(node)
-            Column(focusModifier(node).offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp)
+            Column(Modifier.offset(xy.x.dp,xy.y.dp).size(180.dp,66.dp).then(focusModifier(node))
                 .then(measurementModifier(node)).background(style.fill,RoundedCornerShape(10.dp))
                 .border(style.borderWidth,style.border,RoundedCornerShape(10.dp))
                 .hoverable(interaction)
                 .padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                DraftText(node.title,card.text,14,true)
-                DraftText(style.subtitle,card.secondary,11)
+                // Keep fixed route/hit bounds; BasicText retains the full value in text semantics.
+                DraftText(node.title,card.text,14,true,maxLines=1,overflow=TextOverflow.Ellipsis)
+                DraftText(style.subtitle,card.secondary,11,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
             decoration(node,xy,hovered)
         }
