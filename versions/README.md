@@ -168,3 +168,6 @@ NAS or CI is run. Existing source modules/journal/mission configs are unchanged.
 The initial red normal-publication test exposed path-based move failure on a sealed
 stage; retained-parent handle publication corrected that case. No native Windows,
 bootstrapped or complete application acceptance is claimed by passing these tests.
+
+
+Managed new-mission profile2 and additive P2+P3 integration are documented in [managed missions](../docs/managed-missions.md). Profile1 remains legacy-unmanaged; managed declaration alone does not grant execution.
