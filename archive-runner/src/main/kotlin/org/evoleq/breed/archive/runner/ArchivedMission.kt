@@ -14,6 +14,7 @@ data class ArchivedMission(val store: FileMissionStore, val capture: LocalFileCa
 fun openArchivedMission(runtime: Path, genesis: Cooperation, project: String,
     configuration: Path?): ArchivedMission {
     val directory = runtime.toAbsolutePath().normalize()
+    refuseManagedRuntime(directory)
     if (configuration == null) {
         return ArchivedMission(FileMissionStore(directory, genesis), null, emptyList(), null)
     }

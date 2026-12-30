@@ -8,3 +8,9 @@ val versionsTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.evoleq.breed.versions.ReleaseTestKt")
 }
 tasks.check { dependsOn(versionsTest) }
+val managedReleaseTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.versions.ManagedReleaseTestKt")
+    maxHeapSize = "256m"
+}

@@ -110,3 +110,37 @@ private fun recordChoiceFile(directory: Path, role: String, revision: Long, choi
 
 /** Keeps one record on one line. */
 private fun field(text: String) = text.map { if (it.isISOControl()) ' ' else it }.joinToString("")
+
+/** Managed projection: every candidate is reserved/retained; never reopen the held log inode. */
+internal fun recordManagedChoice(session: org.evoleq.breed.archive.runner.ManagedMissionSession, role: String,
+    revision: Long, choice: AgentChoice, reason: String?, now: Instant) = session.lease.producer {
+    val lease = session.lease
+    val frozen = session.context.currentChoice(role.uppercase(), revision)
+    org.evoleq.breed.versions.managedRequire(frozen.provider == choice.provider.id && frozen.model == choice.model &&
+        frozen.effort == (choice.effort ?: "unspecified"))
+    // Reserve BEFORE the first log/lock/candidate entry. A no-op remains conservatively charged.
+    val candidate = lease.reserveWrite()
+    org.evoleq.breed.versions.ManagedLocks.file(lease.runtime.resolve("role-settings.log")) { channel ->
+        val max = ManagedJournal.MAX_BYTES
+        org.evoleq.breed.versions.managedRequire(channel.size() in 0..max.toLong())
+        val previousBytes = ByteBuffer.allocate(channel.size().toInt()); channel.position(0)
+        while (previousBytes.hasRemaining()) check(channel.read(previousBytes) >= 0)
+        val raw = previousBytes.array()
+        org.evoleq.breed.versions.managedRequire(raw.count { it == '\n'.code.toByte() } <= 1024)
+        val before = localBytesHash(raw)
+        session.capture?.recoverLocally("role-settings.log", before)
+        val known = raw.toString(Charsets.UTF_8).lines().map { it.split('\t') }.filter { it.size == 6 }
+        val previous = known.lastOrNull { it[1] == role }?.get(4) ?: "-"
+        val next = field("$choice")
+        if (previous == next) return@file
+        val added = listOf(now.toString(), role, revision.toString(), previous, next, field(reason ?: "-"))
+            .joinToString("\t", postfix = "\n").toByteArray()
+        org.evoleq.breed.versions.managedRequire(added.size <= max - raw.size)
+        org.evoleq.breed.versions.ManagedFiles.write(candidate, raw + added)
+        val token = session.capture?.prepareLocally("role-settings.log", before, candidate, revision, "SUPPLEMENTAL")
+        channel.position(raw.size.toLong())
+        val buffer = ByteBuffer.wrap(added); while (buffer.hasRemaining()) channel.write(buffer)
+        channel.force(true)
+        if (token != null) checkNotNull(session.capture).confirmLocally(token)
+    }
+}

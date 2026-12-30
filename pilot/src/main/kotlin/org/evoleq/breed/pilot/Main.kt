@@ -6,6 +6,8 @@ import org.evoleq.breed.copilot.CopilotEnvironment
 import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
 import org.evoleq.breed.archive.runner.openArchivedMission
+import org.evoleq.breed.archive.runner.ManagedMissionSession
+import org.evoleq.breed.archive.runner.ArchivedMission
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,6 +40,17 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     }
     val executionFile = hostEnvironment["BREED_PILOT_EXECUTION_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
     val config = PilotConfiguration.load(Path.of(args.first()), executionFile)
+    if (config.managed) {
+        managedPilot(args, config, print) { bound, session ->
+            configuredPilot(args, hostEnvironment, print, clock, bound, executionFile, session)
+        }
+        return
+    }
+    configuredPilot(args, hostEnvironment, print, clock, config, executionFile, null)
+}
+
+private fun configuredPilot(args: List<String>, hostEnvironment: Map<String, String>, print: (String) -> Unit,
+    clock: Clock, config: PilotConfiguration, executionFile: Path?, managedSession: ManagedMissionSession?) {
     val request = args.drop(2)
     fun expect(count: Int) = require(request.size == count) { "Incorrect arguments for ${args[1]}" }
     if (args[1] == "inventory") {
@@ -58,7 +71,9 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val implementor = genesis.participants.getValue(Role.IMPLEMENTOR)
     val contract = checkNotNull(genesis.verificationContract)
     val archiveConfig = hostEnvironment["BREED_ARCHIVE_CONTINUOUS_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
-    val archive = openArchivedMission(config.runtimeDirectory, genesis, config.project, archiveConfig)
+    val archive = if (managedSession == null) openArchivedMission(config.runtimeDirectory, genesis, config.project, archiveConfig)
+        else ArchivedMission(managedSession.store, managedSession.capture,
+            managedSession.protectedPaths + config.sourceFiles + config.path("managedCatalogRoot"), null)
     archive.notice?.let(print)
     val store = archive.store
     val authority = config.authority(store, contract)
@@ -80,7 +95,14 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val reason = if (exception == null) config.optional("changeReason") else "one turn above the limit: ${request[3]}"
     // Called inside a claimed turn, so a request that lost the race leaves no record.
     fun record(role: String, revision: Long) = try {
-        recordChoice(config.runtimeDirectory, role, revision, agents.getValue(role), reason, clock.instant(), archive.capture)
+        if (managedSession == null) recordChoice(config.runtimeDirectory, role, revision, agents.getValue(role), reason, clock.instant(), archive.capture)
+        else {
+            val agent = agents.getValue(role)
+            val frozen = managedSession.context.currentChoice(role.uppercase(), revision)
+            check(frozen.provider == agent.provider.id && frozen.model == agent.model && frozen.effort == (agent.effort ?: "unspecified"))
+            check(frozen.executable == config.managedTool(agent.provider) && frozen.instructions == config.managedInstruction(role))
+            recordManagedChoice(managedSession, role, revision, agent, reason, clock.instant())
+        }
     } catch (e: IOException) {
         if (archive.capture != null) throw CaptureRecoveryRequired()
         throw ProcessFailed(detail = "No agent was started, role-settings.log failed: $e")
@@ -94,7 +116,8 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
         } else if (executionFile == null) emptyList()
             else listOfNotNull(config.runtimeDirectory, agent.provider.credentials(authentication))) + archive.protectedPaths
         val executable = config.path(agent.provider.executableKey)
-        val text = Files.readString(config.path(instructions))
+        val text = config.instructions(instructions)
+        if (managedSession != null) config.managedTool(agent.provider)
         return when (agent.provider) {
             Provider.CODEX -> CodexEnvironment(executable, workspace, authentication, agent.model, text,
                 checkAccountQuota = checkAccountQuota, readOnly = readOnly, protectedPaths = protectedPaths,
@@ -119,7 +142,7 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
                 checkAccountQuota = args[1] != "use-credits-once", readOnly = args[1] == "run-read-only")
         }.report(task)
     }))
-    val runner = Runner(store, herd, clock, RejectedReplyFiles(config.runtimeDirectory, archive.capture))
+    val runner = Runner(store, herd, clock, managedSession?.rejectedReplies ?: RejectedReplyFiles(config.runtimeDirectory, archive.capture))
     fun render(result: Transition) {
         check(result !is Transition.Rejected) { (result as Transition.Rejected).reason }
         print(runner.output().render())

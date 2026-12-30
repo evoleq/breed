@@ -22,7 +22,7 @@ class ReleaseService internal constructor(private val syntheticCatalog: Boolean,
     constructor():this(false)
 
     /** Local Gradle output only, not a build/download operation. Complete exact tree becomes the approval proposal. */
-    fun describe(source: Path,metadata: ReleaseMetadata,limits: ReleaseLimits=ReleaseLimits()): ReleaseManifest = guarded {
+    fun describe(source: Path,metadata: ReleaseMetadata,limits: ReleaseLimits=ReleaseLimits(), profile: ReleaseProfile=ReleaseProfile.LEGACY): ReleaseManifest = guarded {
         val files=mutableListOf<ReleaseFile>();var total=0L
         val paths=LocalReleaseFiles.tree(source,limits.files+2) { name,path ->
             portablePath(name);demand(payloadPath(name),ReleaseCode.UNSAFE_PATH)
@@ -33,7 +33,7 @@ class ReleaseService internal constructor(private val syntheticCatalog: Boolean,
                 demand(LocalReleaseFiles.permissions(path).contains(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE),ReleaseCode.INVALID_INPUT)
             files+=ReleaseFile(name,observed.first,observed.second,name=="bin/pilot")
         }
-        val manifest=ReleaseManifest(metadata,files)
+        val manifest=ReleaseManifest(metadata,files,profile)
         demand(paths==manifest.files.map{it.path}.toSet()+LocalReleaseFiles.directories(manifest.files),ReleaseCode.INTEGRITY)
         manifest
     }
@@ -95,6 +95,17 @@ class ReleaseService internal constructor(private val syntheticCatalog: Boolean,
             demand(manifest.id==id,ReleaseCode.INTEGRITY);platform(manifest)
             verifyInstalled(target,manifest,catalog.limits)
             InstallReceipt(id,InstallState.ALREADY_INSTALLED)
+        }
+    }
+    /** Returns metadata only after complete installed-tree verification, under the same catalog lock. */
+    fun manifest(catalog: ReleaseCatalog, id: String): ReleaseManifest = guarded {
+        demand(isHash(id), ReleaseCode.INVALID_INPUT)
+        locked(catalog) {
+            val target = catalog.root.resolve(id)
+            val manifest = ReleaseManifest.parse(LocalReleaseFiles.bytes(target.resolve(MANIFEST), MANIFEST_LIMIT))
+            demand(manifest.id == id, ReleaseCode.INTEGRITY)
+            platform(manifest); verifyInstalled(target, manifest, catalog.limits)
+            manifest
         }
     }
     private fun platform(manifest: ReleaseManifest) {

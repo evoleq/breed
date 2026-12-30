@@ -48,3 +48,9 @@ val continuousPilotTest by tasks.registering(JavaExec::class) {
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("org.evoleq.breed.pilot.ContinuousPilotTestKt")
 }
+val managedPilotConfigurationTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.pilot.ManagedPilotConfigurationTestKt")
+    maxHeapSize = "256m"
+}

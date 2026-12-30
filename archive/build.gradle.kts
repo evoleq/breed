@@ -37,3 +37,14 @@ val continuousTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.evoleq.breed.archive.ContinuousTestKt")
 }
 tasks.check { dependsOn(continuousTest) }
+
+dependencies { api(project(":versions")) }
+
+// Focused invented managed-storage contracts. No CLI, provider, cipher process or delivery task.
+dependencies { testImplementation(project(":archive-runner")) }
+val managedArchiveTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.archive.ManagedArchiveTestKt")
+    maxHeapSize = "256m"
+}

@@ -1,6 +1,7 @@
 package org.evoleq.breed.runner
 
 import org.evoleq.breed.core.*
+import org.evoleq.breed.versions.*
 import java.time.Instant
 import java.io.*
 import java.nio.channels.FileChannel
@@ -13,8 +14,8 @@ import java.util.concurrent.ConcurrentHashMap
  * lock, not a power-loss guarantee. On corruption or uncertain effect, fail closed.
  */
 class FileMissionStore @JvmOverloads constructor(directory: Path, private val genesis: Cooperation,
-    private val capture: LocalFileCapture? = null) : MissionStore {
-    private val dir = Files.createDirectories(directory).toRealPath()
+    private val capture: LocalFileCapture? = null, private val managed: ManagedStoreContext? = null) : MissionStore {
+    private val dir = checkedDirectory(directory, managed)
     private val file = dir.resolve("mission.bin")
     private val lock = dir.resolve("mission.lock")
     init {
@@ -24,12 +25,15 @@ class FileMissionStore @JvmOverloads constructor(directory: Path, private val ge
         }
     }
 
-    override fun <T> transact(change: (Snapshot) -> Update<T>): T = synchronized(localLocks) {
+    override fun <T> transact(change: (Snapshot) -> Update<T>): T =
+        if (managed == null) transaction(change) else managed.lease.producer { managed.checkPending(); transaction(change) }
+
+    private fun <T> transaction(change: (Snapshot) -> Update<T>): T = synchronized(localLocks) {
         FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
             channel.lock().use {
                 val beforeHash = capture?.let { localFileHash(file) }
                 capture?.recoverLocally("mission.bin", beforeHash)
-                val before = if (Files.exists(file)) read() else Snapshot(genesis)
+                val before = if (Files.exists(file)) read() else { check(managed == null); Snapshot(genesis) }
                 val update = change(before)
                 if (!Files.exists(file) || update.snapshot != before) write(update.snapshot, beforeHash)
                 update.result
@@ -39,14 +43,18 @@ class FileMissionStore @JvmOverloads constructor(directory: Path, private val ge
 
     // The operating system drops this lock when the process ends, however it ends.
     override fun startTurn(dispatchId: String): AutoCloseable {
+        managed?.lease?.validate()
         val path = turnFile(dispatchId)
-        val channel = FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        try { checkNotNull(channel.tryLock()) { "Turn lock is taken" } } catch (e: Exception) { channel.close(); throw e }
+        val pin = managed?.lease?.retainTurn()
+        val channel = try { FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE) }
+            catch (e: Throwable) { pin?.close(); throw e }
+        try { checkNotNull(channel.tryLock()) { "Turn lock is taken" } } catch (e: Exception) { channel.close(); pin?.close(); throw e }
         localTurns.add(path)
-        return AutoCloseable { channel.close(); Files.deleteIfExists(path); localTurns.remove(path) }
+        return AutoCloseable { try { channel.close(); Files.deleteIfExists(path); localTurns.remove(path) } finally { pin?.close() } }
     }
 
     override fun turnState(dispatchId: String): TurnState {
+        managed?.lease?.validate()
         val path = turnFile(dispatchId)
         // Opening the file a second time in the same process could drop the lock on Linux.
         if (path in localTurns) return TurnState.RUNNING
@@ -63,13 +71,62 @@ class FileMissionStore @JvmOverloads constructor(directory: Path, private val ge
         return dir.resolve("turn-$dispatchId.lock")
     }
 
-    private fun read(): Snapshot = Files.newInputStream(file).use { decodeMissionSnapshot(it, genesis) }
+    override fun prepareClaim(claim: Claim) { managed?.prepareClaim(claim) }
+    override fun prepareRejected(claim: Claim, reply: AgentOutput, reason: String) { managed?.prepareRejected(claim, reply, reason) }
+
+    private fun read(): Snapshot = if (managed == null) Files.newInputStream(file).use { decodeMissionSnapshot(it, genesis) }
+        else managed.read(ManagedFiles.read(file, MANAGED_OBJECT_BYTES), genesis)
+
 
     private fun write(snapshot: Snapshot, beforeHash: String?) {
+        if (managed != null) { managed.write(snapshot, genesis, file, beforeHash, capture); return }
         val temp = Files.createTempFile(dir, "mission-", ".tmp")
         try {
             FileOutputStream(temp.toFile()).use { stream ->
                 val output = DataOutputStream(BufferedOutputStream(stream))
+                encodeMissionSnapshot(snapshot, genesis, output)
+                output.flush(); stream.fd.sync()
+            }
+            val token = capture?.prepareLocally("mission.bin", beforeHash, temp, snapshot.state.revision, snapshot.state.phase.name)
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            if (token != null) capture?.confirmLocally(token)
+        } finally { Files.deleteIfExists(temp) }
+    }
+
+    private companion object {
+        fun checkedDirectory(path: Path, managed: ManagedStoreContext?): Path {
+            val dir = path.toAbsolutePath().normalize()
+            if (managed != null) {
+                managed.lease.validate(); managedRequire(dir == managed.lease.runtime, ManagedCode.DENIED)
+                ManagedFiles.directory(dir); return dir
+            }
+            refuseManagedRuntime(dir)
+            return Files.createDirectories(dir).toRealPath()
+        }
+        val localLocks = Any()
+        val localTurns: MutableSet<Path> = ConcurrentHashMap.newKeySet()
+    }
+}
+
+/** Inert entrypoint fence, also used BEFORE legacy archive enrollment/config initialization. */
+fun refuseManagedRuntime(directory: Path) {
+    val dir = directory.toAbsolutePath().normalize()
+            // Guard BEFORE createDirectories or status/constructor initialization, including a lost mission marker.
+            if (Files.exists(dir.parent.resolve(".breed-managed-root"), LinkOption.NOFOLLOW_LINKS) ||
+                Files.exists(dir.resolve(".breed-managed-required"), LinkOption.NOFOLLOW_LINKS))
+                throw ManagedFailure(ManagedCode.DENIED)
+            if (Files.isRegularFile(dir.resolve("mission.bin"), LinkOption.NOFOLLOW_LINKS)) {
+                Files.newInputStream(dir.resolve("mission.bin")).use {
+                    val magic = DataInputStream(it).readUTF()
+                    if (magic.startsWith("breed-managed-")) throw ManagedFailure(ManagedCode.DENIED)
+                }
+            }
+
+}
+
+/** Exact v8 encoder shared by legacy writes and managed envelope construction. */
+fun encodeMissionSnapshot(snapshot: Snapshot, genesis: Cooperation, target: OutputStream) {
+    val output = DataOutputStream(target)
                 output.writeUTF("breed-mission-8")
                 output.writeUTF(genesis.mission)
                 output.writeInt(genesis.turnLimit)
@@ -102,19 +159,20 @@ class FileMissionStore @JvmOverloads constructor(directory: Path, private val ge
                     output.writeLong(quotaWait.retryAt.epochSecond)
                     output.writeInt(quotaWait.retryAt.nano)
                 }
-                output.flush(); stream.fd.sync()
-            }
-            val token = capture?.prepareLocally("mission.bin", beforeHash, temp, snapshot.state.revision, snapshot.state.phase.name)
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            if (token != null) capture?.confirmLocally(token)
-        } finally { Files.deleteIfExists(temp) }
-    }
-
-    private companion object {
-        val localLocks = Any()
-        val localTurns: MutableSet<Path> = ConcurrentHashMap.newKeySet()
-    }
+    output.flush()
 }
+
+/** Bounded rejected observation reuses the actual command codec, without an unbounded toString(). */
+internal fun encodeManagedRejected(claim: Claim, reply: AgentOutput, reason: String, selection: String): ByteArray =
+    ManagedFiles.encode("breed-managed-rejected-source-1", ManagedJournal.MAX_BYTES) { out ->
+        out.writeUTF(claim.id); out.writeUTF(selection); out.writeUTF(reason)
+        out.command(reply.command); out.messages(reply.messages)
+        managedRequire(reply.codeSelections.size <= 10, ManagedCode.CAPACITY)
+        out.writeInt(reply.codeSelections.size)
+        reply.codeSelections.forEach { c ->
+            out.writeUTF(c.path); out.writeInt(c.firstLine); out.writeInt(c.lastLine); out.writeUTF(c.aspect.name); out.writeUTF(c.note)
+        }
+    }
 
 /** Decodes an already opened journal. The caller owns the stream and source validation. */
 fun decodeMissionSnapshot(source: InputStream, genesis: Cooperation): Snapshot =

@@ -22,7 +22,7 @@ class ContinuousWorker internal constructor(private val store: ContinuousStore,
     private fun record(reg: ArchiveRegistration, id: UUID): QueuedCapture {
         store.validateEnrollment(reg)
         return store.captures(reg).single { it.id == id }.also {
-            continuousRequire(store.state(it) == CaptureState.COMMITTED, ContinuousCode.RECOVERY_REQUIRED)
+            continuousRequire(store.state(it) == CaptureState.COMMITTED && store.exportEligible(it), ContinuousCode.RECOVERY_REQUIRED)
         }
     }
 
@@ -71,7 +71,7 @@ class ContinuousWorker internal constructor(private val store: ContinuousStore,
             val state = store.state(capture)
             var attemptCount = 0
             var readyPackage: UUID? = null
-            val archival = if (state != CaptureState.COMMITTED) "NOT_ELIGIBLE" else {
+            val archival = if (!store.exportEligible(capture)) "BOOTSTRAP_PENDING" else if (state != CaptureState.COMMITTED) "NOT_ELIGIBLE" else {
                 val selection = plan(reg, capture.id)
                 val attempts = intents(capture.id)
                 attemptCount = attempts.size

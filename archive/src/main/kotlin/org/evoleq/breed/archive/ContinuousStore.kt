@@ -1,6 +1,7 @@
 package org.evoleq.breed.archive
 
 import java.io.*
+import org.evoleq.breed.versions.*
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.*
@@ -11,7 +12,7 @@ import java.util.concurrent.locks.ReentrantLock
 data class ArchiveRegistration(val id: UUID, val runtime: Path, val project: String, val mission: String, val policyHash: String)
 enum class CaptureState { PREPARED, COMMITTED, NOT_COMMITTED, NO_CHANGE, AMBIGUOUS }
 data class QueuedCapture(val sequence: Long, val registration: UUID, val id: UUID, val name: String,
-    val before: String?, val after: String, val bytes: Long, val preparedAt: String, val revision: Long?, val phase: String?, val breedVersion: String)
+    val before: String?, val after: String, val bytes: Long, val preparedAt: String, val revision: Long?, val phase: String?, val breedVersion: String, val origin: ManagedOrigin? = null)
 
 private val continuousWriter = ReentrantLock()
 private val privateDirectoryMode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
@@ -28,6 +29,7 @@ internal fun <T> readDocument(path: Path, magic: String, read: (DataInputStream)
 
 /** Private LOCAL append-only registry/outbox. Workers never hold this lock through processes or delivery. */
 class ContinuousStore internal constructor(val config: ContinuousConfiguration, private val synthetic: Boolean,
+    internal val managedControl: ManagedControl? = null,
     private val fileStoreType: (Path) -> String = { Files.getFileStore(it).type() }) {
     constructor(config: ContinuousConfiguration) : this(config, false)
     internal val root = config.stateRoot
@@ -53,7 +55,7 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
             val missionType = fileStoreType(config.missionRoot).lowercase()
             continuousRequire(listOf("nfs", "cifs", "smb", "fuse").none { it in missionType }, ContinuousCode.CONFIGURATION)
             continuousRequire(readRegular(root.resolve(".breed-continuous-id"), 128, 128).prefix.toString(Charsets.UTF_8).trim() ==
-                config.installationId.toString(), ContinuousCode.CONFLICT)
+                (if (managedControl == null) config.installationId.toString() else "breed-managed-capture-root-1:${config.installationId}"), ContinuousCode.CONFLICT)
             locked {
                 for (name in listOf("enrollments", "blobs", "captures", "worker")) {
                     val directory = root.resolve(name)
@@ -115,14 +117,14 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
         publishBytes(root.resolve(directory), name, bytes)
     }
 
-    private fun registrationKey(runtime: Path) = sha256(runtime.toString().toByteArray())
-    private fun registrationBytes(reg: ArchiveRegistration) = binaryDocument("breed-registration-1") {
+    internal fun registrationKey(runtime: Path) = sha256(runtime.toString().toByteArray())
+    internal fun registrationBytes(reg: ArchiveRegistration) = binaryDocument("breed-registration-1") {
         it.writeUTF(reg.id.toString()); it.writeUTF(reg.runtime.toString()); it.writeUTF(reg.project); it.writeUTF(reg.mission); it.writeUTF(reg.policyHash)
     }
-    private fun readRegistration(path: Path): ArchiveRegistration = readDocument(path, "breed-registration-1") {
+    internal fun readRegistration(path: Path): ArchiveRegistration = readDocument(path, "breed-registration-1") {
         ArchiveRegistration(canonicalUuid(it.readUTF()), Path.of(it.readUTF()), it.readUTF(), it.readUTF(), it.readUTF())
     }
-    private fun marker(reg: ArchiveRegistration): ByteArray =
+    internal fun marker(reg: ArchiveRegistration): ByteArray =
         ("breed-capture-required-1\ninstallation=${config.installationId}\nregistration=${reg.id}\nEND\n").toByteArray()
 
     fun lookup(runtime: Path): ArchiveRegistration? = continuousGuard {
@@ -139,6 +141,7 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
     }
 
     fun enrollNew(runtime: Path, project: String, mission: String): ArchiveRegistration = locked {
+        continuousRequire(managedControl == null, ContinuousCode.CONFIGURATION)
         val path = runtime.toAbsolutePath().normalize()
         continuousRequire(path.startsWith(config.missionRoot) && path != config.missionRoot &&
             listOf(project, mission).all { it.isNotBlank() && it.length <= 1024 }, ContinuousCode.CONFIGURATION)
@@ -185,16 +188,21 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
     }
 
     internal fun recordPath(record: QueuedCapture) = root.resolve("captures/${record.sequence}-${record.registration}-${record.id}.prepared")
-    private fun encode(record: QueuedCapture) = binaryDocument("breed-capture-1") {
+    internal fun encode(record: QueuedCapture) = binaryDocument(if (record.origin == null) "breed-capture-1" else "breed-capture-2") {
         it.writeLong(record.sequence); it.writeUTF(record.registration.toString()); it.writeUTF(record.id.toString()); it.writeUTF(record.name)
         it.writeUTF(record.before ?: "absent"); it.writeUTF(record.after); it.writeLong(record.bytes); it.writeUTF(record.preparedAt)
         it.writeUTF(record.revision?.toString() ?: "unknown"); it.writeUTF(record.phase ?: "unknown"); it.writeUTF(record.breedVersion)
+        record.origin?.let { origin -> val bytes = origin.encode(); it.writeInt(bytes.size); it.write(bytes) }
     }
-    private fun decode(path: Path): QueuedCapture = readDocument(path, "breed-capture-1") {
+    internal fun decode(path: Path, reserved: Boolean = false): QueuedCapture = readDocument(path, if (managedControl == null) "breed-capture-1" else "breed-capture-2") {
         QueuedCapture(it.readLong(), canonicalUuid(it.readUTF()), canonicalUuid(it.readUTF()), it.readUTF(),
             it.readUTF().takeUnless { value -> value == "absent" }, it.readUTF(), it.readLong(), java.time.Instant.parse(it.readUTF()).toString(),
-            it.readUTF().takeUnless { value -> value == "unknown" }?.toLong(), it.readUTF().takeUnless { value -> value == "unknown" }, it.readUTF())
-    }.also { continuousRequire(recordPath(it) == path && hashValue(it.after) && (it.before == null || hashValue(it.before)) &&
+            it.readUTF().takeUnless { value -> value == "unknown" }?.toLong(), it.readUTF().takeUnless { value -> value == "unknown" }, it.readUTF(),
+            if (managedControl == null) null else {
+                val n = it.readInt(); continuousRequire(n in 1..8192, ContinuousCode.CONFLICT)
+                val bytes = ByteArray(n); it.readFully(bytes); ManagedOrigin.decode(bytes)
+            })
+    }.also { continuousRequire((recordPath(it) == path || reserved && path == root.resolve("captures/${it.sequence}-${it.registration}-${it.id}.reserved")) && hashValue(it.after) && (it.before == null || hashValue(it.before)) &&
         it.bytes in 0..config.limits.maxSnapshotBytes, ContinuousCode.CONFLICT) }
 
     fun captures(reg: ArchiveRegistration): List<QueuedCapture> = continuousGuard {
@@ -214,9 +222,12 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
         continuousRequire(states.size <= 1, ContinuousCode.CONFLICT)
         states.singleOrNull() ?: CaptureState.PREPARED
     }
-    private fun finish(record: QueuedCapture, state: CaptureState) = publish("captures", "${record.id}.${state.name}", state.name.toByteArray())
+    internal fun finish(record: QueuedCapture, state: CaptureState) {
+        if (managedControl == null) publish("captures", "${record.id}.${state.name}", state.name.toByteArray())
+        else { capacity(1024); ManagedFiles.publish(root.resolve("captures/${record.id}.${state.name}"), state.name.toByteArray()) }
+    }
 
-    private fun recoverLocked(reg: ArchiveRegistration, name: String, current: String?) {
+    internal fun recoverLocked(reg: ArchiveRegistration, name: String, current: String?) {
         val records = captures(reg).filter { it.name == name }
         if (records.isEmpty() && current != null) continuousRequire(name == "role-settings.log" && current == sha256(byteArrayOf()), ContinuousCode.RECOVERY_REQUIRED)
         val pending = records.filter { state(it) == CaptureState.PREPARED }
@@ -246,6 +257,7 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
         validateEnrollment(reg); recoverLocked(reg, name, current)
     }
     fun prepare(reg: ArchiveRegistration, name: String, before: String?, candidate: Path, revision: Long? = null, phase: String? = null): QueuedCapture = locked {
+        continuousRequire(managedControl == null, ContinuousCode.CONFIGURATION)
         validateEnrollment(reg)
         continuousRequire(name.length in 1..200 && name.split('/').all { it.matches(Regex("[A-Za-z0-9._-]+")) && it !in setOf(".", "..") }, ContinuousCode.CONFIGURATION)
         recoverLocked(reg, name, before)
@@ -269,6 +281,15 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
         if (state(record) == CaptureState.NO_CHANGE) return@locked
         continuousRequire(state(record) in setOf(CaptureState.PREPARED, CaptureState.COMMITTED), ContinuousCode.CONFLICT)
         finish(record, CaptureState.COMMITTED)
+    }
+    internal fun exportEligible(record: QueuedCapture): Boolean {
+        val control = managedControl ?: return true
+        val origin = record.origin ?: return false
+        val binding = control.binding(origin.mission) ?: return false
+        return binding.plan.birth == origin.birth && binding.plan.release == origin.release && binding.plan.profile == origin.profile &&
+            binding.generation == origin.generation && binding.initialCapture != "OFF" &&
+            captures(registration(record.registration)).any { it.origin?.kind == "BIRTH" &&
+                managedHash(encode(it)) == binding.initialCapture && state(it) == CaptureState.COMMITTED }
     }
     fun payload(record: QueuedCapture): Path = root.resolve("blobs/${record.id}.bin")
     fun descriptor(record: QueuedCapture): Path = root.resolve("captures/${record.id}.txt")

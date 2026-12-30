@@ -52,6 +52,10 @@ interface MissionStore {
 
     /** Shows other processes that this turn is running, until it is closed or this process ends. */
     fun startTurn(dispatchId: String): AutoCloseable = AutoCloseable {}
+    /** Local immutable selection, under the transaction and BEFORE turnlock/visible claim. */
+    fun prepareClaim(claim: Claim) {}
+    /** Known local required supplemental source BEFORE the outcome becomes visible. */
+    fun prepareRejected(claim: Claim, reply: AgentOutput, reason: String) {}
 
     /** Whether a Breed process still runs this turn. A store that cannot tell answers [TurnState.RUNNING]. */
     fun turnState(dispatchId: String): TurnState = TurnState.RUNNING
@@ -179,6 +183,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                     val reconciled = if (replaced?.attempt?.outcome == DispatchOutcome.UNCERTAIN)
                         snapshot.recordUsage(replaced.claim, DispatchOutcome.RECONCILED_RETRY, replaced.attempt.report)
                     else snapshot
+                    store.prepareClaim(claim)
                     // Before the claim is visible, so a running turn never looks ended.
                     val started = store.startTurn(claim.id).also { running = it }
                     Update(reconciled.copy(claim = claim, quotaWait = null).recordUsage(claim, DispatchOutcome.STARTED),
@@ -240,6 +245,7 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                     is Transition.Applied -> Update(snapshot.copy(state = result.state, claim = null).recordUsage(claim, DispatchOutcome.APPLIED, report.usage), Tick.Advanced(result.state))
                     is Transition.Rejected -> {
                         rejection = result.reason
+                        store.prepareRejected(claim, report, result.reason)
                         Update(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, report.usage), Tick.Blocked(result.reason, claim))
                     }
                     is Transition.Duplicate -> Update(snapshot.recordUsage(claim, DispatchOutcome.UNCERTAIN, report.usage), Tick.Blocked("Unexpected duplicate completion", claim))
@@ -271,7 +277,10 @@ class Runner(private val store: MissionStore, private val herd: Herd,
                 snapshot.state.phase == Phase.HALTED -> Update(
                     snapshot.copy(claim = null).recordUsage(claim, DispatchOutcome.REVOKED, failure.usage),
                     Tick.Revoked(snapshot.state))
-                else -> Update<Tick?>(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, failure.usage), null)
+                else -> {
+                    store.prepareRejected(claim, failure.reply, reason)
+                    Update<Tick?>(snapshot.recordUsage(claim, DispatchOutcome.REJECTED, failure.usage), null)
+                }
             }
         }
         return stopped ?: Tick.Blocked(keeping(claim, failure.reply, reason, "Reply rejected: $reason"), claim)
