@@ -145,7 +145,9 @@ Reports and interrupted stages stay local; no automatic deletion/retention manag
 Limits:4096 payload files,256MiB per file,1GiB payload,2MiB manifest, depth8/path240
 portable namespace, default4GiB retained catalog bytes and256 top entries (explicit
 API may lower limits; fixed maxima bound overrides). Retained stages count toward
-capacity; all regular link entries count conservatively. Full catalog blocks new
+capacity; all regular link entries count conservatively. Raw manifest size is checked
+before copying or hashing. Root-entry budget reserves both the first lockfile and
+each new stage/final slot before creation; exact reuse needs no new slot. Full catalog blocks new
 imports without invalidating existing verified releases. Hashing/revalidation passes
 cause bounded repeated I/O; no whole distribution is buffered in memory. Quiet
 launcher heap256MiB/two active processors. No guarantee against unrelated disk use.

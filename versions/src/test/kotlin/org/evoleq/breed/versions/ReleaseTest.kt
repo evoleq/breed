@@ -264,6 +264,34 @@ private fun lockAliasesAndEntryModeDriftFailClosed() {
     }
 }
 
+private fun oversizedManifestIsRejectedBeforeCopyHashOrFilesystem()=Fixture().use { f->
+    val bytes=ByteArray(MANIFEST_LIMIT+1)
+    fails(ReleaseCode.BUDGET){f.service().install(f.root.resolve("never-opened"),bytes,"a".repeat(64),f.configuration)}
+    check(!Files.exists(f.catalog.resolve(".install.lock")) && f.stages().isEmpty())
+}
+private fun retainedEntryQuotaReservesLockAndStagingBeforeMutation() {
+    Fixture().use { f->
+        val manifest=f.manifest();val full=f.configuration.copy(limits=ReleaseLimits(rootEntries=1))
+        fails(ReleaseCode.BUDGET){f.service().install(f.source,manifest.encode(),manifest.id,full)}
+        check(Files.list(f.catalog).use{it.count()}==1L && !Files.exists(f.catalog.resolve(".install.lock")))
+    }
+    Fixture().use { f->
+        val manifest=f.manifest();val full=f.configuration.copy(limits=ReleaseLimits(rootEntries=2))
+        fails(ReleaseCode.BUDGET){f.service().install(f.source,manifest.encode(),manifest.id,full)}
+        check(Files.list(f.catalog).use{it.count()}==2L && f.stages().isEmpty())
+    }
+    Fixture().use { f->
+        val manifest=f.manifest();val oneSlot=f.configuration.copy(limits=ReleaseLimits(rootEntries=3))
+        check(f.service().install(f.source,manifest.encode(),manifest.id,oneSlot).state==InstallState.INSTALLED)
+        check(Files.list(f.catalog).use{it.count()}==3L)
+        check(f.service().install(f.source,manifest.encode(),manifest.id,oneSlot).state==InstallState.ALREADY_INSTALLED)
+        Files.writeString(f.source.resolve("lib/core-0.1.0.jar"),"Invented B while catalog full")
+        val next=f.manifest()
+        fails(ReleaseCode.BUDGET){f.service().install(f.source,next.encode(),next.id,oneSlot)}
+        check(Files.list(f.catalog).use{it.count()}==3L && !Files.exists(f.final(next.id)))
+    }
+}
+
 fun main() {
     check(System.getProperty("os.name").lowercase().startsWith("linux")){"Native Linux component profile required; Windows is explicitly unsupported"}
     val checks=listOf(::fullManifestRoundTripAndDeterministicIdentity,::identityBindsEveryPayloadAndMetadataField,
@@ -277,7 +305,8 @@ fun main() {
         ::resourceLimitsRejectOversizeAndRetainedBudget,::catalogLockIsNonblockingAndDoesNotDropAnotherHolder,
         ::sourceAndCatalogOverlapAndUnsupportedTargetAreInert,::verificationChecksManifestReadyAndUnexpectedFiles,
         ::inProcessCommandsOnlyWriteExplicitPrivateReportsAndCatalog,::interruptionIsFixedAndPreservesNoReady,
-        ::lockAliasesAndEntryModeDriftFailClosed)
+        ::lockAliasesAndEntryModeDriftFailClosed,::oversizedManifestIsRejectedBeforeCopyHashOrFilesystem,
+        ::retainedEntryQuotaReservesLockAndStagingBeforeMutation)
     checks.forEach{it();println("PASS ${it.name}")}
     println("PASS versions: ${checks.size} focused synthetic Linux component scenarios; no release/app/provider/E2E or real data")
 }

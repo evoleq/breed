@@ -40,6 +40,7 @@ class ReleaseService internal constructor(private val syntheticCatalog: Boolean,
 
     /** Expected digest must have been approved independently, NOT read from an adjacent untrusted sidecar. */
     fun install(source: Path,manifestBytes: ByteArray,approvedDigest: String,catalog: ReleaseCatalog): InstallReceipt = guarded {
+        demand(manifestBytes.size<=MANIFEST_LIMIT,ReleaseCode.BUDGET)
         val bytes=manifestBytes.copyOf()
         demand(isHash(approvedDigest) && digest(bytes)==approvedDigest,ReleaseCode.INTEGRITY)
         val manifest=ReleaseManifest.parse(bytes)
@@ -162,10 +163,16 @@ class ReleaseService internal constructor(private val syntheticCatalog: Boolean,
                     val a=LocalReleaseFiles.attrs(d,entry.fileName)
                     demand(!a.isSymbolicLink && !a.isOther,ReleaseCode.UNSAFE_PATH)
                     if(a.isDirectory)d.newDirectoryStream(entry.fileName,LinkOption.NOFOLLOW_LINKS).use{sizes(it,depth+1)}
-                    else { demand(a.isRegularFile,ReleaseCode.UNSAFE_PATH);total+=a.size();demand(total<=catalog.limits.storedBytes,ReleaseCode.BUDGET) }
+                    else {
+                        demand(a.isRegularFile,ReleaseCode.UNSAFE_PATH)
+                        demand(a.size() in 0..catalog.limits.storedBytes-total,ReleaseCode.BUDGET)
+                        total+=a.size()
+                    }
                 }
             }
             sizes(dir,0)
+            // Stage and final release occupy one additional top-level entry, including failed attempts.
+            demand(topEntries<catalog.limits.rootEntries,ReleaseCode.BUDGET)
         }
         demand(additional<=catalog.limits.storedBytes-total,ReleaseCode.BUDGET)
     }
@@ -175,6 +182,12 @@ class ReleaseService internal constructor(private val syntheticCatalog: Boolean,
         try {
             return LocalReleaseFiles.directory(catalog.root) { dir ->
                 val name=catalog.root.fileSystem.getPath(".install.lock")
+                if(!LocalReleaseFiles.exists(catalog.root.resolve(name))) {
+                    LocalReleaseFiles.directory(catalog.root) { contents ->
+                        var entries=0
+                        for(ignored in contents) demand(++entries<catalog.limits.rootEntries,ReleaseCode.BUDGET)
+                    }
+                }
                 val channel=try{LocalReleaseFiles.createFile(dir,name)}catch(_:FileAlreadyExistsException){
                     demand(LocalReleaseFiles.permissions(catalog.root.resolve(name))==PosixFilePermissions.fromString("rw-------"),ReleaseCode.UNSAFE_PATH)
                     LocalReleaseFiles.regularMetadata(catalog.root.resolve(name))
