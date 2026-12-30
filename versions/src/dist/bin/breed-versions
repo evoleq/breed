@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+exec >/dev/null 2>&1
+set -eu
+unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+exec java -Xmx256m -XX:ActiveProcessorCount=2 -cp "$root/lib/*" org.evoleq.breed.versions.MainKt "$@"
