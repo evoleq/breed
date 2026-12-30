@@ -66,12 +66,10 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
     private fun reservations(): List<QueuedCapture> = store.files("captures").filter { it.toString().endsWith(".reserved") }.map { store.decode(it, true) }
     private fun perSlot(): Long = (if (floor == 1) config.limits.maxSnapshotBytes else imageLimit) * 2 + 2_097_152
     /** Reserve unused four-slot Owner recovery budget at registration, independent of normal work. */
-    private fun budget(extraRegistration: Boolean = false, extra: Int = 0, reg: UUID? = null, owner: Boolean = false) {
+    private fun budget(extraRegistration: Boolean = false, extra: Int = 0, reg: UUID? = null, owner: Boolean = false, mission: UUID? = null) {
         val records = reservations()
-        val inheritedPath = store.root.resolve("enrollments/transition-budget")
-        val inherited = if (floor == 2) ManagedFiles.decode(ManagedFiles.read(inheritedPath), "breed-transition-capture-budget-1") { i ->
-            Triple(i.readLong(), i.readLong(), i.readLong())
-        } else Triple(0L, 0L, 0L)
+        val inherited = if (floor == 2) validatedTransitionCaptureBudget(store,
+            requireNotNull(control.binding(requireNotNull(mission)))) else Triple(0L, 0L, 0L)
         val registrations = store.files("enrollments").count { it.toString().endsWith(".registration") } + if (extraRegistration) 1 else 0
         val ownerUsed = inherited.second.toInt() + records.count { it.baseline == null && it.origin?.kind in setOf("OWNER", "RECOVERY") }
         val unusedOwner = registrations * 4 - ownerUsed
@@ -131,7 +129,7 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
             if (ManagedFiles.exists(abandoned)) { managedRequire(ManagedFiles.read(abandoned).contentEquals("ABANDONED".toByteArray())); continue }
             var record = current.singleOrNull { it.id == id }
             if (record == null) {
-                budget(extra = 1, reg = reg.id, owner = origin.kind in setOf("OWNER", "RECOVERY"))
+                budget(extra = 1, reg = reg.id, owner = origin.kind in setOf("OWNER", "RECOVERY"), mission = p.mission)
                 val sequence = (reservations().maxOfOrNull { it.sequence } ?: 0) + 1
                 record = QueuedCapture(sequence, reg.id, id, name, before, managedHash(image), image.size.toLong(), Instant.now().toString(), revision, phase, origin.label, origin)
                 publish(store.root.resolve("captures/$sequence-${reg.id}-$id.reserved"), store.encode(record))
