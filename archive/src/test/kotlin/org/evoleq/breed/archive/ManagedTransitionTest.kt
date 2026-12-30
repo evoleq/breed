@@ -396,6 +396,31 @@ private fun changedInheritedCaptureLedgerCannotResetSourceCharges() = SwitchFixt
     check(s.journal().contentEquals(before))
 }
 
+
+private fun boundFloor2DestinationAndLimitDriftCannotBecomeANewSourcePolicy() {
+    for (change in listOf("destination", "captures", "stored-bytes")) SwitchFixture().use { s ->
+        val target = s.nextConfig(); val first = s.controller(target)
+        val p = first.propose(s.f.mission, s.f.c.id, UUID.randomUUID())
+        first.apply(p, s.grant(p))
+        val changed = when (change) {
+            "destination" -> target.copy(archive = target.archive.copy(destination = s.f.root.resolve("changed-destination-NOT-OPENED")))
+            "captures" -> target.copy(limits = target.limits.copy(maxCaptures = target.limits.maxCaptures - 1))
+            else -> target.copy(limits = target.limits.copy(maxStoredBytes = target.limits.maxStoredBytes / 2))
+        }
+        check(changed.policyHash() == target.policyHash()) // Characterize the inherited partial hash, do not rewrite it.
+        val before = s.journal()
+        refuses { ManagedMissionFactory(s.f.control, ManagedContinuousStore(changed, s.f.control, true)).open(s.f.mission, s.f.genesis,
+            ManagedAccess.OWNER_RECOVERY, null) { s.f.choice() } }
+        val next = changed.copy(stateRoot = s.f.dir("next-${UUID.randomUUID()}"), installationId = UUID.randomUUID())
+        val controller = ManagedTransitionController(s.f.control, s.root,
+            ManagedTransitionSource(s.f.control, s.f.genesis, InventedDrain(), s.namespace()), InventedCompatibility(), TransitionOwnerAuthority(null),
+            ManagedTransitionArchive(s.f.control, changed, next, true))
+        refuses { controller.propose(s.f.mission, s.f.d.id, UUID.randomUUID()) }
+        check(ManagedFiles.names(next.stateRoot, 1).isEmpty() && s.f.control.binding(s.f.mission)!!.generation == 2L)
+        check(s.journal().contentEquals(before))
+    }
+}
+
 fun main() {
     val cases = listOf(::fullDagAndTwoTransitionsKeepActualOldPayloadProducer, ::everyTransitionEdgeRecoversWithoutChangingTheJournal,
         ::captureSubedgesResumeExactlyOneSeed, ::admissionBusyDoesNotPublishFenceOrStopTheMission,
@@ -408,7 +433,7 @@ fun main() {
         ::missingCompatibilityCapabilityRefusesBeforeAnyTransitionAllocation,
         ::nestedReady2CannotSupplyItsOwnBaseOrUnboundedDecodeDepth, ::protectedNamespacesRejectRepositoryAndSpoolRootsBeforeAllocation,
         ::boundSignedPolicyCannotBeDowngradedByAnUnsignedController, ::tightCaptureSlotAndByteBudgetsRefuseBeforeFence,
-        ::exactFitCaptureHeadroomPreservesAllFourOwnerRecoveryWrites, ::changedInheritedCaptureLedgerCannotResetSourceCharges)
+        ::exactFitCaptureHeadroomPreservesAllFourOwnerRecoveryWrites, ::changedInheritedCaptureLedgerCannotResetSourceCharges, ::boundFloor2DestinationAndLimitDriftCannotBecomeANewSourcePolicy)
     cases.forEach { it(); println("PASS ${it.name}") }
     println("PASS P4: ${cases.size} invented in-process scenario groups; no actual release/probe/process/provider/E2E")
 }

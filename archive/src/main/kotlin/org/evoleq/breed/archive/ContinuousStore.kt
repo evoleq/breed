@@ -310,6 +310,7 @@ class ContinuousStore internal constructor(val config: ContinuousConfiguration, 
                 managedHash(encode(it)) == epoch.initialCapture && state(it) == CaptureState.COMMITTED }
         }
         val activation = epoch.activation ?: return false
+        requireBoundCaptureSemantics(config, control, epoch)
         return activation.archiveRoute == root.toString() && epoch.archivePolicy ==
             managedHash(("managed-capture-1:${config.policyHash()}:${control.roots.controlId}:${control.roots.missionsId}").toByteArray()) &&
             captures(historicalRegistration(record.registration)).any { seed -> seed.baseline?.transition == activation.transition &&

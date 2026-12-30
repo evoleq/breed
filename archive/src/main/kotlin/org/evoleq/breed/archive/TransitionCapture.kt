@@ -51,6 +51,7 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
     private fun history(config: ContinuousConfiguration) = ContinuousStore(config, synthetic, managedControl = control,
         managedFloor = floor(config), readOnlyHistory = true)
     override fun prepare(source: ReadyBinding, journal: ByteArray): ArchiveTransitionPlan {
+        requireBoundCaptureSemantics(sourceConfig, control, source)
         managedRequire(source.archivePolicy == policy(sourceConfig) && journal.size <= maxImage, ManagedCode.DENIED)
         managedRequire(sourceConfig.copy(stateRoot = targetConfig.stateRoot, installationId = targetConfig.installationId) == targetConfig,
             ManagedCode.UNSUPPORTED) // Only the two storage coordinates may change.
@@ -85,6 +86,7 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
         markerCapacity(template)
     }
     private fun verifyRoute(k: TransitionTemplate, plan: ArchiveTransitionPlan) {
+        requireBoundCaptureSemantics(sourceConfig, control, k.source)
         managedRequire(sourceConfig.copy(stateRoot = targetConfig.stateRoot, installationId = targetConfig.installationId) == targetConfig)
         managedRequire(k.archivePolicy == policy(targetConfig) && k.source.archivePolicy == policy(sourceConfig) && k.archiveRoute == targetConfig.stateRoot.toString())
         val fields = ManagedFiles.decode(plan.description, "breed-transition-capture-route-1", MANAGED_PROFILE_BYTES) { i -> List(11) { i.readUTF() } }
@@ -323,6 +325,7 @@ private fun requireTransitionHeadroom(config: ContinuousConfiguration, slots: Lo
 }
 
 internal fun validatedTransitionCaptureBudget(store: ContinuousStore, binding: ReadyBinding): Triple<Long, Long, Long> {
+    requireBoundCaptureSemantics(store.config, requireNotNull(store.managedControl), binding)
     managedRequire(binding.activation?.archiveRoute == store.root.toString())
     val original = store.managedControl!!.transitionInput(binding, TransitionInputKind.SOURCE_TAIL)
     val expected = ManagedFiles.decode(original, "breed-transition-source-tail-1") { i ->
@@ -333,4 +336,14 @@ internal fun validatedTransitionCaptureBudget(store: ContinuousStore, binding: R
     }
     managedRequire(actual == expected)
     return expected
+}
+
+/** Gen1 has no complete historical config seal. Gen2+ must match the full semantics P4 actually froze. */
+internal fun requireBoundCaptureSemantics(config: ContinuousConfiguration, control: ManagedControl, binding: ReadyBinding) {
+    val a = binding.activation ?: return
+    managedRequire(a.archiveRoute == config.stateRoot.toString(), ManagedCode.DENIED)
+    val route = control.transitionInput(binding, TransitionInputKind.ARCHIVE_ROUTE)
+    val fields = ManagedFiles.decode(route, "breed-transition-capture-route-1", MANAGED_PROFILE_BYTES) { i -> List(11) { i.readUTF() } }
+    managedRequire(fields[2] == config.stateRoot.toString() && fields[3] == config.installationId.toString() &&
+        fields[10] == semanticPolicy(config), ManagedCode.DENIED)
 }

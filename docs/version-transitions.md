@@ -80,7 +80,12 @@ Every REQUIRED transition uses a fresh empty private local floor2 capture root,
 with its own installation identity and root-qualified registration. Only
 stateRoot/installationId may differ from the source configuration; all semantic
 fields including destination, classification, tools, recipients and limits
-are compared and frozen in the proposal. The archive destination can remain a
+are compared and frozen in the proposal. Each floor2 open/write/history read
+and subsequent switch checks the current config against that retained complete
+semantic seal, so changed destination/limits cannot become a new source policy.
+The inherited gen1 policy hash covers only its original field set; P4 does not
+invent a retrospective complete birth-time config seal. The first P4 proposal
+freezes the full current declaration for subsequent activations. The archive destination can remain a
 local directory or an explicitly configured NAS declaration. Switching never
 opens it, encrypts or transfers data.
 

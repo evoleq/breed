@@ -177,6 +177,7 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
     /** Called under the producer exclusion BEFORE entering the journal lock; no nested writer locks. */
     fun reconcileSupplemental(lease: ManagedLease) {
         lease.validate()
+        if (floor == 2) requireBoundCaptureSemantics(config, control, lease.binding)
         val reg = store.registration(lease.plan.registration)
         val pending = store.captures(reg).filter { store.state(it) == CaptureState.PREPARED && it.name != "mission.bin" }.map { it.name }.distinct()
         for (name in pending) {
@@ -205,13 +206,17 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
         }
     }
     fun recover(lease: ManagedLease, name: String, current: String?) = store.locked {
-        lease.validate(); val reg = store.registration(lease.plan.registration)
+        lease.validate()
+        if (floor == 2) requireBoundCaptureSemantics(config, control, lease.binding)
+        val reg = store.registration(lease.plan.registration)
         managedRequire(ManagedFiles.read(context(lease.plan)).contentEquals(lease.plan.encode()))
         store.recoverLocked(reg, name, current)
     }
     fun prepare(lease: ManagedLease, name: String, before: String?, candidate: Path, origin: ManagedOrigin,
         revision: Long?, phase: String?): QueuedCapture = store.locked {
-        lease.validate(); val p = lease.plan; val reg = store.registration(p.registration)
+        lease.validate()
+        if (floor == 2) requireBoundCaptureSemantics(config, control, lease.binding)
+        val p = lease.plan; val reg = store.registration(p.registration)
         managedRequire(if (lease.access == ManagedAccess.OWNER_RECOVERY) origin.kind in setOf("OWNER", "RECOVERY") else origin.kind in setOf("DISPATCH", "SUPPLEMENTAL"))
         managedRequire(origin.mission == p.mission && origin.birth == p.birth && origin.release == lease.binding.release && origin.profile == p.profile && origin.generation == lease.binding.generation)
         managedRequire(name == "mission.bin" || name == "role-settings.log" || name.matches(Regex("rejected-replies/[A-Za-z0-9._-]{1,180}")))
@@ -229,7 +234,9 @@ class ManagedContinuousStore internal constructor(val config: ContinuousConfigur
         prepareLocked(p, reg, name, before, image, origin, revision, phase, attempts)
     }
     fun committed(lease: ManagedLease, id: UUID) = store.locked {
-        lease.validate(); val reg = store.registration(lease.plan.registration)
+        lease.validate()
+        if (floor == 2) requireBoundCaptureSemantics(config, control, lease.binding)
+        val reg = store.registration(lease.plan.registration)
         confirm(lease.plan, reg, store.captures(reg).single { it.id == id })
     }
     companion object {
