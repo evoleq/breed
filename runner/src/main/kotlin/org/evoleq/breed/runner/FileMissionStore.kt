@@ -12,18 +12,26 @@ import java.util.concurrent.ConcurrentHashMap
  * Atomic rename + fsync of the file, with a separate lock file. Not a distributed
  * lock, not a power-loss guarantee. On corruption or uncertain effect, fail closed.
  */
-class FileMissionStore(directory: Path, private val genesis: Cooperation) : MissionStore {
+class FileMissionStore @JvmOverloads constructor(directory: Path, private val genesis: Cooperation,
+    private val capture: LocalFileCapture? = null) : MissionStore {
     private val dir = Files.createDirectories(directory).toRealPath()
     private val file = dir.resolve("mission.bin")
     private val lock = dir.resolve("mission.lock")
-    init { require(genesis.revision == 0L && genesis.journal.isEmpty()) }
+    init {
+        require(genesis.revision == 0L && genesis.journal.isEmpty())
+        check(capture != null || !Files.exists(dir.resolve(".breed-capture-required"), LinkOption.NOFOLLOW_LINKS)) {
+            "This mission requires the configured local capture adapter"
+        }
+    }
 
     override fun <T> transact(change: (Snapshot) -> Update<T>): T = synchronized(localLocks) {
         FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
             channel.lock().use {
+                val beforeHash = capture?.let { localFileHash(file) }
+                capture?.recoverLocally("mission.bin", beforeHash)
                 val before = if (Files.exists(file)) read() else Snapshot(genesis)
                 val update = change(before)
-                if (!Files.exists(file) || update.snapshot != before) write(update.snapshot)
+                if (!Files.exists(file) || update.snapshot != before) write(update.snapshot, beforeHash)
                 update.result
             }
         }
@@ -57,7 +65,7 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
 
     private fun read(): Snapshot = Files.newInputStream(file).use { decodeMissionSnapshot(it, genesis) }
 
-    private fun write(snapshot: Snapshot) {
+    private fun write(snapshot: Snapshot, beforeHash: String?) {
         val temp = Files.createTempFile(dir, "mission-", ".tmp")
         try {
             FileOutputStream(temp.toFile()).use { stream ->
@@ -96,7 +104,9 @@ class FileMissionStore(directory: Path, private val genesis: Cooperation) : Miss
                 }
                 output.flush(); stream.fd.sync()
             }
+            val token = capture?.prepareLocally("mission.bin", beforeHash, temp, snapshot.state.revision, snapshot.state.phase.name)
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            if (token != null) capture?.confirmLocally(token)
         } finally { Files.deleteIfExists(temp) }
     }
 

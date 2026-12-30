@@ -31,3 +31,9 @@ val restoreTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.evoleq.breed.archive.RestoreTestKt")
 }
 tasks.check { dependsOn(deliveryTest, restoreTest) }
+val continuousTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.archive.ContinuousTestKt")
+}
+tasks.check { dependsOn(continuousTest) }

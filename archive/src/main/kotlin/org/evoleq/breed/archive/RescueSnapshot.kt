@@ -93,7 +93,10 @@ class RescueService internal constructor(
 ) {
     constructor() : this({ AgeEncryption(it) })
 
-    fun rescue(configuration: InventoryConfiguration, selection: RescueSelection): SpoolReceipt {
+    fun rescue(configuration: InventoryConfiguration, selection: RescueSelection): SpoolReceipt =
+        rescueIdentified(configuration, selection, UUID.randomUUID(), UUID.randomUUID())
+
+    internal fun rescueIdentified(configuration: InventoryConfiguration, selection: RescueSelection, captureId: UUID, packageId: UUID): SpoolReceipt {
         try {
             if (Thread.currentThread().isInterrupted) throw RescueFailure(RescueCode.INTERRUPTED)
             val settings = configuration.rescue ?: throw RescueFailure(RescueCode.INVALID_SELECTION)
@@ -111,16 +114,15 @@ class RescueService internal constructor(
             spool.validate()
             val snapshot = QuiescentSnapshot(selection, configuration)
             val captured = snapshot.capture()
-            val captureId = UUID.randomUUID()
             val time = Instant.now()
-            return spool.save(captureId, { packageId, output ->
-                encryption(settings.age).encrypt({ plain -> encryptedBundle(selection, captured, captureId, packageId,
+            return spool.save(captureId, { bundleId, output ->
+                encryption(settings.age).encrypt({ plain -> encryptedBundle(selection, captured, captureId, bundleId,
                     settings.age, time, plain) }, output, settings.limits.maxCiphertextBytes)
             }, {
                 beforeReady()
                 if (Thread.currentThread().isInterrupted) throw RescueFailure(RescueCode.INTERRUPTED)
                 snapshot.revalidate()
-            })
+            }, packageId)
         } catch (error: Exception) {
             if (error is InterruptedException) Thread.currentThread().interrupt()
             throw if (error is RescueFailure) error else RescueFailure(RescueCode.SPOOL_FAILURE)

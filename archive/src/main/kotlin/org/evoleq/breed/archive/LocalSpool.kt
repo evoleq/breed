@@ -30,10 +30,9 @@ internal class LocalSpool(private val config: RescueConfiguration, private val s
         if (marker.prefix.toString(Charsets.UTF_8).trim() != config.spoolId) throw RescueFailure(RescueCode.UNSAFE_SPOOL)
     }
 
-    fun save(captureId: UUID, encrypt: (UUID, OutputStream) -> Unit, beforeReady: () -> Unit): SpoolReceipt {
+    fun save(captureId: UUID, encrypt: (UUID, OutputStream) -> Unit, beforeReady: () -> Unit, packageId: UUID = UUID.randomUUID()): SpoolReceipt {
         validate()
         return privateLocalDirectory(config.spool) { dir ->
-            val packageId = UUID.randomUUID()
             val filename = config.spool.fileSystem.getPath("$packageId.zip.age")
             val written = createPrivateFile(dir, filename).use { channel ->
                 val digest = MessageDigest.getInstance("SHA-256")

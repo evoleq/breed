@@ -41,7 +41,7 @@ internal fun <T> secureDirectory(path: Path, action: (SecureDirectoryStream<Path
         }
     } catch (error: Exception) {
         // A composed local effect already carries a fixed, non-sensitive domain code.
-        if (error is RescueFailure || error is TransferFailure) throw error
+        if (error is RescueFailure || error is TransferFailure || error is ContinuousFailure) throw error
         throw fixedFailure(error)
     }
 }

@@ -2,6 +2,7 @@ plugins { kotlin("jvm"); application }
 kotlin { jvmToolchain(21) }
 
 dependencies { implementation(project(":codex")); implementation(project(":claude")); implementation(project(":copilot")) }
+dependencies { implementation(project(":archive-runner")) }
 application { mainClass.set("org.evoleq.breed.pilot.MainKt") }
 
 val pilotTest by tasks.registering(JavaExec::class) {
@@ -40,4 +41,10 @@ tasks.register<Zip>("authorityTestZip") {
             from(authorityTestJar, tasks.jar, configurations.runtimeClasspath)
         }
     }
+}
+// In-process helper contracts only; deliberately never invokes pilot() or a role/provider.
+val continuousPilotTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.pilot.ContinuousPilotTestKt")
 }

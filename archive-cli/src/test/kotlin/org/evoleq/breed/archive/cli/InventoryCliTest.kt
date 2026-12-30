@@ -193,13 +193,24 @@ private fun validConfigurationRuntimeFailuresAreNotInputErrors() = Fixture().use
     check(!Files.exists(f.root.resolve("missing-destination")) && !Files.exists(f.root.resolve("missing-output")))
 }
 
+private fun continuousParsingAndFailuresNeverExposeInputs() = Fixture().use { f ->
+    val id = "33333333-3333-3333-3333-333333333333"
+    val base = arrayOf("--continuous-config", f.root.resolve("invented-missing.properties").toString())
+    val invalid = listOf(arrayOf("queue-status"), arrayOf("unknown", "--registration", id),
+        arrayOf("queue-plan", "--registration", "bad", "--capture", id, "--report", f.report.toString()),
+        arrayOf("queue-archive", "--registration", id, "--capture", id, "--approval", "wrong"),
+        arrayOf("queue-deliver", "--registration", id, "--capture", id))
+    invalid.forEach { check(silentCommand(base + it, ::archiveCommand) == 20) }
+    check(!Files.exists(f.root.resolve("invented-missing.properties")))
+}
+
 fun main() {
     val checks = listOf(::writesOnlyPrivateInventoryAndKeepsDestinationInert, ::dryRunIsAnIdenticalReadOnlyOperation,
         ::rejectsWrongCommandsAndArguments, ::invalidSettingsAndMissingConfigStaySilent,
         ::rawMissionSettingsNeverAppearInReport, ::reportOverlapAndOverwriteAreRejected,
         ::insecureAndLinkedReportDirectoriesAreRejected, ::localApprovalDigestDoesNotReadSelectedDataOrStartRescue,
         ::malformedRescueNeverPrintsPathsOrData, ::deliveryAndRestoreInvocationErrorsStaySilent,
-        ::validConfigurationRuntimeFailuresAreNotInputErrors)
+        ::validConfigurationRuntimeFailuresAreNotInputErrors, ::continuousParsingAndFailuresNeverExposeInputs)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS archive-cli: ${checks.size} focused synthetic scenarios")
 }

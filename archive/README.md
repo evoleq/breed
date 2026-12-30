@@ -4,7 +4,8 @@ M1.1 locates legacy mission configurations, journals and explicitly named eviden
 Inventory remains a read-only dry-run, not a backup or a consistent snapshot.
 M1.2 adds explicitly approved rescue into encrypted local spool packages.
 M1.3 adds separate verified filesystem delivery/recovery and indexed restore.
-There is no automatic mission registration, continuous worker or runner integration yet.
+M2 adds optional new-mission registration, local capture and a separate bounded worker;
+see [Continuous setup and limits](CONTINUOUS.md). Existing missions are never adopted.
 No agent, provider, Docker, HTTP client, or NAS client is used by these modules.
 
 **Never send real mission/research data to an AI system.** This includes inventory

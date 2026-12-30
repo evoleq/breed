@@ -5,6 +5,7 @@ import org.evoleq.breed.codex.CodexEnvironment
 import org.evoleq.breed.copilot.CopilotEnvironment
 import org.evoleq.breed.core.*
 import org.evoleq.breed.runner.*
+import org.evoleq.breed.archive.runner.openArchivedMission
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -56,7 +57,10 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val reviewer = genesis.participants.getValue(Role.REVIEWER)
     val implementor = genesis.participants.getValue(Role.IMPLEMENTOR)
     val contract = checkNotNull(genesis.verificationContract)
-    val store = FileMissionStore(config.runtimeDirectory, genesis)
+    val archiveConfig = hostEnvironment["BREED_ARCHIVE_CONTINUOUS_CONFIG"]?.takeIf(String::isNotBlank)?.let(Path::of)
+    val archive = openArchivedMission(config.runtimeDirectory, genesis, config.project, archiveConfig)
+    archive.notice?.let(print)
+    val store = archive.store
     val authority = config.authority(store, contract)
     val workspaces by lazy {
         GitWorkspaces(config.path("repository"), WorkspaceLayout(config.path("workspaceRoot")))
@@ -76,18 +80,19 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
     val reason = if (exception == null) config.optional("changeReason") else "one turn above the limit: ${request[3]}"
     // Called inside a claimed turn, so a request that lost the race leaves no record.
     fun record(role: String, revision: Long) = try {
-        recordChoice(config.runtimeDirectory, role, revision, agents.getValue(role), reason, clock.instant())
+        recordChoice(config.runtimeDirectory, role, revision, agents.getValue(role), reason, clock.instant(), archive.capture)
     } catch (e: IOException) {
+        if (archive.capture != null) throw CaptureRecoveryRequired()
         throw ProcessFailed(detail = "No agent was started, role-settings.log failed: $e")
     }
     fun environment(agent: AgentChoice, workspace: Path, instructions: String,
                     checkAccountQuota: Boolean = true, readOnly: Boolean = false): Environment {
         val authentication = hostEnvironment.filterKeys { it in agent.provider.environmentKeys }
-        val protectedPaths = if (reviewerAgent.provider == Provider.COPILOT ||
+        val protectedPaths = (if (reviewerAgent.provider == Provider.COPILOT ||
             implementorAgent.provider == Provider.COPILOT) {
             listOf(config.runtimeDirectory) + Provider.entries.mapNotNull { it.credentials(hostEnvironment) }
         } else if (executionFile == null) emptyList()
-            else listOfNotNull(config.runtimeDirectory, agent.provider.credentials(authentication))
+            else listOfNotNull(config.runtimeDirectory, agent.provider.credentials(authentication))) + archive.protectedPaths
         val executable = config.path(agent.provider.executableKey)
         val text = Files.readString(config.path(instructions))
         return when (agent.provider) {
@@ -114,7 +119,7 @@ internal fun pilot(args: List<String>, hostEnvironment: Map<String, String>, pri
                 checkAccountQuota = args[1] != "use-credits-once", readOnly = args[1] == "run-read-only")
         }.report(task)
     }))
-    val runner = Runner(store, herd, clock, RejectedReplyFiles(config.runtimeDirectory))
+    val runner = Runner(store, herd, clock, RejectedReplyFiles(config.runtimeDirectory, archive.capture))
     fun render(result: Transition) {
         check(result !is Transition.Rejected) { (result as Transition.Rejected).reason }
         print(runner.output().render())

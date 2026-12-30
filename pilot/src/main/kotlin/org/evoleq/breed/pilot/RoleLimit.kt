@@ -8,6 +8,7 @@ import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.Instant
+import org.evoleq.breed.runner.*
 
 /** The strongest permitted choice per provider. Providers are never compared with each other. */
 internal class RoleLimit(private val ceilings: Map<Provider, Ceiling>) {
@@ -68,21 +69,41 @@ internal fun PilotConfiguration.limit(role: String): RoleLimit? {
 }
 
 /** Appends a changed choice to the private runtime directory: time, role, revision, old, new and reason. */
-internal fun recordChoice(directory: Path, role: String, revision: Long, choice: AgentChoice, reason: String?, now: Instant) {
+internal fun recordChoice(directory: Path, role: String, revision: Long, choice: AgentChoice, reason: String?, now: Instant,
+    capture: LocalFileCapture? = null) {
+    if (capture == null) recordChoiceFile(directory, role, revision, choice, reason, now, null)
+    else withSupplementalCaptureWriter { recordChoiceFile(directory, role, revision, choice, reason, now, capture) }
+}
+
+private fun recordChoiceFile(directory: Path, role: String, revision: Long, choice: AgentChoice, reason: String?, now: Instant,
+    capture: LocalFileCapture?) {
     Files.createDirectories(directory)
     FileChannel.open(directory.resolve("role-settings.log"), CREATE, READ, WRITE).use { file ->
         file.lock().use {
+            if (capture != null && file.size() > 16_777_216) throw CapturePreparationFailed()
             val content = ByteBuffer.allocate(Math.toIntExact(file.size()))
             while (content.hasRemaining() && file.read(content) >= 0) Unit
+            val before = if (capture != null) localBytesHash(content.array()) else null
+            if (capture != null) capture.recoverLocally("role-settings.log", before)
             val known = content.flip().let { Charsets.UTF_8.decode(it) }.lines().map { it.split('\t') }.filter { it.size == 6 }
             val previous = known.lastOrNull { it[1] == role }?.get(4) ?: "-"
             val next = field("$choice")
             if (next == previous) return
             val record = listOf(now.toString(), role, "$revision", previous, next, field(reason ?: "-"))
             val added = ByteBuffer.wrap(record.joinToString("\t", postfix = "\n").toByteArray())
-            file.position(file.size())
-            while (added.hasRemaining()) file.write(added)
-            file.force(true)
+            val candidate = if (capture != null) Files.createTempFile(directory, "capture-role-", ".tmp") else null
+            try {
+                val token = if (capture != null && candidate != null) {
+                    java.io.FileOutputStream(candidate.toFile()).use { out ->
+                        out.write(content.array()); out.write(added.array()); out.fd.sync()
+                    }
+                    capture.prepareLocally("role-settings.log", before, candidate, revision, "SUPPLEMENTAL")
+                } else null
+                file.position(file.size())
+                while (added.hasRemaining()) file.write(added)
+                file.force(true)
+                if (token != null) capture?.confirmLocally(token)
+            } finally { if (candidate != null) Files.deleteIfExists(candidate) }
         }
     }
 }

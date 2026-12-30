@@ -15,7 +15,7 @@ fun main(args: Array<String>) {
     exitProcess(archiveCommand(args))
 }
 
-fun archiveCommand(args: Array<String>): Int = if (args.firstOrNull() == "--restore-config") restoreCommand(args) else when (args.getOrNull(2)) {
+fun archiveCommand(args: Array<String>): Int = if (args.firstOrNull() == "--continuous-config") continuousCommand(args) else if (args.firstOrNull() == "--restore-config") restoreCommand(args) else when (args.getOrNull(2)) {
     "rescue" -> rescueCommand(args)
     "approval-digest" -> approvalCommand(args)
     "deliver", "recover", "delivery-status" -> deliveryCommand(args)
