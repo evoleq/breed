@@ -320,6 +320,10 @@ the ciphertext. `.zip.age` alone never denotes a completed rescue. Failed/partia
 and pending receipts are retained; there is no automatic deletion, overwrite or retry
 that treats an uncertain package as complete. A new approved invocation creates a new
 package and preserves prior captures. Delivery/recovery/restore are M1.3, not this CLI.
+An error or process termination after hardlink publication can leave a valid ready
+receipt even when no successful return was observed. A nonzero/absent result does not
+prove that nothing was published. Later recovery must validate the durable receipt and
+ciphertext, never overwrite it or assume it is incomplete from the exit status alone.
 
 Ready files do not contain source paths, project/mission, manifests, approval text,
 recipients or plaintext file hashes. These remain inside encryption. As with the local

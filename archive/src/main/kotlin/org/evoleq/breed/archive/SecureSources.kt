@@ -62,8 +62,7 @@ internal data class ReadFile(val observation: FileObservation, val prefix: ByteA
 /** Bounded hashing; prefix is retained only for properties/header parsing, never for a raw report. */
 internal fun readRegular(
     path: Path, maxBytes: Long, retain: Int,
-    charge: (Int) -> Unit = {}, beforeOpen: (Path) -> Unit = {},
-    consume: (ByteArray, Int) -> Unit = { _, _ -> }
+    charge: (Int) -> Unit = {}, beforeOpen: (Path) -> Unit = {}
 ): ReadFile = secureDirectory(path.parent) { dir ->
     val name = path.fileName
     val before = regularAttributes(dir, name)
@@ -85,7 +84,6 @@ internal fun readRegular(
             if (count > maxBytes) throw InventoryFailure(GapCode.BYTE_LIMIT)
             val bytes = buffer.array()
             digest.update(bytes, 0, n)
-            consume(bytes, n)
             prefix.write(bytes, 0, minOf(n, retain - prefix.size()))
         }
         if (channel.size() != count) throw InventoryFailure(GapCode.CHANGED)
