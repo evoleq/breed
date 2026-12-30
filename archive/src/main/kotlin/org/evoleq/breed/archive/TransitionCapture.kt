@@ -64,7 +64,7 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
         val old = history(sourceConfig)
         val reg = old.historicalRegistration(source.plan.registration)
         old.validateEnrollment(reg)
-        val tail = old.lockedReadOnly { sourceTail(old, reg, journal) }
+        val tail = old.lockedReadOnly { sourceTail(old, reg, journal, source) }
         val targetReg = ArchiveRegistration(reg.id, reg.runtime, reg.project, reg.mission, targetConfig.policyHash())
         val route = ManagedFiles.encode("breed-transition-capture-route-1", MANAGED_PROFILE_BYTES) { o ->
             listOf(sourceConfig.stateRoot.toString(), sourceConfig.installationId.toString(), targetConfig.stateRoot.toString(),
@@ -80,7 +80,7 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
         val old = history(sourceConfig)
         val reg = old.historicalRegistration(template.source.plan.registration)
         old.validateEnrollment(reg)
-        managedRequire(old.lockedReadOnly { sourceTail(old, reg, journal) }.contentEquals(plan.sourceTail), ManagedCode.STALE)
+        managedRequire(old.lockedReadOnly { sourceTail(old, reg, journal, template.source) }.contentEquals(plan.sourceTail), ManagedCode.STALE)
         managedRequire(ManagedFiles.read(reg.runtime.resolve(".breed-capture-required"), 4096).contentEquals(plan.sourceMarker))
         markerCapacity(template)
     }
@@ -100,7 +100,7 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
         val names = ManagedFiles.names(scratch, 129)
         managedRequire(names.size + 64 <= 128 && names.sumOf { ManagedFiles.size(scratch.resolve(it)) } + 1_048_576 <= 160L * 1024 * 1024, ManagedCode.CAPACITY)
     }
-    private fun sourceTail(store: ContinuousStore, reg: ArchiveRegistration, journal: ByteArray): ByteArray {
+    private fun sourceTail(store: ContinuousStore, reg: ArchiveRegistration, journal: ByteArray, binding: ReadyBinding): ByteArray {
         val records = store.files("captures").filter { it.fileName.toString().contains("-${reg.id}-") && it.toString().endsWith(".reserved") }.map { store.decode(it, true) }.sortedBy { it.sequence }
         managedRequire(records.size <= sourceConfig.limits.maxCapturesPerMission)
         for (c in records) {
@@ -113,19 +113,12 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
         val last = records.lastOrNull { it.name == "mission.bin" && ManagedFiles.exists(store.recordPath(it)) }
             ?: throw ManagedFailure(ManagedCode.RECOVERY_REQUIRED)
         managedRequire((if (store.state(last) == CaptureState.NOT_COMMITTED) last.before else last.after) == managedHash(journal))
-        val inherited = store.root.resolve("enrollments/transition-budget")
-        val old = if (ManagedFiles.exists(inherited)) ManagedFiles.decode(ManagedFiles.read(inherited), "breed-transition-capture-budget-1") { i -> Triple(i.readLong(), i.readLong(), i.readLong()) } else Triple(0L, 0L, 0L)
+        val old = if (store.managedFloor == 2) validatedTransitionCaptureBudget(store, binding) else Triple(0L, 0L, 0L)
         val slots = old.first + records.size
         val owner = old.second + records.count { it.baseline == null && it.origin?.kind in setOf("OWNER", "RECOVERY") }
         val sourceSlot = (if (store.managedFloor == 1) sourceConfig.limits.maxSnapshotBytes else minOf(sourceConfig.limits.maxSnapshotBytes, MANAGED_JOURNAL_BYTES.toLong())) * 2 + 2_097_152
         val bytes = old.third + records.size * sourceSlot
-        // Reserve all eight approved pre-Prepared attempts and preserve inherited unused Owner slots.
-        val targetSlot = maxImage * 2L + 2_097_152
-        val reservedSlots = slots + 8 + 4 - owner
-        val reservedBytes = bytes + (8 + 4 - owner) * targetSlot + 1_048_576 // enrollment/marker metadata reserve
-        managedRequire(owner in 0..4 && reservedSlots <= targetConfig.limits.maxCaptures &&
-            reservedSlots <= targetConfig.limits.maxCapturesPerMission && targetConfig.limits.maxRegistrations >= 1 &&
-            reservedBytes <= minOf(targetConfig.limits.maxStoredBytes, 512L * 1024 * 1024), ManagedCode.CAPACITY)
+        requireTransitionHeadroom(targetConfig, slots, owner, bytes)
         return ManagedFiles.encode("breed-transition-source-tail-1") { o ->
             o.writeLong(slots); o.writeLong(owner); o.writeLong(bytes)
             o.writeUTF(managedHash(ManagedFiles.encode("breed-transition-tail-records-1", MANAGED_JOURNAL_BYTES) { x ->
@@ -176,7 +169,8 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
             checkpoint("MARKER")
             store.publish("enrollments", "$key.enrolled", plan.targetMarker); store.validateEnrollment(reg)
             checkpoint("ENROLLED")
-            val seed = seed(store, reg, k, journal)
+            requireTransitionHeadroom(targetConfig, budgets.first, budgets.second, budgets.third)
+            val seed = seed(store, reg, k, journal, budgets)
             val proof = ManagedFiles.encode("breed-transition-seed-witness-1") { o ->
                 o.writeUTF(k.hash); o.writeUTF(targetConfig.installationId.toString()); o.writeUTF(k.archivePolicy); o.writeUTF(managedHash(store.encode(seed)))
                 o.writeLong(seed.sequence); o.writeUTF(seed.id.toString()); o.writeUTF(seed.preparedAt)
@@ -185,7 +179,7 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
             proof
         }
     }
-    private fun seed(store: ContinuousStore, reg: ArchiveRegistration, k: TransitionTemplate, journal: ByteArray): QueuedCapture {
+    private fun seed(store: ContinuousStore, reg: ArchiveRegistration, k: TransitionTemplate, journal: ByteArray, budget: Triple<Long, Long, Long>): QueuedCapture {
         val records = store.files("captures").filter { it.toString().endsWith(".reserved") }.map { store.decode(it, true) }
         managedRequire(records.size <= 8 && records.all { it.id in k.captureAttempts && it.registration == reg.id && it.baseline == CaptureBaseline.from(k) })
         val prepared = records.filter { ManagedFiles.exists(store.recordPath(it)) }
@@ -196,6 +190,12 @@ class ManagedTransitionArchive internal constructor(private val control: Managed
             if (ManagedFiles.exists(abandoned)) continue
             var c = records.singleOrNull { it.id == id }
             if (c == null) {
+                val inherited = ManagedFiles.decode(ManagedFiles.read(store.root.resolve("enrollments/transition-budget")), "breed-transition-capture-budget-1") { i ->
+                    Triple(i.readLong(), i.readLong(), i.readLong())
+                }
+                managedRequire(inherited == budget)
+                requireTransitionHeadroom(targetConfig, budget.first, budget.second, budget.third)
+                managedRequire(store.files("captures").count { it.toString().endsWith(".reserved") } < 8, ManagedCode.CAPACITY)
                 store.capacity(journal.size * 2L + 131_072)
                 val seq = (store.files("captures").filter { it.toString().endsWith(".reserved") }.map { store.decode(it, true) }.maxOfOrNull { it.sequence } ?: 0) + 1
                 c = QueuedCapture(seq, reg.id, id, "mission.bin", null, k.journal, journal.size.toLong(), Instant.now().toString(), k.revision,
@@ -272,6 +272,7 @@ private fun ManagedFiles.compareCaptureMarker(path: Path, expected: ByteArray, r
 internal fun ManagedContinuousStore.validateTransitionReady(binding: ReadyBinding) {
     val a = requireNotNull(binding.activation)
     managedRequire(a.archiveRoute == config.stateRoot.toString())
+    validatedTransitionCaptureBudget(store, binding)
     val reg = store.historicalRegistration(binding.plan.registration)
     val seed = store.captures(reg).single { it.baseline?.transition == a.transition }
     managedRequire(seed.baseline?.targetRelease == binding.release && seed.baseline.targetGeneration == binding.generation &&
@@ -310,3 +311,26 @@ fun managedCaptureLineagePaths(control: ManagedControl, binding: ReadyBinding): 
             listOf(Path.of(fields[0]), Path.of(fields[2])).onEach { managedRequire(it.isAbsolute && it == it.normalize()) }
         }
     }.distinct()
+
+/** Same closed ledger before Fence and before every seed reservation; no emergency-credit reset. */
+private fun requireTransitionHeadroom(config: ContinuousConfiguration, slots: Long, owner: Long, bytes: Long) {
+    val targetSlot = minOf(config.limits.maxSnapshotBytes, MANAGED_JOURNAL_BYTES.toLong()) * 2 + 2_097_152
+    val reservedSlots = slots + 8 + 4 - owner
+    val reservedBytes = bytes + (8 + 4 - owner) * targetSlot + 1_048_576
+    managedRequire(slots >= 0 && bytes >= 0 && owner in 0..4 && reservedSlots <= config.limits.maxCaptures &&
+        reservedSlots <= config.limits.maxCapturesPerMission && config.limits.maxRegistrations >= 1 &&
+        reservedBytes <= minOf(config.limits.maxStoredBytes, 512L * 1024 * 1024), ManagedCode.CAPACITY)
+}
+
+internal fun validatedTransitionCaptureBudget(store: ContinuousStore, binding: ReadyBinding): Triple<Long, Long, Long> {
+    managedRequire(binding.activation?.archiveRoute == store.root.toString())
+    val original = store.managedControl!!.transitionInput(binding, TransitionInputKind.SOURCE_TAIL)
+    val expected = ManagedFiles.decode(original, "breed-transition-source-tail-1") { i ->
+        Triple(i.readLong(), i.readLong(), i.readLong()).also { i.readUTF() }
+    }
+    val actual = ManagedFiles.decode(ManagedFiles.read(store.root.resolve("enrollments/transition-budget")), "breed-transition-capture-budget-1") { i ->
+        Triple(i.readLong(), i.readLong(), i.readLong())
+    }
+    managedRequire(actual == expected)
+    return expected
+}

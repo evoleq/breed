@@ -350,13 +350,50 @@ private fun boundSignedPolicyCannotBeDowngradedByAnUnsignedController() = Switch
     check(actual.apply(p, TransitionOwnerAuthority.grant(bytes, sig)) == TransitionResult.APPLIED)
 }
 private fun tightCaptureSlotAndByteBudgetsRefuseBeforeFence() {
-    val settings = listOf(ContinuousLimits(maxCaptures = 7), ContinuousLimits(maxStoredBytes = 28L * 1024 * 1024, maxSnapshotBytes = 1_048_576))
+    val settings = listOf(ContinuousLimits(maxCaptures = 7), ContinuousLimits(maxCaptures = 14), ContinuousLimits(maxStoredBytes = 28L * 1024 * 1024, maxSnapshotBytes = 1_048_576))
     for (limits in settings) SwitchFixture(captures = limits).use { s ->
         val target = s.nextConfig(); val before = s.journal()
         refuses { s.controller(target).propose(s.f.mission, s.f.c.id, UUID.randomUUID()) }
         check(s.f.control.binding(s.f.mission)!!.generation == 1L && s.journal().contentEquals(before))
         check(ManagedFiles.names(target.stateRoot, 1).isEmpty() && ManagedFiles.names(s.root.path.resolve("missions"), 1).isEmpty())
     }
+}
+
+
+private fun exactFitCaptureHeadroomPreservesAllFourOwnerRecoveryWrites() = SwitchFixture(captures =
+    ContinuousLimits(maxCaptures = 15, maxCapturesPerMission = 15, maxStoredBytes = 61L * 1024 * 1024, maxSnapshotBytes = 1_048_576)).use { s ->
+    val target = s.nextConfig(); val controller = s.controller(target)
+    val p = controller.propose(s.f.mission, s.f.c.id, UUID.randomUUID())
+    controller.apply(p, s.grant(p))
+    ManagedMissionFactory(s.f.control, ManagedContinuousStore(target, s.f.control, true)).open(s.f.mission, s.f.genesis,
+        ManagedAccess.OWNER_RECOVERY, null) { s.f.choice() }.use { session ->
+        // Invented Owner-local metadata observations exercise the checked Store resource boundary,
+        // not four Stop commands (a halted protocol correctly refuses another Stop).
+        fun observation(n: Int) = session.store.transact { snapshot ->
+            Update(snapshot.copy(usage = snapshot.usage + UsageRecord("invented-local-observation-$n", snapshot.state.revision,
+                Role.HUMAN, null, DispatchOutcome.HISTORICAL)), Unit)
+        }
+        repeat(4) { observation(it) }
+        val after = s.journal()
+        refuses { observation(5) }
+        check(s.journal().contentEquals(after))
+    }
+    val registry = ManagedContinuousStore(target, s.f.control, true).store
+    val captures = registry.captures(registry.registration(p.template.source.plan.registration))
+    check(captures.count { it.baseline == null && it.origin?.kind == "OWNER" } == 4)
+}
+
+
+private fun changedInheritedCaptureLedgerCannotResetSourceCharges() = SwitchFixture().use { s ->
+    val target = s.nextConfig(); val controller = s.controller(target)
+    val p = controller.propose(s.f.mission, s.f.c.id, UUID.randomUUID())
+    controller.apply(p, s.grant(p))
+    val budget = target.stateRoot.resolve("enrollments/transition-budget")
+    Files.write(budget, ManagedFiles.encode("breed-transition-capture-budget-1") { it.writeLong(0); it.writeLong(0); it.writeLong(0) })
+    val before = s.journal()
+    refuses { ManagedMissionFactory(s.f.control, ManagedContinuousStore(target, s.f.control, true)).open(s.f.mission, s.f.genesis,
+        ManagedAccess.OWNER_RECOVERY, null) { s.f.choice() } }
+    check(s.journal().contentEquals(before))
 }
 
 fun main() {
@@ -370,7 +407,8 @@ fun main() {
         ::unrelatedMissionKeepsOldRootAllocatorAndWriter, ::sameReleasePreparationHasNoEffectsOrNewBudget, ::ownerWriteCreditsRemainExhaustedAcrossGeneration,
         ::missingCompatibilityCapabilityRefusesBeforeAnyTransitionAllocation,
         ::nestedReady2CannotSupplyItsOwnBaseOrUnboundedDecodeDepth, ::protectedNamespacesRejectRepositoryAndSpoolRootsBeforeAllocation,
-        ::boundSignedPolicyCannotBeDowngradedByAnUnsignedController, ::tightCaptureSlotAndByteBudgetsRefuseBeforeFence)
+        ::boundSignedPolicyCannotBeDowngradedByAnUnsignedController, ::tightCaptureSlotAndByteBudgetsRefuseBeforeFence,
+        ::exactFitCaptureHeadroomPreservesAllFourOwnerRecoveryWrites, ::changedInheritedCaptureLedgerCannotResetSourceCharges)
     cases.forEach { it(); println("PASS ${it.name}") }
     println("PASS P4: ${cases.size} invented in-process scenario groups; no actual release/probe/process/provider/E2E")
 }
