@@ -3,7 +3,8 @@
 M1.1 locates legacy mission configurations, journals and explicitly named evidence.
 Inventory remains a read-only dry-run, not a backup or a consistent snapshot.
 M1.2 adds explicitly approved rescue into encrypted local spool packages.
-There is no destination delivery, restore, automatic registration or continuous worker yet.
+M1.3 adds separate verified filesystem delivery/recovery and indexed restore.
+There is no automatic mission registration, continuous worker or runner integration yet.
 No agent, provider, Docker, HTTP client, or NAS client is used by these modules.
 
 **Never send real mission/research data to an AI system.** This includes inventory
@@ -68,7 +69,7 @@ destination.path=local-archive
 All paths resolve relative to the config file, using native filesystem semantics.
 The optional `destination.path` declares any eventual local directory, Linux mount,
 or Windows UNC target. **M1.1 never opens or creates that target.** NAS is optional.
-Spool, encryption and target publication belong to M1.2/M1.3, not inventory.
+Spool/encryption and target publication belong to the separate rescue/deliver commands, not inventory.
 
 Settings are strict: unknown keys/versions, empty lists and invalid limits fail.
 Root indices start at 1. Roots are visited in descending priority; priority does
@@ -319,7 +320,7 @@ A valid receipt has the exact `breed-archive-ready-1` format ending in `END` and
 the ciphertext. `.zip.age` alone never denotes a completed rescue. Failed/partial files
 and pending receipts are retained; there is no automatic deletion, overwrite or retry
 that treats an uncertain package as complete. A new approved invocation creates a new
-package and preserves prior captures. Delivery/recovery/restore are M1.3, not this CLI.
+package and preserves prior captures. Delivery/recovery/restore use the separate M1.3 commands below.
 An error or process termination after hardlink publication can leave a valid ready
 receipt even when no successful return was observed. A nonzero/absent result does not
 prove that nothing was published. Later recovery must validate the durable receipt and
@@ -366,3 +367,189 @@ recipient rejection, output bounds, timeout and silent diagnostics. It does not 
 the archive application or restore a mission. These focused adapter tests are not a
 separate-host restore or an E2E proof. Native Windows, full CLI bootstrap and any E2E/
 real-data run remain unexecuted and require the owner's separate authorization.
+
+## M1.3: separate delivery and recovery
+
+Delivery consumes an existing **complete** local spool package by its canonical UUID.
+It does not read original missions, invoke their runner/decoder, decrypt content, mount
+shares, provision roots, upgrade installations or implement #78. A local folder is a
+first-class target; a Linux-mounted share is an optional filesystem deployment.
+No network API or default NAS path is embedded. The accepted Windows limitation remains.
+
+Provision an existing private owner-controlled archive root and marker before delivery.
+The program never creates the root, so a missing mount/marker cannot silently select a
+new local folder. Example syntax only, execute locally only with the relevant authority:
+
+```bash
+umask 077
+mkdir -m 700 /example/private/local-archive
+(set -C; printf '%s\n' '22222222-2222-2222-2222-222222222222' > /example/private/local-archive/.breed-archive-id)
+```
+
+In the existing schema=1 config, supply:
+
+```properties
+destination.path=local-archive
+destination.expectedId=22222222-2222-2222-2222-222222222222
+retry.attempts=3
+retry.backoffMillis=250
+```
+
+Rescue/spool settings are retained. The target must be separate from source roots, spool,
+configuration, tooling and recipient files. Its marker is a misconfiguration guard,
+not cryptographic server authentication. Access credentials/mounts are managed outside
+Breed by the operator/OS; never put credentials in this config or send them to AI.
+
+```bash
+/example/install/bin/breed-archive --config /example/private/archive.properties deliver --package 33333333-3333-3333-3333-333333333333
+/example/install/bin/breed-archive --config /example/private/archive.properties recover --package 33333333-3333-3333-3333-333333333333
+/example/install/bin/breed-archive --config /example/private/archive.properties delivery-status --package 33333333-3333-3333-3333-333333333333
+```
+
+`recover` uses the same artifact-reconciliation path as deliver. It is not permission
+to clear an unknown reservation or overwrite damaged data. `delivery-status` reads only
+the local durable acknowledgement: it is historical, not a fresh remote integrity probe.
+No stdout/stderr metadata is printed. Fixed statuses: 0 delivered/already delivered;
+50 offline or busy after bounded retry; 51 identity/content/foreign-reservation conflict;
+52 integrity failure; 53 unsafe/uncertain/interrupted state; 20 invocation/config failure.
+Local `.status` records contain only opaque package/target IDs and fixed state codes.
+A failure to persist local status itself cannot be represented as a successful receipt.
+
+### Publication, resume and effect ownership
+
+A strict bounded parser validates the exact M1.2 receipt encoding and verifies the local
+ciphertext. The local spool then persists a transfer intent binding target UUID, spool
+UUID, package/capture IDs, ciphertext size/hash and a fresh transfer token **before**
+any destination reservation is published. Pending records are closed/synchronized before
+create-only hardlink publication; incomplete/orphan pending files remain private.
+
+The immutable destination reservation is bound to that intent. One publisher per JVM
+plus a nonblocking file lock on the stable reservation inode prevents concurrent writers
+from changing a payload. Reservation files/locks are never deleted or replaced. The JVM
+serialization also avoids closing another descriptor of a locked inode on Unix. This
+is an archive publication lock, never an operational mission lock. Live/foreign writers
+remain busy/blocked; no expiry or automatic takeover is inferred.
+
+For an unequivocally owned partial payload, compare every existing prefix byte against
+the stable local source handle, then append only the matching remainder. Never truncate
+a mismatching prefix. Check the full source hash, synchronize the closed payload and
+reread its full size/hash. The final ciphertext is linked create-only, rechecked, then
+its ready receipt is linked create-only. Consumers accept only a complete canonical
+ready receipt plus matching ciphertext. Equal completed content is idempotent; another
+content/capture under the same package UUID is a conflict. No existing artifact is erased.
+
+A destination already committed before a crash is authoritative after revalidation even
+if the local acknowledgement was not written. Recovery reconciles local intent,
+reservation, partial/final ciphertext and ready together. Missing success output or a
+nonzero status does not establish that no publication happened. Corrupt/foreign states
+are preserved and blocked for explicit owner reconciliation. Creating a new rescue
+package with a new UUID can preserve independent evidence; it does not repair or delete
+an old conflicted package automatically.
+
+Retries apply only to offline/busy states, with at most five attempts and at most one
+second backoff per attempt (configured lower values allowed). No unbounded background
+worker is started. Sources, spool, destination and incomplete records are never deleted.
+After process exit the OS releases file locks; recovery still checks ownership/content.
+Local intents/status/acks contain no plaintext mission metadata or source paths.
+
+The supported target profile requires secure directory handles, owner-private POSIX
+permissions, same-filesystem create-only hardlinks, file locking and readable integrity
+checks. Unsupported operations fail closed; this is not a proof of arbitrary NAS/SMB/NFS
+server semantics. NAS/mount E2E, cross-process/cross-host lock semantics and native Windows
+remain unexecuted and need separate owner-approved validation. There is no distributed
+transaction or universal power-loss guarantee. Owner-controlled tool/spool/archive paths
+and ancestors remain a prerequisite; same-user malicious filesystem mutation is outside
+this trust boundary. No runtime network work occurs under a mission-store lock.
+
+## M1.3: standalone indexed restore
+
+Restore needs only the complete package, its canonical receipt, Java 21, the separately
+pinned age executable and an explicit protected **native PQ** identity. It does not
+need the original host, original source paths, an installed Breed runner, an inventory
+or the original encryption recipient file. Use a separate restore config with no search
+roots or implicit fallback:
+
+```properties
+schema=1
+archive.path=/example/private/local-archive
+archive.kind=DESTINATION
+archive.id=22222222-2222-2222-2222-222222222222
+output.path=/example/private/empty-restore
+output.layout=indexed-v1
+age.path=/example/private/tools/age
+age.version=v1.4.0
+age.sha256=REPLACE_WITH_VERIFIED_EXECUTABLE_SHA256
+identity.path=/example/private/keys/restore-identity
+identity.sha256=REPLACE_WITH_EXACT_LOCAL_IDENTITY_FILE_SHA256
+age.timeoutSeconds=60
+```
+
+For direct local spool recovery, choose `archive.kind=SPOOL` and its spool marker UUID.
+Paths are relative to the restore config unless absolute. The identity file must be
+regular, owned by the invoking user and inaccessible to group/others; it is not embedded
+in config, packages, reports, argv or logs (only its explicit local path is an age argv).
+Keys and their contents never enter AI systems. Protect identity/config/tooling parents.
+Do not choose archive/output locations overlapping each other, config, key or executable.
+
+Precreate a new empty private owner-only output directory. No overwrite, automatic
+cleanup, execution or mutation of a running mission is offered:
+
+```bash
+/example/install/bin/breed-archive --restore-config /example/private/restore.properties restore --package 33333333-3333-3333-3333-333333333333
+```
+
+`indexed-v1` is an explicit choice of a **new layout**, not reconstruction of the original
+runtime tree. Restore writes regular `selected-0000.bin`, `selected-0001.bin`, ... files,
+the preserved manifest and `restore-index.properties` mapping those names to original
+provenance/hashes. Absolute paths, UNC/device/ADS strings, case/trailing-dot aliases and
+reserved names in original provenance remain descriptive data, never filesystem names.
+No archived permission, executable bit, symlink or hardlink is materialized. Each selected
+file, including deduplicated originals, receives its own newly created regular file.
+
+Before the first output write: verify archive marker and receipt/ciphertext, validate
+explicit native identity/tool pin, fully decrypt/authenticate into bounded memory, then
+validate the supported ZIP envelope, manifest and every object hash/size. Age can produce
+partial stdout before a failing authentication: that output is never extracted or
+returned as a successful input. There is no plaintext ZIP staging file on disk.
+
+The format is the strict classic-ZIP subset emitted by M1.2: exactly manifest.properties
+and objects/lowercase-sha256 entries, no duplicates, prefixes, traversal, extra fields,
+comments, encrypted/multidisk/ZIP64 variants or trailing data. A bounded central/local
+header check rejects Unix special/symlink modes and directory flags; JDK inflation
+checks the actual CRC/deflate stream. This is intentionally not a general ZIP extractor.
+Unsupported profiles fail instead of guessing. All inflated objects and metadata must
+match the exact manifest schema; unknown/duplicate manifest keys and unexplained objects
+are rejected. Original path strings are never used as extraction paths.
+
+Limits: at most 40 MiB authenticated ZIP bytes, 129 ZIP entries, 1 MiB manifest, 16 MiB
+per object, 32 MiB sum of selected restored bytes, 128 files. Bounds are checked before
+unbounded allocation/inflation; JVM/age limits from M1.2 remain. After writing, reread
+all selected regular files and verify their hashes before a create-only restore.complete
+marker containing package ID/count/byte totals and manifest/index hashes is published.
+A failure before completion leaves protected partial files without a completion marker;
+use a new empty directory after inspecting them locally. A postpublication uncertain
+return can still leave a valid completion marker, so preserve and verify artifacts.
+
+Restore preserves declared revisions, unknown journal semantics, classification,
+provenance and gaps. Success proves selected byte recovery and validated hashes, not
+whole-mission completeness or semantic replayability. A journal's declared revision stays
+declared; no runner/decoder validates it here. Do not copy sensitive restored metadata,
+index, keys or content to AI. A separate-system representative restore and meaningful
+RPO/RTO measurements remain owner-approved E2E obligations; these component tests do not
+substitute for them or claim measured RPO/RTO.
+
+Fixed restore statuses: 0 successful indexed byte recovery; 60 decryption/key/tool error;
+61 archive/layout/integrity/output failure; 62 resource budget; 20 invalid invocation/config.
+
+### Focused M1.3 verification scope
+
+The named `:archive:deliveryTest` uses local temporary fake ciphertext fixtures, durable
+checkpoint failures, prefix resume, collisions, corruption, offline/retry and concurrent
+publisher cases. `:archive:restoreTest` uses independently constructed ZIPs and a fake
+authenticated-input adapter for format/output/partial-failure checks. Neither runs the
+complete rescue-deliver-restore pipeline or starts the archive application.
+The separate opt-in `:archive:rescueAgeTest` now also checks the actual decryption adapter
+with fresh synthetic identities, tampering, wrong hashes/keys and key permissions.
+All tests and fixtures are synthetic and local. No real-data or NAS test, CLI bootstrap,
+separate host restore, push/PR/CI or E2E is authorized by these instructions. M2 and #78
+remain outside this implementation.

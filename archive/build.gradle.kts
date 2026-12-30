@@ -20,3 +20,14 @@ val rescueAgeTest by tasks.registering(JavaExec::class) {
     doFirst { args(providers.gradleProperty("breedAgeTestDirectory").get()) }
 }
 tasks.check { dependsOn(rescueTest) }
+val deliveryTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.archive.DeliveryTestKt")
+}
+val restoreTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.archive.RestoreTestKt")
+}
+tasks.check { dependsOn(deliveryTest, restoreTest) }

@@ -5,7 +5,8 @@ import java.util.Properties
 
 /** Schema v1. The optional destination is a declaration only; inventory never opens it. */
 data class InventoryConfiguration(val request: InventoryRequest, val destination: Path?,
-    val rescue: RescueConfiguration? = null, val source: Path? = null) {
+    val rescue: RescueConfiguration? = null, val source: Path? = null,
+    val delivery: DestinationConfiguration? = null) {
     companion object {
         fun load(file: Path): InventoryConfiguration = from(readLocalSettings(file), file.toAbsolutePath().parent)
             .copy(source = file.toAbsolutePath().normalize())
@@ -15,6 +16,7 @@ data class InventoryConfiguration(val request: InventoryRequest, val destination
             val known = mutableSetOf("schema", "roots", "maxDepth", "maxEntries", "maxFileBytes",
                 "maxTotalBytes", "maxConfigBytes", "configurationNames", "evidenceNames", "destination.path")
             known += RescueConfiguration.keys
+            known += DestinationConfiguration.keys
             fun required(key: String) = requireNotNull(settings.getProperty(key)?.takeIf(String::isNotBlank))
             fun number(key: String, default: Long) = settings.getProperty(key)?.toLong() ?: default
             require(required("schema") == "1")
@@ -46,7 +48,8 @@ data class InventoryConfiguration(val request: InventoryRequest, val destination
                 InventoryLimits(depth.toInt(), entries.toInt(), number("maxFileBytes", 67_108_864),
                     number("maxTotalBytes", 268_435_456), configBytes.toInt())),
                 settings.getProperty("destination.path")?.let { require(it.isNotBlank()); base.resolve(it).normalize() },
-                RescueConfiguration.from(settings, base))
+                RescueConfiguration.from(settings, base), delivery = DestinationConfiguration.from(settings,
+                    settings.getProperty("destination.path")?.let { base.resolve(it).normalize() }))
         } catch (_: Exception) { throw InventoryFailure(GapCode.INVALID_CONFIGURATION) }
     }
 }

@@ -15,10 +15,42 @@ fun main(args: Array<String>) {
     exitProcess(archiveCommand(args))
 }
 
-fun archiveCommand(args: Array<String>): Int = when (args.getOrNull(2)) {
+fun archiveCommand(args: Array<String>): Int = if (args.firstOrNull() == "--restore-config") restoreCommand(args) else when (args.getOrNull(2)) {
     "rescue" -> rescueCommand(args)
     "approval-digest" -> approvalCommand(args)
+    "deliver", "recover", "delivery-status" -> deliveryCommand(args)
     else -> inventoryCommand(args)
+}
+
+private fun transferExit(state: DeliveryState): Int = when (state) {
+    DeliveryState.DELIVERED, DeliveryState.ALREADY_DELIVERED -> 0
+    DeliveryState.OFFLINE, DeliveryState.BUSY -> 50
+    DeliveryState.CONFLICT, DeliveryState.FOREIGN_RESERVATION -> 51
+    DeliveryState.INTEGRITY_FAILURE -> 52
+    else -> 53
+}
+
+fun deliveryCommand(args: Array<String>): Int {
+    if (args.size != 5 || args[0] != "--config" || args[2] !in setOf("deliver", "recover", "delivery-status") || args[3] != "--package") return 20
+    return try {
+        val config = InventoryConfiguration.load(Path.of(args[1]))
+        val id = java.util.UUID.fromString(args[4]).also { require(it.toString() == args[4]) }
+        val service = DeliveryService()
+        transferExit(if (args[2] == "delivery-status") service.localStatus(config, id) else service.deliver(config, id).state)
+    } catch (error: TransferFailure) {
+        when (error.code) { TransferCode.INVALID_CONFIGURATION -> 20; TransferCode.CONFLICT, TransferCode.FOREIGN_RESERVATION -> 51; TransferCode.INTEGRITY_FAILURE -> 52; else -> 53 }
+    } catch (_: Exception) { 20 }
+}
+
+fun restoreCommand(args: Array<String>): Int {
+    if (args.size != 5 || args[0] != "--restore-config" || args[2] != "restore" || args[3] != "--package") return 20
+    return try {
+        val id = java.util.UUID.fromString(args[4]).also { require(it.toString() == args[4]) }
+        RestoreService().restore(RestoreConfiguration.load(Path.of(args[1])), id)
+        0
+    } catch (error: TransferFailure) {
+        when (error.code) { TransferCode.INVALID_CONFIGURATION -> 20; TransferCode.DECRYPTION_FAILED -> 60; TransferCode.BUDGET -> 62; else -> 61 }
+    } catch (_: Exception) { 20 }
 }
 
 fun rescueCommand(args: Array<String>): Int {

@@ -146,12 +146,24 @@ private fun malformedRescueNeverPrintsPathsOrData() = Fixture().use { f ->
         ::archiveCommand) == 20)
 }
 
+private fun deliveryAndRestoreInvocationErrorsStaySilent() = Fixture().use { f ->
+    for (command in listOf("deliver", "recover", "delivery-status")) {
+        check(silentCommand(arrayOf("--config", f.config.toString(), command, "--package", "../INVENTED_PRIVATE_PATH"), ::archiveCommand) == 20)
+        check(silentCommand(arrayOf("--config", f.config.toString(), command, "--report", f.report.toString()), ::archiveCommand) == 20)
+    }
+    check(silentCommand(arrayOf("--restore-config", f.config.toString(), "restore", "--package", "../INVENTED_PRIVATE_PATH"), ::archiveCommand) == 20)
+    val config = f.root.resolve("restore.properties")
+    Files.writeString(config, "schema=1\narchive.path=missing\noutput.layout=original-tree-unsupported\n")
+    check(silentCommand(arrayOf("--restore-config", config.toString(), "restore", "--package", "11111111-1111-1111-1111-111111111111"), ::archiveCommand) == 20)
+    check(!Files.exists(f.root.resolve("missing")))
+}
+
 fun main() {
     val checks = listOf(::writesOnlyPrivateInventoryAndKeepsDestinationInert, ::dryRunIsAnIdenticalReadOnlyOperation,
         ::rejectsWrongCommandsAndArguments, ::invalidSettingsAndMissingConfigStaySilent,
         ::rawMissionSettingsNeverAppearInReport, ::reportOverlapAndOverwriteAreRejected,
         ::insecureAndLinkedReportDirectoriesAreRejected, ::localApprovalDigestDoesNotReadSelectedDataOrStartRescue,
-        ::malformedRescueNeverPrintsPathsOrData)
+        ::malformedRescueNeverPrintsPathsOrData, ::deliveryAndRestoreInvocationErrorsStaySilent)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS archive-cli: ${checks.size} focused synthetic scenarios")
 }
