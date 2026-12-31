@@ -55,3 +55,10 @@ val managedTransitionTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.evoleq.breed.archive.ManagedTransitionTestKt")
     maxHeapSize = "256m"
 }
+// P5 optional metadata/rollback contracts; all source bytes invented, fake ciphers only.
+val provenanceTest by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.evoleq.breed.archive.ProvenanceTestKt")
+    maxHeapSize = "256m"
+}

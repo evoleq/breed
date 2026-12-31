@@ -8,14 +8,14 @@ import java.nio.file.Files
 import java.util.UUID
 
 /** Explicit invented proofs: these do NOT attest actual artifact compatibility, host drain or containment. */
-private class InventedDrain : TransitionDrainAuthority {
+internal class InventedDrain : TransitionDrainAuthority {
     override fun evidence(binding: ReadyBinding, journalHash: String) =
         "invented-drained:${binding.plan.mission}:${managedHash(binding.encode())}:$journalHash".toByteArray()
     override fun verify(binding: ReadyBinding, journalHash: String, evidence: ByteArray) {
         managedRequire(evidence.contentEquals(evidence(binding, journalHash)), ManagedCode.DENIED)
     }
 }
-private class InventedCompatibility : TransitionCompatibility {
+internal class InventedCompatibility : TransitionCompatibility {
     override fun evidence(source: ReleaseManifest, target: ReleaseManifest, journal: ByteArray, inspection: TransitionInspection): CompatibilityEvidence {
         val proof = "invented:${source.id}:${target.id}:${managedHash(journal)}:${managedHash(inspection.projection)}".toByteArray()
         return CompatibilityEvidence(proof, proof, proof, inspection.projection, inspection.projection)

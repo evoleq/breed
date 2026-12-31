@@ -4,6 +4,9 @@ COPY build.gradle.kts settings.gradle.kts ./
 COPY core core
 COPY workflow workflow
 COPY runner runner
+COPY archive archive
+COPY archive-runner archive-runner
+COPY versions versions
 COPY reply reply
 COPY codex codex
 COPY claude claude

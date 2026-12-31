@@ -20,14 +20,14 @@ internal fun releaseCommand(args: Array<String>,service: ReleaseService): Int {
         fun path(index: Int)=Path.of(args[index]).toAbsolutePath().normalize()
         fun uuid(index: Int)=UUID.fromString(args[index]).also{require(it.toString()==args[index])}
         when(args.firstOrNull()) {
-            "describe", "describe-managed" -> {
+            "describe", "describe-managed", "describe-switch" -> {
                 if(args.size!=13 || args[1]!="--source" || args[3]!="--commit" || args[5]!="--label" || args[7]!="--os" || args[9]!="--arch" || args[11]!="--report")return 20
                 val source=path(2);val report=path(12)
                 demand(!source.startsWith(report) && !report.startsWith(source),ReleaseCode.UNSAFE_PATH)
                 LocalReleaseFiles.privateDirectory(report)
                 // Validate fresh output names before opening source payloads.
                 for(name in listOf("release.manifest","release.sha256"))demand(!LocalReleaseFiles.exists(report.resolve(name)),ReleaseCode.CONFLICT)
-                val manifest=service.describe(source,ReleaseMetadata(args[4],args[6],ReleaseOs.valueOf(args[8]),ReleaseArch.valueOf(args[10])), profile = if (args[0] == "describe-managed") ReleaseProfile.MANAGED_LOCAL else ReleaseProfile.LEGACY)
+                val manifest=service.describe(source,ReleaseMetadata(args[4],args[6],ReleaseOs.valueOf(args[8]),ReleaseArch.valueOf(args[10])), profile = when (args[0]) { "describe-switch" -> ReleaseProfile.MANAGED_SWITCH; "describe-managed" -> ReleaseProfile.MANAGED_LOCAL; else -> ReleaseProfile.LEGACY })
                 LocalReleaseFiles.write(report.resolve("release.manifest"),manifest.encode())
                 LocalReleaseFiles.write(report.resolve("release.sha256"),(manifest.id+"\n").toByteArray(Charsets.US_ASCII))
             }

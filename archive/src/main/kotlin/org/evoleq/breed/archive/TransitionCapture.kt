@@ -249,11 +249,15 @@ internal fun verifyCapture(store: ContinuousStore, c: QueuedCapture) {
     managedRequire(c.breedVersion == c.origin?.label)
 }
 /** Local historical reader. Does not create locks/directories or require the current live capture marker. */
-class ManagedCaptureHistory internal constructor(config: ContinuousConfiguration, control: ManagedControl, synthetic: Boolean) {
+class ManagedCaptureHistory internal constructor(config: ContinuousConfiguration, private val control: ManagedControl, synthetic: Boolean) {
     constructor(config: ContinuousConfiguration, control: ManagedControl) : this(config, control, false)
     private val marker = ManagedFiles.read(config.stateRoot.resolve(".breed-continuous-id"), 128).toString(Charsets.UTF_8)
     private val floor = if (marker == "breed-managed-capture-root-1:${config.installationId}\n") 1 else 2
     private val store = ContinuousStore(config, synthetic, managedControl = control, managedFloor = floor, readOnlyHistory = true)
+    /** Optional local projection only; it neither changes worker selections nor grants export. */
+    fun provenance(registration: UUID, capture: UUID, boundary: ManagedProvenanceBoundary,
+        originalProducerManifest: ByteArray? = null): ProvenanceRequest =
+        captureProvenanceRequest(store, control, registration, capture, boundary, originalProducerManifest)
     fun eligible(registration: UUID): List<QueuedCapture> {
         val reg = store.historicalRegistration(registration)
         return store.captures(reg).filter { store.state(it) == CaptureState.COMMITTED && store.exportEligible(it) }.onEach { verifyCapture(store, it) }

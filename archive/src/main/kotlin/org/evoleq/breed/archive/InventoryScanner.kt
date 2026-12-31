@@ -133,7 +133,8 @@ private class Scan(private val request: InventoryRequest, private val beforeOpen
             val format = if (path.fileName.toString() == "mission.bin") {
                 gap(path, GapCode.JOURNAL_NOT_VALIDATED)
                 runCatching { DataInputStream(file.prefix.inputStream()).readUTF() }
-                    .getOrNull()?.takeIf { it in (1..8).map { version -> "breed-mission-$version" } }
+                    .getOrNull()?.takeIf { it in (1..8).map { version -> "breed-mission-$version" } +
+                        listOf("breed-managed-journal-1", "breed-managed-journal-2") }
             } else null
             file.observation.copy(format = format).also { files[path] = it }
         } catch (error: Exception) {

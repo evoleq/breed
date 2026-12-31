@@ -67,6 +67,24 @@ object ManagedFiles {
         managedRequire(bytes.size <= MANAGED_OBJECT_BYTES, ManagedCode.CAPACITY)
         LocalReleaseFiles.write(path, bytes)
     }
+    /** Caller owns this private data-file namespace. Never use on a held lock inode. */
+    fun forceRecord(path: Path, max: Int = MANAGED_RECORD_BYTES) {
+        managedRequire(max in 1..MANAGED_RECORD_BYTES, ManagedCode.CAPACITY)
+        managedRequire(LocalReleaseFiles.permissions(path) == PosixFilePermissions.fromString("rw-------"), ManagedCode.UNSAFE)
+        val before = LocalReleaseFiles.regularMetadata(path)
+        managedRequire(before.size() in 1..max.toLong(), ManagedCode.CAPACITY)
+        LocalReleaseFiles.directory(path.parent) { dir ->
+            managedRequire(LocalReleaseFiles.attrs(dir, path.fileName).fileKey() == before.fileKey(), ManagedCode.STALE)
+            (dir.newByteChannel(path.fileName, setOf(StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) as FileChannel).use {
+                managedRequire(it.size() == before.size(), ManagedCode.STALE)
+                it.force(true)
+            }
+        }
+        val after = LocalReleaseFiles.regularMetadata(path)
+        managedRequire(after.fileKey() == before.fileKey() && after.size() == before.size() &&
+            after.lastModifiedTime() == before.lastModifiedTime(), ManagedCode.STALE)
+        read(path, max) // Full bounded readback, not a prefix or force receipt inferred from existence.
+    }
     /** Stable private lockfile is created once and never replaced/deleted. */
     fun lockFile(path: Path): FileChannel = LocalReleaseFiles.directory(path.parent) { dir ->
         try { LocalReleaseFiles.createFile(dir, path.fileName) } catch (_: FileAlreadyExistsException) {
