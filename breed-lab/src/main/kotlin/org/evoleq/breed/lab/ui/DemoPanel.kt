@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -153,7 +152,7 @@ internal fun <N, E> ComponentGraph(
                     // owns both consumption and camera mutation, including the slop crossing.
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val start = awaitTouchSlopOrCancellation(down.id) { change, amount ->
+                        val start = awaitComponentSlop(down) { change, amount ->
                             componentViewportAction(viewportAdmission) { change.consume(); pan += amount }()
                         }
                         if (start != null) drag(start.id) { change ->
