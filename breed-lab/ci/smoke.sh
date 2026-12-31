@@ -453,6 +453,10 @@ demo_region() {
   local inset=0
   if [[ $region == action ]]; then
     contrast=(-threshold 65%)
+  elif [[ $region == replay-menu ]]; then
+    # Native menu fills/frame edges must not become OCR glyph boxes. Preserve
+    # the light text while removing those lower-luminance surfaces.
+    contrast=(-threshold 50%)
   elif [[ $region == replay-control ]]; then
     contrast=(-threshold 65%)
     scale=3
