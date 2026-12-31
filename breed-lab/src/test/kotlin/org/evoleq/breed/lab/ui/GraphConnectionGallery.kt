@@ -4,17 +4,14 @@ import androidx.compose.ui.geometry.Offset
 import evoleq.toolkit.graph.TypedElement
 import evoleq.toolkit.types.Option
 
-internal fun captionVariant(value: String?): CaptionVariant =
-    if(value=="A") CaptionVariant.A else CaptionVariant.B
-
 /** Explicit isolated host context; ordinary mission publication keeps its original scope. */
 internal data class ConnectionGalleryFixture(
-    val scope: String,
-    val revision: PreviewRevision,
-    val layout: GraphLayout,
-    val groups: List<LayoutGroupSpec>,
+    override val scope: String,
+    override val revision: PreviewRevision,
+    override val layout: GraphLayout,
+    override val groups: List<LayoutGroupSpec>,
     val scenes: List<ConnectionResultScene>,
-)
+) : GraphEditorTemplate
 
 /** An irrigation diagram, with no mission, role, gate or service identities or facts. */
 internal fun irrigationConnectionFixture(): ConnectionGalleryFixture {

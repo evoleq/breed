@@ -14,18 +14,6 @@ import javax.swing.Timer
 import javax.swing.RootPaneContainer
 import kotlin.math.roundToInt
 
-internal enum class ConnectionShowcaseMode { UNATTENDED, GUIDED, MANUAL }
-internal fun connectionShowcaseMode(value: String?): ConnectionShowcaseMode? = when(value) {
-    null -> null
-    "unattended" -> ConnectionShowcaseMode.UNATTENDED
-    "guided" -> ConnectionShowcaseMode.GUIDED
-    "manual" -> ConnectionShowcaseMode.MANUAL
-    else -> throw IllegalArgumentException("BREED_CONNECTION_MODE must be unattended, guided or manual")
-}
-
-internal fun connectionInputEnabled(mode: ConnectionShowcaseMode?) = mode != null
-internal fun connectionDriverEnabled(mode: ConnectionShowcaseMode?) = mode == ConnectionShowcaseMode.UNATTENDED || mode == ConnectionShowcaseMode.GUIDED
-
 /** Compose measures physical pixels from the content origin; AWT dispatch uses logical units. */
 internal fun connectionWindowPoint(pixel: Offset, contentOrigin: Offset, scaleX: Float, scaleY: Float): Offset {
     require(scaleX.isFinite() && scaleY.isFinite() && scaleX > 0f && scaleY > 0f)

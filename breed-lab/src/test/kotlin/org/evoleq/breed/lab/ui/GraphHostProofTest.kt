@@ -211,7 +211,7 @@ class GraphHostProofTest {
             }
         }
         try {
-            composition.setContent { proof.observe(ready && !fitting, context, selected.takeIf { details }) }
+            composition.setContent { proof.observe(GraphEditorObservation(ready = ready && !fitting, contextNode = context, detailNode = selected.takeIf { details })) }
             ready = true
             awaitObservation(GraphHostObservation())
             fitting = false

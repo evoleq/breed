@@ -40,8 +40,8 @@ dependencies {
     implementation("org.evoleq.toolkit:toolkit-evolution:$toolkitVersion")
     testImplementation(kotlin("test"))
     implementation("org.evoleq.toolkit:toolkit-graph:$toolkitVersion")
-    testImplementation("org.evoleq.toolkit:toolkit-graph-json:$toolkitVersion")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    implementation("org.evoleq.toolkit:toolkit-graph-json:$toolkitVersion")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     intellijPlatform {
         if (localIdePath == null) intellijIdeaUltimate("2026.3.0.1") else local(localIdePath)
         bundledModule("intellij.platform.jewel.foundation")

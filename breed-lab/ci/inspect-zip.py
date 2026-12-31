@@ -18,7 +18,16 @@ with ZipFile(zip_path) as archive:
     assert all(Path(name).parent == Path("breed-lab/lib") for name in jars)
     with ZipFile(io.BytesIO(archive.read(f"breed-lab/lib/{zip_path.stem}.jar"))) as plugin:
         descriptor = ET.fromstring(plugin.read("META-INF/plugin.xml"))
-        assert "org/evoleq/breed/lab/host/BreedLabToolWindowFactory.class" in plugin.namelist()
+        classes = set(plugin.namelist())
+        for entry in (
+            "host/BreedLabToolWindowFactory", "host/LocalGraphEditorHost",
+            "ui/GraphEditorKt", "ui/LocalEditorWindowOwner",
+            "ui/JsonGraphLayoutStore", "ui/GraphEditorInterchangeKt",
+        ):
+            assert f"org/evoleq/breed/lab/{entry}.class" in classes, entry
+        for driver in ("GraphHostProof", "GraphConnectionWorkflowKt", "MissionPreviewKt"):
+            assert not any(name.startswith(f"org/evoleq/breed/lab/ui/{driver}")
+                           for name in classes), f"Test driver shipped: {driver}"
     assert f"breed-lab/lib/core-{descriptor.findtext('version')}.jar" in jars
     assert f"breed-lab/lib/runner-{descriptor.findtext('version')}.jar" in jars
 

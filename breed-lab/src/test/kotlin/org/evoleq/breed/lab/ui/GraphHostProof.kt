@@ -91,42 +91,6 @@ internal fun runGraphHostProof() {
     }
 }
 
-internal data class AssignmentTrace(val requestId: String? = null, val intents: Int = 0,
-    val writes: Int = 0, val receiptId: String? = null, val saved: Boolean = false)
-
-internal data class GraphHostObservation(
-    val ready: Boolean = false,
-    val contextNode: String? = null,
-    val detailNode: String? = null,
-    val graphHasFocus: Boolean = false,
-    val bounds: Map<String, Rect> = emptyMap(),
-    val expectedOwnerBounds: Rect? = null,
-    val contextGroup: String? = null,
-    val expectedTargets: Map<String, Rect> = emptyMap(),
-    val acceptedLayout: GraphLayout? = null,
-    val groupCounts: Map<String, Int> = emptyMap(),
-    val assignmentTrace: AssignmentTrace = AssignmentTrace(),
-    val density: Float = 1f,
-    val confirmation: GraphPositionAction.Assign? = null,
-    val assignmentProblem: AssignmentProblem? = null,
-    val confirmationText: String? = null,
-    val creationName: String? = null,
-    val creationIntent: String? = null,
-    val feedbackText: String = "",
-    val connections: ConnectionSession = ConnectionSession(),
-    val connectionReloads: Int = 0,
-    val connectionReloadProblem: String? = null,
-    val layoutWriteAttempts: Int = 0,
-    val graphClicks: Int = 0,
-    val contextOpen: Boolean = false,
-    val titleToken: TitleToken? = null,
-    val nodeTitles: Map<String, String> = emptyMap(),
-    val titleBuffer: String? = null,
-    val titleError: String? = null,
-    val groupTitles: Map<String, String> = emptyMap(),
-    val pendingGroupTitle: PendingGroupTitle? = null,
-)
-
 /** A click requires live window measurements agreeing with the committed world-to-viewport transform. */
 internal fun currentMeasuredOwnerBounds(observation: GraphHostObservation): Rect? {
     if (!observation.ready) return null
@@ -139,20 +103,20 @@ internal fun currentMeasuredOwnerBounds(observation: GraphHostObservation): Rect
 }
 
 /** Read-only rendering observations; this object cannot dispatch graph actions or write layout. */
-internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: String,
+internal class GraphHostProof(override val layoutPath: Path, private val fixtureBytes: String,
     val scenario: AssignmentScenario? = null, val manual: Boolean = false,
-    val pacingMs: Long = 0, val reload: Boolean = false, val widthDp: Int = 1320,
-    val connectionMode: ConnectionShowcaseMode? = null,
-    val connectionFixture: ConnectionGalleryFixture? = null) {
-    val connectionScope get() = connectionFixture?.scope ?: "ui004-synthetic-process-v1"
-    var connectionScene: GraphHitScene? = null
-    var connectionGuidance by mutableStateOf("")
+    val pacingMs: Long = 0, val reload: Boolean = false, override val widthDp: Int = 1320,
+    override val connectionMode: ConnectionShowcaseMode? = null,
+    override val connectionFixture: ConnectionGalleryFixture? = null) : GraphEditorProbe {
+    override val connectionScope get() = connectionFixture?.scope ?: "ui004-synthetic-process-v1"
+    override var connectionScene: GraphHitScene? = null
+    override var connectionGuidance by mutableStateOf("")
     var connectionCue by mutableStateOf(ConnectionCue.OUTLINE)
-    var connectionCursor by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
+    override var connectionCursor by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
     private val measuredBounds = mutableStateMapOf<String, Rect>()
     private val coordinates = mutableMapOf<String, LayoutCoordinates>()
-    var graphHasFocus by mutableStateOf(false)
-    var observation = GraphHostObservation()
+    override var graphHasFocus by mutableStateOf(false)
+    override var observation = GraphHostObservation()
         private set
     private val bounds get() = observation.bounds
     private val contextNode get() = observation.contextNode
@@ -163,7 +127,7 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     private var currentWriteAttempts = 0
 
     /** Synchronous gesture boundary: includes release/cancel and close before another frame. */
-    fun recordConnectionState(session: ConnectionSession, writeAttempts: Int) {
+    override fun recordConnectionState(session: ConnectionSession, writeAttempts: Int) {
         currentWriteAttempts = writeAttempts
         verifyConnectionWrites()
         connectionWriteBaseline = if (session.gesture == null) null else connectionWriteBaseline ?: writeAttempts
@@ -176,19 +140,8 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     }
 
     @Composable
-    fun observe(ready: Boolean, contextNode: String?, detailNode: String?, expectedOwnerBounds: Rect? = null,
-        contextGroup: String? = null, expectedTargets: Map<String, Rect> = emptyMap(),
-        acceptedLayout: GraphLayout? = null, groupCounts: Map<String, Int> = emptyMap(), assignmentTrace: AssignmentTrace = AssignmentTrace(), density: Float = 1f,
-        confirmation: GraphPositionAction.Assign? = null, assignmentProblem: AssignmentProblem? = null, confirmationText: String? = null, creationName: String? = null, creationIntent: String? = null, feedbackText: String = "",
-        connections: ConnectionSession = ConnectionSession(), connectionReloads: Int = 0,
-        connectionReloadProblem: String? = null, layoutWriteAttempts: Int = 0,
-        graphClicks: Int = 0, contextOpen: Boolean = false,
-        titleToken: TitleToken? = null, nodeTitles: Map<String,String> = emptyMap(),
-        titleBuffer: String? = null, titleError: String? = null,
-        groupTitles: Map<String,String> = emptyMap(), pendingGroupTitle: PendingGroupTitle? = null) {
-        // Read snapshot state during composition; SideEffect only publishes the committed value.
-        val captured = GraphHostObservation(ready, contextNode, detailNode, graphHasFocus,
-            measuredBounds.toMap(), expectedOwnerBounds, contextGroup, expectedTargets, acceptedLayout, groupCounts, assignmentTrace, density, confirmation, assignmentProblem, confirmationText, creationName, creationIntent, feedbackText, connections, connectionReloads, connectionReloadProblem, layoutWriteAttempts, graphClicks, contextOpen, titleToken, nodeTitles, titleBuffer, titleError, groupTitles, pendingGroupTitle)
+    override fun observe(value: GraphEditorObservation) {
+        val captured = value.copy(graphHasFocus = graphHasFocus, bounds = measuredBounds.toMap())
         SideEffect {
             val previous = observation
             observation = captured
@@ -207,7 +160,7 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
         }
     }
 
-    fun measured(id: String): Modifier = Modifier.composed {
+    override fun measured(id: String): Modifier = Modifier.composed {
         DisposableEffect(id) {
             onDispose { coordinates.remove(id); measuredBounds.remove(id) }
         }
@@ -218,7 +171,7 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     }
 
     fun markPassed() { passed = true }
-    fun verifyConnectionFixture() {
+    override fun verifyConnectionFixture() {
         verifyConnectionWrites()
         // Manual gallery permits ordinary layout saves. A released store lock file persists.
         if (connectionMode == ConnectionShowcaseMode.MANUAL) return
@@ -232,7 +185,7 @@ internal class GraphHostProof(val layoutPath: Path, private val fixtureBytes: St
     }
 
     /** One bounded trajectory: ready → real secondary click → actual popup → real Details click → render. */
-    fun start(window: Window, close: () -> Unit): () -> Unit {
+    override fun start(window: Window, close: () -> Unit): () -> Unit {
         check(SwingUtilities.isEventDispatchThread())
         if(connectionMode == ConnectionShowcaseMode.MANUAL) {
             connectionGuidance = if(connectionFixture == null)
