@@ -26,25 +26,32 @@ import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Text
 
-/** Composition-local capability only. IDE content activation/disposal admission remains a host gate. */
-internal class ReplayGraphInteraction(val pair: ReplayFrameResult.Accepted?) {
+/** Host admission is always outermost; local revocation uses the same boundary, no nested monitor. */
+internal class ReplayGraphInteraction(val pair: ReplayFrameResult.Accepted?,
+    val publication: ReplayPublication? = pair?.let { ReplayPublication.Fresh(it) },
+    private val admit: (() -> Unit) -> Unit = { it() },
+    val hostEnabled: Boolean = true) {
     private var active = true
     var selected by mutableStateOf<GraphTarget?>(null)
         private set
-    @Synchronized fun apply(effect: () -> Unit) { if (active) effect() }
-    @Synchronized fun revoke() { active = false; selected = null }
-    @Synchronized fun select(target: GraphTarget?) {
-        if (!active) return
+    fun apply(effect: () -> Unit) { admit { if (active && hostEnabled) effect() } }
+    fun graphAction(effect: () -> Unit) { apply { if (publication is ReplayPublication.Fresh) effect() } }
+    fun revoke() { admit { active = false; selected = null } }
+    fun select(target: GraphTarget?) { graphAction {
         selected = target?.takeIf { pair != null && inspectReplayTarget(pair, it) is ReplayInspection.Present }
-    }
+    } }
 }
 
 @Composable
 internal fun ReplayGraphSlot(interaction: ReplayGraphInteraction, modifier: Modifier = Modifier) {
     val pair = interaction.pair
+    val enabled = interaction.hostEnabled && interaction.publication is ReplayPublication.Fresh
     if (pair == null) {
-        Text("Shared graph unavailable · choose Classic graph to recover", modifier)
+        Text("Shared graph unavailable · ${interaction.publication}", modifier)
         return
+    }
+    if (interaction.publication is ReplayPublication.Stale) {
+        Text("Shared graph stale · ${interaction.publication.failure}")
     }
     var camera by remember(interaction) { mutableStateOf(ReplayGraphCamera(1f, Offset.Zero)) }
     var manualCamera by remember(interaction) { mutableStateOf(false) }
@@ -79,16 +86,16 @@ internal fun ReplayGraphSlot(interaction: ReplayGraphInteraction, modifier: Modi
     }.focusable()
     Column(modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            DefaultButton(onClick = { interaction.apply { manualCamera = true; camera = camera.copy(zoom = replayManualZoom(camera.zoom * 1.2f)) } }) { Text("+") }
-            DefaultButton(onClick = { interaction.apply { manualCamera = true; camera = camera.copy(zoom = replayManualZoom(camera.zoom / 1.2f)) } }) { Text("−") }
-            DefaultButton(onClick = { interaction.apply {
+            DefaultButton(enabled = enabled, onClick = { interaction.graphAction { manualCamera = true; camera = camera.copy(zoom = replayManualZoom(camera.zoom * 1.2f)) } }) { Text("+") }
+            DefaultButton(enabled = enabled, onClick = { interaction.graphAction { manualCamera = true; camera = camera.copy(zoom = replayManualZoom(camera.zoom / 1.2f)) } }) { Text("−") }
+            DefaultButton(enabled = enabled, onClick = { interaction.graphAction {
                 manualCamera = false
                 camera = replayGraphCamera(bounds, viewport.width / density, viewport.height / density)
             } }) { Text("Fit") }
         }
         Text("Readable fit · pan to inspect the full graph")
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().background(card.surface)
-            .onSizeChanged { size -> interaction.apply {
+            .onSizeChanged { size -> interaction.graphAction {
                 viewport = size
                 if (!manualCamera) camera = replayGraphCamera(bounds, size.width / density, size.height / density)
             } }
@@ -98,7 +105,7 @@ internal fun ReplayGraphSlot(interaction: ReplayGraphInteraction, modifier: Modi
                     interaction.select(replayTargetAt(scene, LayoutPoint(point.x, point.y), 7f / zoom))
                 }
             }.pointerInput(interaction) {
-                detectTransformGestures { centroid, delta, scale, _ -> interaction.apply {
+                detectTransformGestures { centroid, delta, scale, _ -> interaction.graphAction {
                     manualCamera = true
                     val old = camera
                     val nextZoom = replayManualZoom(old.zoom * scale)

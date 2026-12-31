@@ -29,6 +29,11 @@ internal fun ReplayPanel(
     sourceLabel: String,
     selection: ReplaySelection,
     refresh: () -> Unit,
+    acquisition: ReplayAcquisition? = null,
+    hostGeneration: Long = 0,
+    hostEnabled: Boolean = true,
+    admit: (() -> Unit) -> Unit = { it() },
+    observationChanged: () -> Unit = {},
     selectEvent: (ReplaySelection) -> Unit,
 ) {
     var sharedGraph by remember(replay) { mutableStateOf(false) }
@@ -40,16 +45,25 @@ internal fun ReplayPanel(
     val graph = remember(replay, framePosition?.index) {
         framePosition?.let { replay.graphThrough(replay.revisions[it.index].revision) }
     }
-    // This local capture distinguishes acquisitions; host-authorized source/run admission is deferred.
-    val capture = remember(replay, sourceLabel) { java.util.UUID.randomUUID().toString() }
-    val interaction = remember(replay, selection, sharedGraph, capture, observation) {
-        val acquisition = ReplayAcquisition("panel-capture", sourceLabel, replay.snapshot.state.mission, capture, 0, observation)
-        val resolved = resolveReplayFrame(replay, selection, acquisition)
-        val pair = if (sharedGraph && resolved is ReplayFrameResolution.Resolved) {
-            val geometry = replayPresentationGeometry(graph!!.nodes.map { it.id }, graph.edges.map { it.id })
-            projectReplayFrame(resolved, geometry) as? ReplayFrameResult.Accepted
-        } else null
-        ReplayGraphInteraction(pair)
+    val localCapture = remember(replay, sourceLabel) { java.util.UUID.randomUUID().toString() }
+    val acquired = acquisition ?: ReplayAcquisition("showcase", sourceLabel,
+        replay.snapshot.state.mission, localCapture, 1, 0)
+    val lastPair = remember(acquired.copy(observation = 0)) { arrayOfNulls<ReplayFrameResult.Accepted>(1) }
+    val interaction = remember(replay, selection, sharedGraph, acquired, observation, hostGeneration, hostEnabled) {
+        val observed = acquired.copy(observation = observation)
+        val resolved = resolveReplayFrame(replay, selection, observed)
+        val result = if (sharedGraph && resolved is ReplayFrameResolution.Resolved) {
+            val frameGraph = replay.graphThrough(replay.revisions[resolved.position.index].revision)
+            projectReplayFrame(resolved, replayPresentationGeometry(frameGraph.nodes.map { it.id }, frameGraph.edges.map { it.id }))
+        } else ReplayFrameResult.Unavailable(ReplayFrameUnavailable.MissingFrame)
+        val revision = (resolved as? ReplayFrameResolution.Resolved)?.let { replay.revisions.getOrNull(it.position.index)?.revision }
+        val publication = replayPublication(lastPair[0], observed, revision, result)
+        val pair = when (publication) {
+            is ReplayPublication.Fresh -> publication.pair.also { lastPair[0] = it }
+            is ReplayPublication.Stale -> publication.pair
+            is ReplayPublication.Unavailable -> null
+        }
+        ReplayGraphInteraction(pair, publication, admit, hostEnabled)
     }
     DisposableEffect(interaction) { onDispose { interaction.revoke() } }
     val navigation = ReplayNavigation(interaction,
@@ -109,8 +123,7 @@ internal fun ReplayPanel(
             Text("Pending question: ${question.text}", maxLines = 2, overflow = TextOverflow.Ellipsis)
             DefaultButton(modifier = Modifier.focusRequester(questionAction).testTag("replay-question"),
                 onClick = {
-                    questionOpen = !questionOpen
-                    questionAction.requestFocus()
+                    interaction.apply { questionOpen = !questionOpen; questionAction.requestFocus() }
                 }) {
                 Text(if (questionOpen) "Hide full question" else "Read full question")
             }
@@ -121,7 +134,7 @@ internal fun ReplayPanel(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DefaultButton(onClick = {
                 interaction.apply {
-                    interaction.revoke(); selected = null; observation++; sharedGraph = !sharedGraph
+                    interaction.revoke(); selected = null; observation++; sharedGraph = !sharedGraph; observationChanged()
                 }
             }) { Text(if (sharedGraph) "Classic graph" else "Shared graph (opt in)") }
             if (sharedGraph) ReplayGraphSlot(interaction, Modifier.weight(1f))
@@ -134,7 +147,7 @@ internal fun ReplayPanel(
                     Text(frame.question?.text.orEmpty())
                 }
             } else Column(Modifier.fillMaxSize()) {
-                DefaultButton(onClick = { timeline = !timeline }) { Text("Timeline") }
+                DefaultButton(onClick = { interaction.apply { timeline = !timeline } }) { Text("Timeline") }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     if (effects == null) Text("Historical effects: unknown")
                     if (attempt?.outcome == DispatchOutcome.STARTED || attempt?.outcome == DispatchOutcome.UNCERTAIN) {
@@ -160,7 +173,7 @@ internal fun ReplayPanel(
                     if (selection is GraphSelection.Node) {
                         nodes.firstOrNull { it.id == selection.id }?.let { Text(it.label) }
                     }
-                    val sharedRead = interaction.selected?.let { target -> interaction.pair?.let { inspectReplayTarget(it, target) } }
+                    val sharedRead = interaction.selected?.takeIf { interaction.publication is ReplayPublication.Fresh }?.let { target -> interaction.pair?.let { inspectReplayTarget(it, target) } }
                     if (sharedGraph) {
                         Text("Prefix: r${frame.revision} · Selected: ${interaction.selected ?: "none"}")
                         interaction.selected?.let { target ->
