@@ -1,6 +1,6 @@
 # Local graph editor
 
-Open **Breed Lab → Graph Editor → Editor öffnen / anzeigen**. The editor opens
+Open **Breed Lab → Editor → Editor öffnen / anzeigen**. The editor opens
 in a separate window. Pressing the button again focuses the existing window.
 Closing the window keeps the IDE running; reopening starts a fresh editor session.
 
