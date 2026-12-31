@@ -101,8 +101,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         toolWindow.addComposeTab("Mission") {
             MissionPanel(catalog.cards, catalog.message, catalog.busy, catalog::refresh, catalog.approvalAction(), stale = catalog.stale)
         }
-        val editor = LocalGraphEditorHost(project)
-        Disposer.register(project, editor)
+        val editor = project.getService(LocalGraphEditorHost::class.java)
         toolWindow.addComposeTab("Graph Editor") {
             Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Lokaler Graph Editor")

@@ -28,6 +28,11 @@ with ZipFile(zip_path) as archive:
         for driver in ("GraphHostProof", "GraphConnectionWorkflowKt", "MissionPreviewKt"):
             assert not any(name.startswith(f"org/evoleq/breed/lab/ui/{driver}")
                            for name in classes), f"Test driver shipped: {driver}"
+    for dependency in (
+        "toolkit-graph-json-jvm-0.8.0.jar", "toolkit-graph-jvm-0.8.0.jar",
+        "kotlinx-serialization-json-jvm-1.11.0.jar", "kotlinx-serialization-core-jvm-1.11.0.jar",
+    ):
+        assert f"breed-lab/lib/{dependency}" in jars, dependency
     assert f"breed-lab/lib/core-{descriptor.findtext('version')}.jar" in jars
     assert f"breed-lab/lib/runner-{descriptor.findtext('version')}.jar" in jars
 

@@ -11,4 +11,10 @@ class LocalGraphEditorDeliveryTest {
         // IntelliJ's plugin classloader deliberately exposes no CodeSource.
         // inspect-zip.py verifies production packaging and excludes gallery drivers.
     }
+    @Test fun editorLifetimeIsOwnedByThePluginProjectService() {
+        val service = org.evoleq.breed.lab.host.LocalGraphEditorHost::class.java
+            .getAnnotation(com.intellij.openapi.components.Service::class.java)
+        assertNotNull(service, "Plugin unload must dispose the editor independently of project closure")
+        assertTrue(com.intellij.openapi.components.Service.Level.PROJECT in service.value)
+    }
 }

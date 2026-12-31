@@ -3,6 +3,7 @@ package org.evoleq.breed.lab.host
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.intellij.openapi.components.Service
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
@@ -23,6 +24,7 @@ internal fun localGraphEditorPath(configDirectory: Path, projectDirectory: Strin
 }
 
 /** A project owns one normal editor window. Closing drains the existing storage queue. */
+@Service(Service.Level.PROJECT)
 internal class LocalGraphEditorHost(private val project: Project) : Disposable {
     var error by mutableStateOf<String?>(null)
         private set
@@ -45,7 +47,7 @@ internal class LocalGraphEditorHost(private val project: Project) : Disposable {
                                     if (window.isDisplayable) { window.toFront(); window.requestFocus() }
                                 }
                                 override fun requestClose() = SwingUtilities.invokeLater {
-                                    if (window.isDisplayable) window.dispatchEvent(WindowEvent(window, WindowEvent.WINDOW_CLOSING))
+                                    window.dispatchEvent(WindowEvent(window, WindowEvent.WINDOW_CLOSING))
                                 }
                             })
                         }),

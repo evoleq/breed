@@ -1,0 +1,4 @@
+Evoleq ToolKit Graph and Graph JSON 0.8.0
+Artifacts: org.evoleq.toolkit:toolkit-graph-jvm:0.8.0; org.evoleq.toolkit:toolkit-graph-json-jvm:0.8.0
+Project: https://github.com/evoleq/toolkit
+License: Apache License, Version 2.0 (see LICENSE)

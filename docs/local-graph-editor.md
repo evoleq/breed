@@ -22,7 +22,8 @@ The Compose gallery delegates to this same product implementation.
 - New connections and node titles currently live only in the open session.
   They are not restored by reopening the editor. The window states this limit.
 
-The project owns the window. Project disposal requests a normal window close,
+An IntelliJ project service owns the window, so project closure and plugin unload
+both dispose its owner. Disposal requests a normal window close,
 allowing the existing storage queue to drain. Error reporting and window lifetime
 belong to the IntelliJ adapter; domain transitions and diagram storage remain
 independent of IntelliJ services. This does not guarantee persistence after an

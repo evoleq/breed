@@ -969,10 +969,11 @@ internal fun openLocalGraphEditor(source: State<PreviewRevision>, proof: GraphEd
                         selection()
                     }
                 }
-                if(connectionEnabled) Column(Modifier.fillMaxWidth().height(88.dp)) {
+                if(settings.productWindow) DraftText("Layout und Gruppentitel gespeichert · neue Verbindungen und Knotentitel nur für diese Sitzung",card.secondary,12)
+                if(connectionEnabled) Column(Modifier.fillMaxWidth().height(if(settings.productWindow) 48.dp else 88.dp)) {
                     DraftText(reloadState.problem ?: proof?.connectionGuidance.orEmpty(),
                         if(reloadState.problem!=null) errorInk else card.text,13)
-                    DraftText("◇ Entwurf: ${connections.drafts.size} · Schreibversuche $layoutWriteAttempts · Menüs $graphClicks · Reload $connectionReloads",card.secondary,12)
+                    if (!settings.productWindow) DraftText("◇ Entwurf: ${connections.drafts.size} · Schreibversuche $layoutWriteAttempts · Menüs $graphClicks · Reload $connectionReloads",card.secondary,12)
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).background(card.surface,RoundedCornerShape(12.dp))
                     .then(proof?.measured("viewport") ?: Modifier)
