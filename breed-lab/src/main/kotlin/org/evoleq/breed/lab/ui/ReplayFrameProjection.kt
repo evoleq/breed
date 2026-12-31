@@ -156,3 +156,11 @@ internal fun inspectReplayTarget(accepted: ReplayFrameResult.Accepted, target: P
     }
     return inspectReplayTarget(accepted, resolved)
 }
+
+/** Display only: typed aggregate identity supplies compact labels; the accepted pair keeps full names. */
+internal fun replayPresentationEdges(pair: ReplayFrameResult.Accepted): List<DraftEdge> {
+    val labels = pair.evidence.graph.edges.associate { edge ->
+        edgeId(edge.id) to "${edge.id.kind} ×${edge.eventIds.size}"
+    }
+    return pair.projection.edges.map { edge -> edge.copy(label = labels.getValue(edge.id), bottom = true) }
+}

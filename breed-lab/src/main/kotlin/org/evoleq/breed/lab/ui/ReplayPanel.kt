@@ -31,7 +31,9 @@ internal fun ReplayPanel(
     refresh: () -> Unit,
     selectEvent: (ReplaySelection) -> Unit,
 ) {
-    var selected by remember { mutableStateOf<GraphSelection<GraphEndpoint, GraphEdgeId>?>(null) }
+    var sharedGraph by remember(replay) { mutableStateOf(false) }
+    var observation by remember(replay) { mutableStateOf(0L) }
+    var selected by remember(replay, selection, sharedGraph) { mutableStateOf<GraphSelection<GraphEndpoint, GraphEdgeId>?>(null) }
     var timeline by remember { mutableStateOf(false) }
     val position = when (val resolved = replay.position(selection)) {
         is ReplayPosition.Frame -> resolved
@@ -48,6 +50,24 @@ internal fun ReplayPanel(
     val index = position.index
     val frame = replay.revisions[index]
     val graph = remember(replay, index) { replay.graphThrough(frame.revision) }
+    // This local capture distinguishes acquisitions; host-authorized source/run admission is deferred.
+    val capture = remember(replay, sourceLabel) { java.util.UUID.randomUUID().toString() }
+    val interaction = remember(replay, selection, sharedGraph, capture, observation) {
+        val acquisition = ReplayAcquisition("panel-capture", sourceLabel, replay.snapshot.state.mission, capture, 0, observation)
+        val resolved = resolveReplayFrame(replay, selection, acquisition)
+        val pair = if (sharedGraph && resolved is ReplayFrameResolution.Resolved) {
+            val geometry = replayPresentationGeometry(graph.nodes.map { it.id }, graph.edges.map { it.id })
+            projectReplayFrame(resolved, geometry) as? ReplayFrameResult.Accepted
+        } else null
+        ReplayGraphInteraction(pair)
+    }
+    DisposableEffect(interaction) { onDispose { interaction.revoke() } }
+    fun navigate(event: ReplaySelection) = interaction.apply {
+        interaction.revoke(); selected = null; observation++; selectEvent(event)
+    }
+    fun reload() = interaction.apply {
+        interaction.revoke(); selected = null; observation++; refresh()
+    }
     val actor = frame.phase.actor
     val responsible = when {
         actor == null -> "Terminal"
@@ -65,12 +85,12 @@ internal fun ReplayPanel(
     }
     var questionOpen by remember(frame.question) { mutableStateOf(false) }
     val questionAction = remember { FocusRequester() }
-    fun visit(i: Int) = selectEvent(replay.revisions[i].event?.let { ReplaySelection.AcceptedEvent(it.id) } ?: ReplaySelection.Origin)
+    fun visit(i: Int) = navigate(replay.revisions[i].event?.let { ReplaySelection.AcceptedEvent(it.id) } ?: ReplaySelection.Origin)
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             DefaultButton(modifier = Modifier.testTag("replay-prev"), onClick = { visit(index - 1) }, enabled = index > 0) { Text("Prev") }
             DefaultButton(modifier = Modifier.testTag("replay-next"), onClick = { visit(index + 1) }, enabled = index < replay.revisions.lastIndex) { Text("Next") }
-            DefaultButton(modifier = Modifier.testTag("replay-refresh"), onClick = refresh) { Text("Refresh replay") }
+            DefaultButton(modifier = Modifier.testTag("replay-refresh"), onClick = ::reload) { Text("Refresh replay") }
         }
         val source = "${replay.snapshot.state.mission} · $sourceLabel"
         Text(source, modifier = Modifier.semantics { contentDescription = source },
@@ -82,7 +102,7 @@ internal fun ReplayPanel(
         }
         Text(responsible, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val handoff = replay.lastHandoffThrough(position)
-        DefaultButton(onClick = { handoff?.let(selectEvent) }, enabled = handoff != null) {
+        DefaultButton(onClick = { handoff?.let(::navigate) }, enabled = handoff != null) {
             Text(if (handoff == null) "No preceding handoff" else "Go to last handoff")
         }
         frame.question?.let { question ->
@@ -99,7 +119,13 @@ internal fun ReplayPanel(
         val claim = effects?.claim
         val attempt = effects?.usage?.lastOrNull { it.dispatchId == claim?.id }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            ComponentGraph(nodes, connections, selected, { selected = it }, Modifier.weight(1f))
+            DefaultButton(onClick = {
+                interaction.apply {
+                    interaction.revoke(); selected = null; observation++; sharedGraph = !sharedGraph
+                }
+            }) { Text(if (sharedGraph) "Classic graph" else "Shared graph (opt in)") }
+            if (sharedGraph) ReplayGraphSlot(interaction, Modifier.weight(1f))
+            else ComponentGraph(nodes, connections, selected, { value -> interaction.apply { selected = value } }, Modifier.weight(1f))
         }
         // Both views share one height budget so opening the question leaves the graph in place.
         Box(Modifier.fillMaxWidth().height(116.dp)) {
@@ -134,11 +160,24 @@ internal fun ReplayPanel(
                     if (selection is GraphSelection.Node) {
                         nodes.firstOrNull { it.id == selection.id }?.let { Text(it.label) }
                     }
+                    val sharedRead = interaction.selected?.let { target -> interaction.pair?.let { inspectReplayTarget(it, target) } }
+                    if (sharedGraph) {
+                        Text("Prefix: r${frame.revision} · Selected: ${interaction.selected ?: "none"}")
+                        interaction.selected?.let { target ->
+                            val projection = interaction.pair?.projection
+                            Text(when (target) {
+                                is GraphTarget.Edge -> projection?.edges?.firstOrNull { it.id == target.id }?.label.orEmpty()
+                                is GraphTarget.Node -> projection?.nodes?.firstOrNull { it.id == target.id }?.title.orEmpty()
+                                else -> ""
+                            })
+                        }
+                    }
+                    val sharedIds = (sharedRead as? ReplayInspection.Present)?.events?.mapNotNull { it.event?.id }?.toSet().orEmpty()
                     for (step in replay.timelineAt(frame.revision)) {
                         val event = step.event
                         val actedHere = selection is GraphSelection.Node && selection.id is GraphEndpoint.Role &&
                             event?.participant?.let { replay.endpoint(it.role) } == selection.id
-                        if (timeline || event?.id in eventIds || actedHere) {
+                        if (timeline || (if (sharedGraph) event?.id in sharedIds else event?.id in eventIds || actedHere)) {
                             DefaultButton(onClick = { visit(step.revision.toInt()) }) {
                                 val command = step.event?.command?.javaClass?.simpleName
                                 Text(if (command == null) "r${step.revision}" else "r${step.revision} · $command")
