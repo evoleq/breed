@@ -42,10 +42,13 @@ internal class ReplayGraphInteraction(val pair: ReplayFrameResult.Accepted?,
     } }
 }
 
+internal fun replayGraphFocusEnabled(interaction: ReplayGraphInteraction): Boolean =
+    interaction.hostEnabled && interaction.publication is ReplayPublication.Fresh
+
 @Composable
 internal fun ReplayGraphSlot(interaction: ReplayGraphInteraction, modifier: Modifier = Modifier) {
     val pair = interaction.pair
-    val enabled = interaction.hostEnabled && interaction.publication is ReplayPublication.Fresh
+    val enabled = replayGraphFocusEnabled(interaction)
     if (pair == null) {
         Text("Shared graph unavailable · ${interaction.publication}", modifier)
         return
@@ -83,7 +86,7 @@ internal fun ReplayGraphSlot(interaction: ReplayGraphInteraction, modifier: Modi
         ink.copy(alpha = .35f), ink, ink.copy(alpha = .72f), ink.copy(alpha = .08f))
     fun focus(target: GraphTarget) = Modifier.onFocusChanged {
         if (it.isFocused) interaction.select(target)
-    }.focusable()
+    }.focusable(enabled = enabled)
     Column(modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             DefaultButton(enabled = enabled, onClick = { interaction.graphAction { manualCamera = true; camera = camera.copy(zoom = replayManualZoom(camera.zoom * 1.2f)) } }) { Text("+") }

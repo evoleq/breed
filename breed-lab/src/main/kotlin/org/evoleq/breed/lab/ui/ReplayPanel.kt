@@ -65,6 +65,7 @@ internal fun ReplayPanel(
         }
         ReplayGraphInteraction(pair, publication, admit, hostEnabled)
     }
+    val classicViewportAdmission = remember(interaction) { interaction::apply }
     DisposableEffect(interaction) { onDispose { interaction.revoke() } }
     val navigation = ReplayNavigation(interaction,
         { selected = null; observation++ }, selectEvent, refresh)
@@ -138,7 +139,8 @@ internal fun ReplayPanel(
                 }
             }) { Text(if (sharedGraph) "Classic graph" else "Shared graph (opt in)") }
             if (sharedGraph) ReplayGraphSlot(interaction, Modifier.weight(1f))
-            else ComponentGraph(nodes, connections, selected, { value -> interaction.apply { selected = value } }, Modifier.weight(1f))
+            else ComponentGraph(nodes, connections, selected, { value -> interaction.apply { selected = value } },
+                Modifier.weight(1f), viewportAdmission = classicViewportAdmission)
         }
         // Both views share one height budget so opening the question leaves the graph in place.
         Box(Modifier.fillMaxWidth().height(116.dp)) {

@@ -6,6 +6,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -114,28 +119,51 @@ private fun DemoGraphPanel(graph: DemoGraph, feedback: String?, approve: (Approv
 }
 
 
+/** Compose the viewport effect at its admission boundary; null preserves ordinary callers. */
+internal fun componentViewportAction(admit: ((() -> Unit) -> Unit)?, effect: () -> Unit): () -> Unit = {
+    if (admit == null) effect() else admit(effect)
+}
+
 @Composable
 internal fun <N, E> ComponentGraph(
     nodes: List<GraphNode<N>>,
     edges: List<GraphConnection<N, E>>,
     selected: GraphSelection<N, E>?,
     select: (GraphSelection<N, E>) -> Unit,
-    modifier: Modifier
+    modifier: Modifier,
+    viewportAdmission: ((() -> Unit) -> Unit)? = null,
 ) {
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     val ink = JewelTheme.globalColors.text.normal
 
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        DefaultButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(3f) }) { Text("+") }
-        DefaultButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(.5f) }) { Text("−") }
-        DefaultButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("Fit") }
+        DefaultButton(onClick = componentViewportAction(viewportAdmission) { zoom = (zoom * 1.25f).coerceAtMost(3f) }) { Text("+") }
+        DefaultButton(onClick = componentViewportAction(viewportAdmission) { zoom = (zoom / 1.25f).coerceAtLeast(.5f) }) { Text("−") }
+        DefaultButton(onClick = componentViewportAction(viewportAdmission) { zoom = 1f; pan = Offset.Zero }) { Text("Fit") }
     }
 
     BoxWithConstraints(
         modifier.fillMaxWidth().clipToBounds().border(1.dp, ink)
-            .pointerInput(Unit) {
-                detectDragGestures { change, amount -> change.consume(); pan += amount }
+            .pointerInput(viewportAdmission) {
+                if (viewportAdmission == null) {
+                    detectDragGestures { change, amount -> change.consume(); pan += amount }
+                } else {
+                    // detectDragGestures consumes before/after its callback. Here admission
+                    // owns both consumption and camera mutation, including the slop crossing.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val start = awaitTouchSlopOrCancellation(down.id) { change, amount ->
+                            componentViewportAction(viewportAdmission) { change.consume(); pan += amount }()
+                        }
+                        if (start != null) drag(start.id) { change ->
+                            componentViewportAction(viewportAdmission) {
+                                pan += change.positionChange()
+                                change.consume()
+                            }()
+                        }
+                    }
+                }
             }
     ) {
         val density = androidx.compose.ui.platform.LocalDensity.current
