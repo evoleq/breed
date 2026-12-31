@@ -18,14 +18,23 @@ class ManagedPilotProvenance(private val control: ManagedControl) {
         val binding = requireNotNull(control.binding(mission))
         val bound = PilotConfiguration.fromManaged(control.profile(binding.plan))
         val namespace = bound.transitionNamespace(binding)
-        val allowed = listOf(ContinuousConfiguration.load(bound.path("managedArchiveConfig")).stateRoot) + managedCaptureLineagePaths(control, binding)
+        val original = ContinuousConfiguration.load(bound.path("managedArchiveConfig"))
+        val allowed = listOf(original.stateRoot) + managedCaptureLineagePaths(control, binding)
         require(historicalConfig.stateRoot in allowed)
         val history = ManagedCaptureHistory(historicalConfig, control)
         val boundary = ManagedProvenanceBoundary(binding.plan.profile, namespace.catalog, namespace.repository, namespace.workspaces,
-            bound.sourceFiles + listOf("reviewerInstructions", "implementorInstructions").map(bound::path) +
-                Provider.entries.filter { bound.optional(it.executableKey) != null }.map { bound.path(it.executableKey) })
+            bound.provenanceProtectedPaths(original))
         return history.provenance(registration, capture, boundary, originalProducerManifest).also {
             require(it.document().capture?.origin?.mission == mission)
         }
     }
+}
+
+/** Preserve original P0 locators even where a historical generation has only a partial config seal. */
+internal fun PilotConfiguration.provenanceProtectedPaths(original: ContinuousConfiguration): List<java.nio.file.Path> {
+    val rescue = requireNotNull(original.archive.rescue)
+    return sourceFiles + listOf("reviewerInstructions", "implementorInstructions").map(::path) +
+        Provider.entries.filter { optional(it.executableKey) != null }.map { path(it.executableKey) } +
+        listOfNotNull(original.stateRoot, original.missionRoot, original.source, original.archive.source,
+            original.archive.destination, original.archive.delivery?.directory, rescue.spool, rescue.age.executable, rescue.age.recipients)
 }

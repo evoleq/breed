@@ -147,11 +147,49 @@ private fun transitionOwnerAndNamespaceAreExtractedOnlyFromRetainedProfile() = M
     bound.transitionOwner().requirePolicy(human.public.encoded)
 }
 
+private fun provenanceEmbeddingProtectsOriginalLocatorsAndRejectsForeignHistoryBeforeOpening() = ManagedConfigurationFixture().use { f ->
+    val archiveFile = f.root.resolve("archive.properties")
+    val continuousFile = f.root.resolve("continuous.properties")
+    val id = UUID.randomUUID(); val spoolId = UUID.randomUUID()
+    Files.writeString(archiveFile, listOf("schema=1", "roots=1", "root.1.path=missions",
+        "destination.path=original-destination-NOT-OPENED", "spool.path=original-spool-NOT-OPENED", "spool.id=$spoolId",
+        "spool.localPersistentConfirmed=true", "age.path=original-age-NOT-EXECUTED", "age.version=v1.4.0",
+        "age.sha256=${"a".repeat(64)}", "age.recipients=original-recipients-NOT-OPENED", "age.recipients.sha256=${"b".repeat(64)}").joinToString("\n"))
+    Files.writeString(continuousFile, listOf("schema=1", "stateRoot=original-capture-NOT-OPENED", "installationId=$id",
+        "missionRoot=missions", "archiveConfig=archive.properties", "localPersistentConfirmed=true",
+        "classification=SYNTHETIC", "classificationReason=Invented").joinToString("\n"))
+    val config = f.load(mapOf("managedArchiveConfig" to continuousFile.toString()))
+    val profile = config.freezeManaged(); val bound = PilotConfiguration.fromManaged(profile)
+    val original = ContinuousConfiguration.load(continuousFile)
+    val protected = bound.provenanceProtectedPaths(original)
+    val rescue = requireNotNull(original.archive.rescue)
+    check(protected.containsAll(listOf(continuousFile, archiveFile, original.stateRoot, original.missionRoot,
+        requireNotNull(original.archive.destination), rescue.spool, rescue.age.executable, rescue.age.recipients,
+        f.file, f.instructions, f.executable)))
+    val foreign = original.copy(stateRoot = f.root.resolve("foreign-history-NOT-OPENED"),
+        archive = original.archive.copy(destination = f.root.resolve("substituted-destination-NOT-OPENED")))
+    // The production helper uses this same original-locator projector, independently of supplied history.
+    val roots = ManagedRoots(config.path("managedControlRoot"), config.path("managedMissionRoot"),
+        UUID.fromString(config.value("managedControlId")), UUID.fromString(config.value("managedMissionRootId")), true)
+    ManagedFiles.mkdir(roots.control); ManagedFiles.mkdir(roots.missions); ManagedControl.provision(roots)
+    val components = listOf("core", "workflow", "runner", "reply", "codex", "claude", "copilot", "pilot", "archive", "archive-runner", "versions")
+    val manifest = ReleaseManifest(ReleaseMetadata("a".repeat(40), "invented", ReleaseOs.LINUX, ReleaseArch.AMD64),
+        listOf(ReleaseFile("bin/pilot", 1, "a".repeat(64), true), ReleaseFile("bin/pilot.bat", 1, "b".repeat(64), false)) +
+            components.map { ReleaseFile("lib/$it-0.1.jar", 1, "c".repeat(64), false) }, ReleaseProfile.MANAGED_LOCAL)
+    val control = ManagedControl(roots, ManagedReleaseAuthority { _, _ -> manifest }); control.setDefault(manifest.id, null)
+    org.evoleq.breed.archive.runner.ManagedMissionFactory(control).create(UUID.randomUUID(), f.mission,
+        bound.initialCooperation(), profile, "invented", archiveRequired = false)
+    val failure = runCatching { ManagedPilotProvenance(control).request(foreign, f.mission, UUID.randomUUID(), UUID.randomUUID()) }.exceptionOrNull()
+    check(failure is IllegalArgumentException) // Membership is rejected before a history-store I/O failure.
+    check(!Files.exists(foreign.stateRoot) && !Files.exists(original.stateRoot) && !Files.exists(original.archive.destination))
+}
+
 fun main() {
     val checks = listOf(::profileFreezesPathsToolsAndInstructionsButNotAllowedDispatchChoice,
         ::driftedInstructionsBlockNewExecuteFrameButStoredOwnerContextSurvives, ::mutableExecutableFailsImmediatelyBeforeUse,
         ::withinLimitAndUnrestrictedChoicesRetainExistingRules, ::boundPolicyCannotBeChangedByPerDispatchChoices,
-        ::relativeExecutionPathsAreResolvedBeforeRetainingProfile, ::managedChoiceProjectionUsesReservedScratchAndExactSelection, ::activeArchiveRoutePreservesSemanticConfigAndFrozenProfile, ::transitionOwnerAndNamespaceAreExtractedOnlyFromRetainedProfile)
+        ::relativeExecutionPathsAreResolvedBeforeRetainingProfile, ::managedChoiceProjectionUsesReservedScratchAndExactSelection, ::activeArchiveRoutePreservesSemanticConfigAndFrozenProfile, ::transitionOwnerAndNamespaceAreExtractedOnlyFromRetainedProfile,
+        ::provenanceEmbeddingProtectsOriginalLocatorsAndRejectsForeignHistoryBeforeOpening)
     checks.forEach { it(); println("PASS ${it.name}") }
     println("PASS managed pilot configuration: ${checks.size} invented helper scenarios; no pilot()/provider/E2E")
 }

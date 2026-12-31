@@ -24,7 +24,7 @@ internal val expectedClasses = mapOf(
     "versions" to listOf("org/evoleq/breed/versions/ManagedControl.class", "org/evoleq/breed/versions/ManagedTransitionController.class"),
     "runner" to listOf("org/evoleq/breed/runner/ManagedTransitionSource.class"),
     "archive" to listOf("org/evoleq/breed/archive/ArchiveProvenance.class", "org/evoleq/breed/archive/ProvenanceReporter.class",
-        "org/evoleq/breed/archive/ManagedCaptureHistory.class", "org/evoleq/breed/archive/InventoryScanner.class", "org/evoleq/breed/archive/RescueService.class", "org/evoleq/breed/archive/RestoreService.class"),
+        "org/evoleq/breed/archive/ManagedCaptureHistory.class", "org/evoleq/breed/archive/ManagedTransitionArchive.class", "org/evoleq/breed/archive/InventoryScanner.class", "org/evoleq/breed/archive/RescueService.class", "org/evoleq/breed/archive/RestoreService.class"),
     "archive-runner" to listOf("org/evoleq/breed/archive/runner/ManagedMissionFactory.class"),
     "pilot" to listOf("org/evoleq/breed/pilot/ManagedPilotTransitions.class", "org/evoleq/breed/pilot/ManagedPilotProvenance.class"))
 private fun fakeJar(path: Path, classes: List<String>) {

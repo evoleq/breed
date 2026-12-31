@@ -286,6 +286,21 @@ private fun supplementalOriginAndChangedManagedWitnessRemainAccurate() = Managed
     check(ManagedFiles.names(report, 1).isEmpty())
 }
 
+private fun jvmApiCannotForgeRequestOrMutateProtectedContext() = ProvenanceFixture().use { f ->
+    // Java source sees neither private/synthetic constructors nor the synthetic validated factory.
+    check(ProvenanceRequest::class.java.declaredConstructors.all {
+        java.lang.reflect.Modifier.isPrivate(it.modifiers) || it.isSynthetic
+    })
+    val companion = ProvenanceRequest.Companion::class.java
+    check(companion.declaredMethods.filter { it.name.startsWith("validatedCapture") }.let { it.isNotEmpty() && it.all { m -> m.isSynthetic } })
+    check(ProvenanceRequest::class.java.declaredMethods.filter { it.name.startsWith("getProtected") }.let { it.isNotEmpty() && it.all { m -> m.isSynthetic } })
+    val request = f.request()
+    (request.protected as MutableList<Path>).clear() // Mutating a returned snapshot cannot erase the retained exclusion.
+    val nested = f.sources.resolve("report"); Files.createDirectory(nested)
+    check((refusal { ProvenanceReporter().write(request, nested, true) } as ProvenanceFailure).code == ProvenanceCode.UNSAFE_OUTPUT)
+    check(Files.list(nested).use { it.count() } == 0L)
+}
+
 fun main() {
     val cases = listOf(::opaqueLegacyRequiresNoManagerAndNoHeaderValidation, ::hintsStayUnvalidatedAndUnknownBytesRemainObserved,
         ::validatedCaptureBindsProducerAndExactSourceDeclaration, ::baselinePreservesFourRolesAndSourceIsAlwaysActualProducer,
@@ -294,7 +309,8 @@ fun main() {
         ::matchingPendingAndCanonicalAfterCrashAreForcedBeforeReady, ::parallelCallsUseOneStableLockAndNoDescriptorOutsideOwner,
         ::aliasesUnknownEntriesOversizeAndLockForceCannotBypassPolicy, ::selectionApprovalAndStrictIndexedRestorePreserveOrdinaryEvidence,
         ::defaultRollbackPreservesReservedRequestsBindingsAndAbaGuard, ::reverseSwitchUsesCurrentBJournalAndIncreasesGeneration,
-        ::coldConcurrentInitializersAccountOneLockSlot, ::supplementalOriginAndChangedManagedWitnessRemainAccurate)
+        ::coldConcurrentInitializersAccountOneLockSlot, ::supplementalOriginAndChangedManagedWitnessRemainAccurate,
+        ::jvmApiCannotForgeRequestOrMutateProtectedContext)
     cases.forEach { it(); println("PASS ${it.name}") }
     println("PASS P5 provenance/rollback: ${cases.size} invented in-process groups; no app/provider/cipher/E2E/NAS")
 }

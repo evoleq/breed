@@ -137,5 +137,5 @@ internal fun captureProvenanceRequest(store: ContinuousStore, control: ManagedCo
         control.history(current).mapNotNull { it.activation?.root } + managedCaptureLineagePaths(control, current) +
         listOfNotNull(cfg.source, cfg.archive.source, cfg.archive.destination, cfg.archive.delivery?.directory,
             rescue.spool, rescue.age.executable, rescue.age.recipients)
-    return ProvenanceRequest(document, protected, witnesses)
+    return ProvenanceRequest.validatedCapture(document, protected, witnesses)
 }

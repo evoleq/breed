@@ -117,14 +117,18 @@ internal data class ProvenanceWitness(val path: Path, val bytes: Long, val sha25
 }
 
 /** Frozen local input, created only by an explicit legacy selection or the validated history adapter. */
-class ProvenanceRequest internal constructor(document: ArchiveProvenance, protectedPaths: List<Path>, witnesses: List<ProvenanceWitness>) {
+class ProvenanceRequest private constructor(document: ArchiveProvenance, protectedPaths: List<Path>, witnesses: List<ProvenanceWitness>) {
     private val encoded = document.encode()
-    internal val protected = protectedPaths.toList().also { require(it.all { p -> p.isAbsolute && p == p.normalize() }) }
+    private val protectedPaths = protectedPaths.toList().also { require(it.all { p -> p.isAbsolute && p == p.normalize() }) }
+    @get:JvmSynthetic internal val protected: List<Path> get() = protectedPaths.toList()
     private val inputs = witnesses.toList()
     fun document(): ArchiveProvenance = ArchiveProvenance.decode(encoded.copyOf())
     internal fun bytes() = encoded.copyOf()
     internal fun recheck() = inputs.forEach { it.validate() }
     companion object {
+        @JvmSynthetic
+        internal fun validatedCapture(document: ArchiveProvenance, protected: List<Path>, witnesses: List<ProvenanceWitness>) =
+            ProvenanceRequest(document, protected, witnesses)
         /** Does not open a control/catalog, parse a journal or infer an active version. */
         fun legacy(selected: SelectedFile, logicalName: String, declaredVersion: String?, config: InventoryConfiguration,
             additionalProtected: List<Path> = emptyList()): ProvenanceRequest {
