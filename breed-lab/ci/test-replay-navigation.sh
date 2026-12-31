@@ -98,7 +98,10 @@ xwininfo() {
 }
 import() { echo "import $*" >> "$fixture/capture"; }
 convert() { echo "convert $*" >> "$fixture/capture"; }
-identify() { printf '1400 900'; }
+identify() {
+  if [[ $* == *replay-menu-root.png ]]; then printf '1600 1000'
+  else printf '1480 900'; fi
+}
 demo_region() {
   echo "region $*" >> "$fixture/capture"
   menu
@@ -107,8 +110,8 @@ demo_region() {
 replay_selector_x=1289 replay_selector_y=52
 replay_capture_menu
 [[ $(cat "$fixture/capture") == "import -window root $fixture/replay-menu-root.png
-convert $fixture/replay-menu-root.png -crop 1400x900+120+100 +repage $fixture/replay-menu.png
-region replay-menu replay-menu 1179 66 221 86 6" ]]
+convert $fixture/replay-menu-root.png -crop 1480x900+120+100 +repage $fixture/replay-menu.png
+region replay-menu replay-menu 1179 66 301 86 6" ]]
 [[ $(replay_menu_target "$replay_words" 1400 900 1289 52) == '1215 109' ]]
 : > "$fixture/capture"
 active=43
@@ -117,7 +120,10 @@ reject 'focus loss before root capture' replay_capture_menu
 active=42
 identify() { printf '1390 900'; }
 reject 'root crop clipped by desktop edge' replay_capture_menu
-identify() { printf '1400 900'; }
+identify() {
+  if [[ $* == *replay-menu-root.png ]]; then printf '1600 1000'
+  else printf '1480 900'; fi
+}
 xwininfo() { printf '  Absolute upper-left X: 120\n  Absolute upper-left Y: 100\n  Width: 1390\n  Height: 900\n'; }
 : > "$fixture/capture"
 reject 'client geometry differs from captured window' replay_capture_menu
@@ -126,11 +132,11 @@ reject 'client geometry differs from captured window' replay_capture_menu
 # Explicit capture/click capabilities drive the actual navigation workflow.
 replay_capture_header() {
   echo header >> "$fixture/trace"
-  replay_words="$fixture/header" replay_width=1400 replay_height=900
+  replay_words="$fixture/header" replay_width=1400 replay_height=900 replay_menu_width=1400
 }
 replay_capture_menu() {
   echo menu >> "$fixture/trace"
-  replay_words="$fixture/current-menu"
+  replay_words="$fixture/current-menu" replay_menu_width=1400
 }
 replay_click() {
   echo "click $1 $2" >> "$fixture/trace"
@@ -172,4 +178,12 @@ reject 'no selector means no click' scenario
 replay_capture_header() { return 1; }
 reject 'capture/focus failure' scenario
 [[ ! -s $fixture/trace ]]
+# Native menu can extend beyond the client while its Replay target stays inside.
+# Geometry derives from CI pixels; clipped "on" is manually completed to the
+# full "only)" visible in the root image, not presented as newly measured OCR.
+[[ $(replay_menu_target "$ci/fixtures/replay-right-overflow-menu.tsv" 1398 935 1289 52 1499) == '1272 110' ]]
+reject 'unobserved overflow is not authority' replay_menu_target "$ci/fixtures/replay-right-overflow-menu.tsv" 1398 935 1289 52
+awk -F '\t' -v OFS='\t' '$12 == "Replay" {$7 = 1410} {print}' "$ci/fixtures/replay-right-overflow-menu.tsv" > "$fixture/unsafe-overflow"
+reject 'overflow capture cannot grant clicks outside client' replay_menu_target "$fixture/unsafe-overflow" 1398 935 1289 52 1499
+reject 'overflow must remain bounded' replay_menu_target "$ci/fixtures/replay-right-overflow-menu.tsv" 1398 935 1289 52 1700
 echo 'Replay navigation checks passed'

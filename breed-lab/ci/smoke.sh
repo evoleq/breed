@@ -701,7 +701,7 @@ replay_capture_menu() {
   [[ $(xdotool getactivewindow) == "$window" ]] || return 1
   # Root includes sibling Swing popups. Map its pixels back to the same X
   # client used by header import and verified root input; no fixed y correction.
-  local geometry client_x client_y client_w client_h left top crop_height
+  local geometry client_x client_y client_w client_h left top crop_height root_w root_h root_geometry
   geometry=$(replay_client_geometry) || return 1
   read -r client_x client_y client_w client_h <<< "$geometry"
   [[ $client_w == "$replay_width" && $client_h == "$replay_height" ]] || return 1
@@ -711,12 +711,20 @@ replay_capture_menu() {
   crop_height=86
   (( left >= 0 && left < client_w && top + crop_height <= client_h )) || return 1
   import -window root "$evidence/replay-menu-root.png" || return 1
-  convert "$evidence/replay-menu-root.png" -crop "${client_w}x${client_h}+${client_x}+${client_y}" \
+  root_geometry=$(identify -format '%w %h' "$evidence/replay-menu-root.png") || return 1
+  read -r root_w root_h <<< "$root_geometry"
+  [[ $root_w =~ ^[0-9]+$ && $root_h =~ ^[0-9]+$ ]] || return 1
+  (( client_x + client_w <= root_w && client_y + client_h <= root_h )) || return 1
+  # Swing popups are root siblings and can extend beyond the client. Keep a
+  # bounded observed strip, with the same client-relative coordinate origin.
+  replay_menu_width=$((root_w - client_x))
+  (( replay_menu_width <= client_w + 256 )) || replay_menu_width=$((client_w + 256))
+  convert "$evidence/replay-menu-root.png" -crop "${replay_menu_width}x${client_h}+${client_x}+${client_y}" \
     +repage "$evidence/replay-menu.png" || return 1
-  [[ $(identify -format '%w %h' "$evidence/replay-menu.png") == "$client_w $client_h" ]] || return 1
+  [[ $(identify -format '%w %h' "$evidence/replay-menu.png") == "$replay_menu_width $client_h" ]] || return 1
   [[ $(xdotool getactivewindow) == "$window" ]] || return 1
   replay_words="$evidence/replay-menu.tsv"
-  demo_region replay-menu replay-menu "$left" "$top" "$((client_w - left))" "$crop_height" 6 > "$replay_words"
+  demo_region replay-menu replay-menu "$left" "$top" "$((replay_menu_width - left))" "$crop_height" 6 > "$replay_words"
 }
 
 # Root evidence includes sibling popup windows; the active client need not own
