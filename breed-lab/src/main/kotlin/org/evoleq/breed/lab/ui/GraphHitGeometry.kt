@@ -14,7 +14,7 @@ internal data class GraphHitScene(
     val labels: Map<String,GraphBounds> = emptyMap(),
     val labelOwners: Map<String,String> = emptyMap(),
 )
-private fun distanceToSegment(p: LayoutPoint,a: LayoutPoint,b: LayoutPoint): Float {
+internal fun distanceToSegment(p: LayoutPoint,a: LayoutPoint,b: LayoutPoint): Float {
     val dx=b.x-a.x; val dy=b.y-a.y
     val length=dx*dx+dy*dy
     val t=if(length==0f) 0f else (((p.x-a.x)*dx+(p.y-a.y)*dy)/length).coerceIn(0f,1f)
@@ -37,7 +37,10 @@ internal fun graphHitsAt(scene: GraphHitScene, point: LayoutPoint, tolerance: Fl
 
 /** Click menus retain label → owning edge resolution. Empty hit collection means background. */
 internal fun graphTargetAt(scene: GraphHitScene, point: LayoutPoint, tolerance: Float): GraphTarget =
-    when(val hit=graphHitsAt(scene,point,tolerance).firstOrNull()) {
+    graphHitTarget(graphHitsAt(scene,point,tolerance).firstOrNull())
+
+internal fun graphHitTarget(hit: GraphHit?): GraphTarget =
+    when(hit) {
         is GraphHit.Node -> GraphTarget.Node(hit.id)
         is GraphHit.Group -> GraphTarget.Group(hit.id)
         is GraphHit.Edge -> GraphTarget.Edge(hit.id)

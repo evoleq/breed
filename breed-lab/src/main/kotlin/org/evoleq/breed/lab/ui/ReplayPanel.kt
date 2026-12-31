@@ -35,50 +35,50 @@ internal fun ReplayPanel(
     var observation by remember(replay) { mutableStateOf(0L) }
     var selected by remember(replay, selection, sharedGraph) { mutableStateOf<GraphSelection<GraphEndpoint, GraphEdgeId>?>(null) }
     var timeline by remember { mutableStateOf(false) }
-    val position = when (val resolved = replay.position(selection)) {
-        is ReplayPosition.Frame -> resolved
-        is ReplayPosition.Invalidated -> {
-            Column(Modifier.padding(8.dp)) {
-                Text("Saved event is no longer available: ${resolved.event.id}", maxLines = 2)
-                DefaultButton(onClick = refresh) { Text("Refresh replay") }
-                DefaultButton(onClick = { selectEvent(ReplaySelection.Origin) }) { Text("Go to origin") }
-                DefaultButton(onClick = { selectEvent(ReplaySelection.Latest) }) { Text("Go to latest") }
-            }
-            return
-        }
+    val position = replay.position(selection)
+    val framePosition = position as? ReplayPosition.Frame
+    val graph = remember(replay, framePosition?.index) {
+        framePosition?.let { replay.graphThrough(replay.revisions[it.index].revision) }
     }
-    val index = position.index
-    val frame = replay.revisions[index]
-    val graph = remember(replay, index) { replay.graphThrough(frame.revision) }
     // This local capture distinguishes acquisitions; host-authorized source/run admission is deferred.
     val capture = remember(replay, sourceLabel) { java.util.UUID.randomUUID().toString() }
     val interaction = remember(replay, selection, sharedGraph, capture, observation) {
         val acquisition = ReplayAcquisition("panel-capture", sourceLabel, replay.snapshot.state.mission, capture, 0, observation)
         val resolved = resolveReplayFrame(replay, selection, acquisition)
         val pair = if (sharedGraph && resolved is ReplayFrameResolution.Resolved) {
-            val geometry = replayPresentationGeometry(graph.nodes.map { it.id }, graph.edges.map { it.id })
+            val geometry = replayPresentationGeometry(graph!!.nodes.map { it.id }, graph.edges.map { it.id })
             projectReplayFrame(resolved, geometry) as? ReplayFrameResult.Accepted
         } else null
         ReplayGraphInteraction(pair)
     }
     DisposableEffect(interaction) { onDispose { interaction.revoke() } }
-    fun navigate(event: ReplaySelection) = interaction.apply {
-        interaction.revoke(); selected = null; observation++; selectEvent(event)
+    val navigation = ReplayNavigation(interaction,
+        { selected = null; observation++ }, selectEvent, refresh)
+    fun navigate(event: ReplaySelection) = navigation.navigate(event)
+    fun reload() = navigation.reload()
+    if (position is ReplayPosition.Invalidated) {
+        Column(Modifier.padding(8.dp)) {
+            Text("Saved event is no longer available: ${position.event.id}", maxLines = 2)
+            DefaultButton(onClick = navigation::reload) { Text("Refresh replay") }
+            DefaultButton(onClick = { navigation.navigate(ReplaySelection.Origin) }) { Text("Go to origin") }
+            DefaultButton(onClick = { navigation.navigate(ReplaySelection.Latest) }) { Text("Go to latest") }
+        }
+        return
     }
-    fun reload() = interaction.apply {
-        interaction.revoke(); selected = null; observation++; refresh()
-    }
+    val index = (position as ReplayPosition.Frame).index
+    val frame = replay.revisions[index]
+    val frameGraph = requireNotNull(graph)
     val actor = frame.phase.actor
     val responsible = when {
         actor == null -> "Terminal"
         else -> replay.participants[actor]?.id ?: "Unknown ($actor)"
     }
-    val labels = graph.nodes.associate { it.id to it.label }
+    val labels = frameGraph.nodes.associate { it.id to it.label }
     val current = actor?.let(replay::endpoint) ?: GraphEndpoint.Result
-    val nodes = graph.nodes.mapIndexed { i, (id, label) ->
-        GraphNode(id, if (id == current) "Current · $label" else label, (i + .5f) / graph.nodes.size)
+    val nodes = frameGraph.nodes.mapIndexed { i, (id, label) ->
+        GraphNode(id, if (id == current) "Current · $label" else label, (i + .5f) / frameGraph.nodes.size)
     }
-    val connections = graph.edges.map { (id, events) ->
+    val connections = frameGraph.edges.map { (id, events) ->
         GraphConnection(id, id.from, id.to,
             "${labels.getValue(id.from)} → ${labels.getValue(id.to)} · Observed ${id.kind} ×${events.size}",
             showEndpoints = false)
@@ -153,8 +153,8 @@ internal fun ReplayPanel(
                     effects?.quotaWait?.let { Text("Quota wait: $it") }
                     val selection = selected
                     val eventIds = when (selection) {
-                        is GraphSelection.Edge -> graph.edges.firstOrNull { it.id == selection.id }?.eventIds.orEmpty()
-                        is GraphSelection.Node -> graph.edges.filter { it.id.touches(selection.id) }.flatMap { it.eventIds }
+                        is GraphSelection.Edge -> frameGraph.edges.firstOrNull { it.id == selection.id }?.eventIds.orEmpty()
+                        is GraphSelection.Node -> frameGraph.edges.filter { it.id.touches(selection.id) }.flatMap { it.eventIds }
                         null -> emptyList()
                     }.toSet()
                     if (selection is GraphSelection.Node) {

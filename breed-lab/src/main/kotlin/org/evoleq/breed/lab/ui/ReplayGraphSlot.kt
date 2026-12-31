@@ -95,7 +95,7 @@ internal fun ReplayGraphSlot(interaction: ReplayGraphInteraction, modifier: Modi
             .pointerInput(interaction, scene, zoom, pan) {
                 detectTapGestures { pixel ->
                     val point = (pixel / density - pan) / zoom + origin
-                    interaction.select(graphTargetAt(scene, LayoutPoint(point.x, point.y), 7f / zoom))
+                    interaction.select(replayTargetAt(scene, LayoutPoint(point.x, point.y), 7f / zoom))
                 }
             }.pointerInput(interaction) {
                 detectTransformGestures { centroid, delta, scale, _ -> interaction.apply {
