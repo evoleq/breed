@@ -117,7 +117,8 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         }
         missionContent = contentManager.contents.singleOrNull { candidate -> beforeMission.none { it === candidate } }
         missionContent?.let { content ->
-            bindContentLifetime(project, toolWindow, content, missionHost::setActive, missionHost::dispose) {}
+            bindContentLifetime(project, toolWindow, content, missionHost::setActive,
+                missionHost::revokeDisposal, missionHost::cleanupDisposed)
         } ?: missionHost.dispose()
         val editor = project.getService(LocalGraphEditorHost::class.java)
         toolWindow.addComposeTab("Editor") {

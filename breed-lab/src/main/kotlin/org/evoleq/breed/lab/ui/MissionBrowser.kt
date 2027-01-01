@@ -12,6 +12,10 @@ import org.evoleq.breed.lab.host.MissionGraphState
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Text
 
+/** Rendered card capability; catalog retains approval authorization and execution. */
+internal fun renderedMissionApproval(catalog: MissionCatalog, host: MissionGraphHost): (org.evoleq.breed.lab.LocalMission) -> Unit =
+    host.cardAction(catalog.approvalAction())
+
 /** Both IDE and standalone embed this production entry. The host remains the effect/admission owner. */
 @Composable
 internal fun MissionBrowser(catalog: MissionCatalog, host: MissionGraphHost) {
@@ -21,7 +25,7 @@ internal fun MissionBrowser(catalog: MissionCatalog, host: MissionGraphHost) {
     val state = host.state
     if (state == MissionGraphState.Cards) {
         MissionPanel(catalog.cards, catalog.message, catalog.busy, host.action(catalog::refresh),
-            catalog.approvalAction(), catalog.stale, cardsScroll) { card ->
+            renderedMissionApproval(catalog, host), catalog.stale, cardsScroll) { card ->
             if (catalog.observe(card) != null) host.openAction(card) else null
         }
         return

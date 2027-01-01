@@ -37,8 +37,7 @@ private class MissionGraphShowcaseFixture {
     fun reload(value: String) {
         scenario = value
         catalog.refresh()
-        host.backAction()()
-        println("Reload: $value · cards restored · production Graph/Back/Refresh callbacks")
+        println("Reload: $value · catalog refreshed · production Graph/Back/Refresh callbacks")
     }
 }
 
@@ -67,7 +66,7 @@ fun main() {
                             }) { Text(if (narrow) "Wide 1000" else "Narrow 420") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            DefaultButton(onClick = { fixture.reload("Matching") }) { Text("Reset / Reload") }
+                            DefaultButton(onClick = { fixture.reload("Matching") }) { Text("Reload catalog") }
                             DefaultButton(onClick = { fixture.reload("Conflict") }) { Text("Conflict") }
                             DefaultButton(onClick = { fixture.reload("Unavailable") }) { Text("Unavailable") }
                         }

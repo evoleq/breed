@@ -8,6 +8,93 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class MissionGraphHostTest {
+    @Test fun startupAndCardRefreshKeepCardsWithoutBack() {
+        val f = Fixture()
+        assertEquals(MissionGraphState.Cards, f.host.state, "initial factory refresh must keep cards")
+        val oldOpen = f.host.openAction(f.a)
+        f.catalog.refresh()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        oldOpen(); assertTrue(f.work.isEmpty())
+        f.catalogWork.removeFirst()()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        f.failRead = true; f.reload()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        assertTrue(f.catalog.stale)
+        f.host.openAction(f.a)(); assertTrue(f.work.isEmpty())
+        f.failRead = false; f.reload()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        f.host.openAction(f.a)(); f.finish(); f.ready()
+    }
+    @Test fun cardApprovalReloadKeepsOutcomeVisibleWithoutBack() {
+        val f = Fixture()
+        val card = f.a.copy(approvalTarget = "plan")
+        f.listing = listOf(card); f.reload()
+        renderedMissionApproval(f.catalog, f.host)(card)
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        f.catalogWork.removeFirst()()
+        assertEquals(1, f.approvals)
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        assertContains(f.catalog.message.orEmpty(), "unexpected")
+    }
+    @Test fun retainedRenderedApprovalCannotCrossGraphHideDisposeOrBack() {
+        for (boundary in listOf("graph", "hide", "dispose", "back")) {
+            val f = Fixture()
+            val card = f.a.copy(approvalTarget = "plan")
+            f.listing = listOf(card, f.b); f.reload()
+            // Restore the candidate's cards explicitly only in this isolated R2 regression.
+            f.host.backAction()()
+            val old = renderedMissionApproval(f.catalog, f.host)
+            when (boundary) {
+                "graph", "back" -> { f.host.openAction(f.b)(); if (boundary == "back") f.host.backAction()() }
+                "hide" -> f.host.setActive(false)
+                "dispose" -> f.host.revokeDisposal()
+            }
+            old(card)
+            assertTrue(f.catalogWork.isEmpty(), "retained approval crossed $boundary")
+            assertEquals(0, f.approvals)
+            if (boundary != "dispose") {
+                f.host.setActive(true); f.host.backAction()()
+                old(card); assertTrue(f.catalogWork.isEmpty())
+                val fresh = renderedMissionApproval(f.catalog, f.host)
+                fresh(card); fresh(card)
+                assertEquals(1, f.catalogWork.size)
+                f.catalogWork.removeFirst()()
+                assertEquals(1, f.approvals)
+                fresh(card); assertTrue(f.catalogWork.isEmpty())
+            } else {
+                f.host.cleanupDisposed()
+                val recovery = Fixture()
+                val eligible = recovery.a.copy(approvalTarget = "plan")
+                recovery.listing = listOf(eligible); recovery.reload(); recovery.host.backAction()()
+                renderedMissionApproval(recovery.catalog, recovery.host)(eligible)
+                recovery.catalogWork.removeFirst()(); assertEquals(1, recovery.approvals)
+            }
+        }
+    }
+    @Test fun disposalRevokesImmediatelyButCleanupWaitsForOwnerQueue() {
+        val f = Fixture()
+        f.host.openAction(f.a)(); f.work.removeFirst()()
+        val loading = f.host.state
+        val old = f.host.backAction()
+        f.host.revokeDisposal()
+        assertFalse(f.host.isActive)
+        assertEquals(loading, f.host.state, "revocation must not mutate owner presentation")
+        assertEquals(0, f.cancels, "cancellation belongs to owner cleanup")
+        old(); f.host.setActive(true); f.host.openAction(f.b)()
+        assertEquals(loading, f.host.state)
+        f.catalog.refresh() // listener iteration before queued detach must remain safe and inert
+        assertEquals(loading, f.host.state)
+        f.ui.addLast { f.host.cleanupDisposed() }
+        f.ui.removeFirst()() // late capture completion
+        assertEquals(loading, f.host.state)
+        f.ui.removeFirst()()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        assertEquals(1, f.cancels)
+        f.host.cleanupDisposed(); assertEquals(1, f.cancels)
+        f.catalogWork.removeFirst()(); f.reload()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        val fresh = Fixture(); fresh.host.backAction()(); fresh.host.openAction(fresh.a)(); fresh.finish(); fresh.ready()
+    }
     @Test fun typedMissingFrameRetainsSelectedSourceAndCardRevision() {
         val f = Fixture()
         f.missingFrame = true
@@ -168,6 +255,7 @@ class MissionGraphHostTest {
         f.finish()
         assertIs<MissionGraphState.Loading>(f.host.state)
         f.host.dispose()
+        f.ui.removeFirst()() // owner cleanup
         assertEquals(MissionGraphState.Cards, f.host.state)
     }
     @Test fun platformCancellationEscapesWithoutUnavailablePublication() {

@@ -65,13 +65,17 @@ internal class MissionGraphHost(
     private var observed: MissionCatalog.Observation? = null
     private data class Blocked(val observation: MissionCatalog.Observation, val conflict: MissionGraphResult.Conflict)
     private val conflicts = mutableListOf<Blocked>()
+    @Volatile private var disposalRequested = false
+    private var cleanedUp = false
     private val detach = catalog.onLoadStart {
+        if (disposalRequested) return@onLoadStart
         val invalidated = when (val previous = state) {
             is MissionGraphState.Loading -> MissionGraphState.CatalogInvalidated(previous.selection, null)
             is MissionGraphState.Unavailable -> MissionGraphState.CatalogInvalidated(previous.selection, null)
             is MissionGraphState.Captured -> previous.selection?.let {
                 MissionGraphState.CatalogInvalidated(it, previous.capturedRevision)
             } ?: MissionGraphState.CatalogChanged
+            MissionGraphState.Cards -> MissionGraphState.Cards
             is MissionGraphState.CatalogInvalidated -> previous
             else -> MissionGraphState.CatalogChanged
         }
@@ -101,6 +105,17 @@ internal class MissionGraphHost(
         evolve(MissionGraphEvent.Reset(MissionGraphState.Cards))
     }
     fun action(effect: () -> Unit): () -> Unit = requests.action(requests.interaction(), effect)
+
+    /** Captures the rendered Cards admission; catalog capabilities keep their own checks. */
+    fun cardAction(effect: (LocalMission) -> Unit): (LocalMission) -> Unit {
+        val token = requests.interaction()
+        val renderedState = state
+        return { card ->
+            requests.admitted(token) {
+                if (renderedState == MissionGraphState.Cards && state == renderedState) effect(card)
+            }
+        }
+    }
 
     private fun clearOwnership() {
         requests.clear()
@@ -154,19 +169,36 @@ internal class MissionGraphHost(
             }
         }
     }
-    private fun evolve(event: MissionGraphEvent, effect: (CaptureMissionGraph) -> Unit = {}) {
+    private fun evolve(event: MissionGraphEvent, effect: (CaptureMissionGraph) -> Unit = {}) = synchronized(requests) {
+        if (disposalRequested) return@synchronized
         val next = flow.evolve(state, event)
         state = next.state
         next.commands.forEach(effect)
     }
-    fun dispose() {
-        requests.dispose() // Synchronous revocation, including disposal outside the owner queue.
+    /** May run off owner: only the request monitor and admission flag are touched. */
+    fun revokeDisposal() = synchronized(requests) {
+        if (!disposalRequested) {
+            disposalRequested = true
+            requests.dispose()
+        }
+    }
+
+    /** Owner queue only, serialized with catalog notification and capture publication. */
+    fun cleanupDisposed() {
+        revokeDisposal()
+        if (cleanedUp) return
+        cleanedUp = true
         observed = null
         val previous = cancel
         cancel = null
         previous?.invoke()
         detach()
         conflicts.clear()
-        evolve(MissionGraphEvent.Reset(MissionGraphState.Cards))
+        state = MissionGraphState.Cards
+    }
+
+    fun dispose() {
+        revokeDisposal()
+        publish { cleanupDisposed() }
     }
 }
