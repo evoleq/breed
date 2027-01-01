@@ -3,6 +3,16 @@
 Mission `breed-lab-ui-004-graph` · Branch `feature/breed-lab-ui-004` · [Issue #37](https://github.com/evoleq/breed/issues/37).
 Product baseline 87bc7e02320d8c23915896522c602b87e93e24ae includes accepted UI 003 through PR #36.
 
+## Delivered status · 2027-01-01
+
+UI 004's local editor is delivered in the normal plugin on `2bddb67`, installed
+and activated in the owner's IDE. It is not merged into main. See the
+[editor guide](local-graph-editor.md) and [current roadmap](breed-lab-roadmap.md#ui-delivery-status--2027-01-01).
+Earlier planning text below is retained as history, not a current completion
+checklist. Outstanding work, including the unstarted UI 004.g scope, belongs to
+[UI 005](breed-lab-ui-005.md) and [UI 006](breed-lab-ui-006.md). Historical kernel
+outcomes and accepted evidence gaps remain unchanged.
+
 ## Owner intent and fixed foundation
 
 Design the visible process graph. Services are nodes. Other components with a function in Breed may also be represented, including humans, roles, tools, verifiers and gates. Distinguish the process definition, observed execution and historical revision. Preserve authoritative Breed semantics and identities.

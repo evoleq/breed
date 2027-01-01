@@ -1,10 +1,36 @@
 # Breed Lab roadmap
 
-Planning baseline, 2026-12-21 · Status updated 2026-12-23 · [Product goal #14](https://github.com/evoleq/breed/issues/14) · [Lab bootstrap #16](https://github.com/evoleq/breed/issues/16) · [Merged PR #15](https://github.com/evoleq/breed/pull/15)
+Planning baseline, 2026-12-21 · Status updated 2027-01-01 · [Product goal #14](https://github.com/evoleq/breed/issues/14) · [Lab bootstrap #16](https://github.com/evoleq/breed/issues/16) · [Merged PR #15](https://github.com/evoleq/breed/pull/15)
 
 Breed Lab should let a person see how a process is composed, follow a concrete run and act at a permitted point. Gradle supplies the initial configuration under version control. Lab will also let people edit that configuration visually. Both authoring paths should produce the same validated definition. Breed remains responsible for execution.
 
-## Current status · 2026-12-23
+## UI delivery status · 2027-01-01
+
+**UI 004 is delivered as the local graph editor in the normal plugin.** Open
+**Breed Lab → Editor → Editor öffnen / anzeigen**. Delivery baseline is
+[`2bddb67`](https://github.com/evoleq/breed/commit/2bddb670d3b6686f494f85dec1e1e65c52b40a7a).
+[Core CI](https://github.com/evoleq/breed/actions/runs/53021157393) and
+[Lab CI](https://github.com/evoleq/breed/actions/runs/53021157327) passed on that
+candidate. The accepted implementation is in the production source set, and the
+plugin has been installed and activated in the owner's IDE. Integration into
+`main` remains pending; delivered does not mean merged or a rewritten historical
+mission outcome. See [the editor guide](local-graph-editor.md) for storage limits.
+
+This status supersedes preparation-only statements in the dated UI-004 entries
+below. Those entries retain their original scope, decisions and evidence limits.
+The original **Mission 004** and **UI 004** are distinct sequences.
+
+| Remaining UI milestone | Bounded outcome | Status |
+| --- | --- | --- |
+| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Bring the accepted read-only renderer to a selected Mission-tab run; complete local connection editing and persistence in independently accepted slices. | Reallocated backlog only; not started. |
+| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Improve mission/source selection, navigation, focus and historical catalog access around the delivered graph. | Reallocated backlog only; not started. |
+
+UI 004 receives no further alphabetic delivery prerequisites. Unfinished scope
+formerly prepared as UI 004.g is transferred to UI 005's read-only Mission-tab
+slice. UI 005 and UI 006 are two bounded milestones, not a promise to implement
+every research idea or every process feature before they can finish.
+
+## Earlier integration baseline · 2026-12-23
 
 - **004 is integrated.** The interactive synthetic component graph was accepted as `DONE` and merged through [PR #29](https://github.com/evoleq/breed/pull/29) after [PR #15](https://github.com/evoleq/breed/pull/15). The integration landed at [`d03242e`](https://github.com/evoleq/breed/commit/d03242e56233fbf86ba45470f65b441552355f8a). The historical TDD evidence gap accepted at Mission 004 closure remains recorded separately.
 - **005 was accepted through 005.1.** The implementation candidate is [`b6389f4`](https://github.com/evoleq/breed/commit/b6389f48e6a6f78bc494e1b7d7dfe9dc8aae2ce4). The original cooperation reached `HALTED` at its round limit after the correction and private GUI check. The separately authorized completion cooperation, recorded as [005.1 in #23](https://github.com/evoleq/breed/issues/23), independently verified the unchanged candidate, received an accepting review and closed as `DONE` at revision 14. Before integration, [Verify Breed](https://github.com/evoleq/breed/actions/runs/50943953101) and [Verify Breed Lab](https://github.com/evoleq/breed/actions/runs/50943953155) passed on its exact commit.
@@ -24,10 +50,10 @@ Numbers identify development missions and their original intended outcomes. The 
 | [UI 001 · Follow a mission](breed-lab-ui-001.md) | Keep the service graph visible, select a source and follow its conversation at a chosen revision. | Stable controls, accessible graph, synchronized history and authorized read-only replay on 001–004. | First slice merged via #33. |
 | [UI 002 · Component previews](breed-lab-ui-002.md) | Iterate with the owner on a real Compose component using safe example data. | Compare two small edits in a running preview and check fidelity in IDEA. | Accepted through UI 002.1 with two documented historical exceptions. |
 | [UI 003 · Visual foundations](breed-lab-ui-003.md) | Establish a first vocabulary for spacing, type, contrast, roles, status and interaction. | Try narrow and wide layouts in both themes with text cues independent of color. | DONE on 6208c69. Owner visual acceptance, independent review and CI passed. Merged through [PR #36](https://github.com/evoleq/breed/pull/36) at `87bc7e0`. Provisional until exercised in UI 004 and 005. |
-| [UI 004 · Process graph refinement](breed-lab-ui-004.md) | Design service nodes, directed edges, selection and inspection on the accepted UI 003 foundation. | Small matched Compose comparisons with human refinement gates, then isolated IDEA integration. | Scope corrected by owner. Conversation redesign superseded and archived. |
-| [UI 004.0.c · ToolKit integration](breed-lab-ui-004-0-c.md) | Feed the existing Compose graph from published 0.8.0 snapshots and typed Breed interpretations. | Prove consumption, preserve schema 4 and compare the same scene at a human gate. | Prepared only after [ToolKit #40](https://github.com/evoleq/toolkit/pull/40). |
-| UI 005 · Follow-up scope | Extend the accepted foundation after graph refinement. | Owner selects the next bounded slice. | Previous graph assignment moved to UI 004 by owner correction. |
-| UI 006 · IDE workflow | Pick a known mission or type a source. Keep working when focus changes. | Check dock settings, focus transfer and demo lifetime in IDEA. | Proposed. Diagnose collapse before changing lifecycle. |
+| [UI 004 · Process graph refinement](breed-lab-ui-004.md) | Design service nodes, directed edges, selection and inspection on the accepted UI 003 foundation. | Small matched Compose comparisons with human refinement gates, then isolated IDEA integration. | Delivered in normal plugin on `2bddb67`; installed and activated. Not merged to main. Historical scope correction remains preserved. |
+| [UI 004.0.c · ToolKit integration](breed-lab-ui-004-0-c.md) | Feed the existing Compose graph from published 0.8.0 snapshots and typed Breed interpretations. | Prove consumption, preserve schema 4 and compare the same scene at a human gate. | Delivered and integrated into UI 004; published ToolKit 0.8.0 is consumed. The original preparation entry is historical. |
+| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Read-only selected-mission adoption and bounded local editor completion. | Reuse current renderer; verify source/revision, persistence and connection edits separately. | Backlog reconciled; not started. |
+| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Mission/source selection, focus, navigation and historical catalog access. | Preserve selection, source provenance and read-only history; diagnose focus collapse before lifecycle changes. | Backlog reconciled; not started. |
 | [006 · Shared process model](https://github.com/evoleq/breed/issues/24) | Define stable identities, typed properties, connections, nesting, authority and versions. | Equivalent definitions round-trip and reproduce a run without changing its history. | Planned. |
 | [007 · Gradle Kotlin DSL](https://github.com/evoleq/breed/issues/25) | Configure several named missions and reusable defaults in one project. | Independent consumer, single-mission compatibility and deterministic export without dispatch. | Planned. |
 | [008 · Visual editing](https://github.com/evoleq/breed/issues/26) | Configure components in the inspector, add roles, bind agents and compose subgraphs. | A reviewed edit validates and reloads through the same model. | Planned. |
@@ -41,11 +67,11 @@ Use the accepted UI 003 conversation cards for actor, addressee, time, content a
 
 ### Graph refinements within the existing sequence
 
-Lettered rounds are proposals for separate human decisions within their parent missions. They preserve previous gates, budgets and evidence. No round starts by being listed here.
+The UI 004 interaction rounds below are delivered history. Remaining rounds are proposals for separate human decisions within UI 005/006 or the separate process missions. They preserve previous gates, budgets and evidence. No round starts by being listed here.
 
 | Parent and proposed round | Smallest comparison or check |
 | --- | --- |
-| [UI 004.a–c · Graph interaction](breed-lab-ui-004.md#graph-interaction-contract) | Compare membership menus, then connection gestures, then draft editing in the Compose gallery. Preserve the existing layout and inspection paths. |
+| [UI 004.a–c · Graph interaction](breed-lab-ui-004.md#graph-interaction-contract) | Delivered editor interactions; use their existing production implementation and regression evidence. Outstanding editor capabilities are assigned below, without reopening UI 004. |
 | UI 005.a · Runtime projection | Follow one handoff from sender to recipient to the existing card and back. Compare live, historical and missing evidence for the same graph. |
 | UI 005.b · Human action | Compare an actionable gate with stale, unauthorized and replay views. Start with a synthetic preview. Connecting an actual approval, reply or intervention requires separate authorization. |
 | 006.a · Process semantics | Give the shared model stable references for the applicable Coding Manifest, typed steps, flows, effects and invariants. Test agreement between definition, event and projection. |

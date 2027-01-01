@@ -28,3 +28,22 @@ allowing the existing storage queue to drain. Error reporting and window lifetim
 belong to the IntelliJ adapter; domain transitions and diagram storage remain
 independent of IntelliJ services. This does not guarantee persistence after an
 abrupt process termination.
+
+## Current connection capabilities
+
+The production [connection transition](../breed-lab/src/main/kotlin/org/evoleq/breed/lab/ui/GraphConnection.kt)
+and [context menu](../breed-lab/src/main/kotlin/org/evoleq/breed/lab/ui/GraphEditor.kt)
+provide the following boundary:
+
+| Capability | Delivered behavior |
+| --- | --- |
+| Create a directed connection | Right-drag between nodes or groups. Invalid drops create no connection. |
+| Add, edit or hide an inline label | Context menu on a session draft; label text is bordered on the arrow. |
+| Inspect an observed edge | Read-only inspection/fit; its recorded evidence is not editable. |
+| Move connected nodes/groups | Geometry follows the endpoints; this does not change endpoint identity. |
+| Reconnect an existing arrow to different endpoints | Not implemented. Assigned to UI 005. |
+| Change arrowhead mode or edit endpoint tangents/anchors | No editor action is implemented. Direction rendering is not a direction-editing control. |
+| Preserve new connections after reopening | Not implemented; current drafts remain session-only. Assigned to UI 005. |
+
+The current draft endpoint type supports nodes and groups. Generalized label or
+edge endpoints remain proposals, not a delivered editing capability.
