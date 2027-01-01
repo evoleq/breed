@@ -7,6 +7,49 @@ import java.util.UUID
 import kotlin.test.*
 
 class LocalMissionsTest {
+    @Test fun externalReplayThroughIdeaRoutingProviderPreservesAuthorization() {
+        val resource = requireNotNull(javaClass.classLoader.getResource(
+            "com/intellij/openapi/application/ApplicationManager.class"))
+        // IDEA supplies its own jar URL connection and may omit CodeSource.
+        val archive = resource.toExternalForm().removePrefix("jar:").substringBefore("!/")
+        val jar = java.nio.file.Path.of(java.net.URI.create(archive)).parent.resolve("nio-fs.jar")
+        assertTrue(Files.isRegularFile(jar), "IDE routing boundary jar must be available")
+        java.net.URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
+            val type = loader.loadClass("com.intellij.platform.core.nio.fs.MultiRoutingFileSystemProvider")
+            val provider = type.getConstructor(java.nio.file.spi.FileSystemProvider::class.java)
+                .newInstance(java.nio.file.FileSystems.getDefault().provider()) as java.nio.file.spi.FileSystemProvider
+            val project = Files.createTempDirectory("sample-routing-project")
+            val external = Files.createTempDirectory("sample-routing-source")
+            Files.writeString(external.resolve("pilot.properties"), """
+                mission=sample
+                project=sample-project
+                repository=unused
+                runtimeDirectory=runtime
+                verificationContract=sample-contract
+            """.trimIndent())
+            val genesis = Cooperation.start("sample", listOf(Participant("owner", Role.HUMAN),
+                Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+                verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true))
+            FileMissionStore(external.resolve("runtime"), genesis).transact { Update(it, Unit) }
+            val routedProject = provider.getPath(project.toUri()).toRealPath()
+            val routedSource = provider.getPath(external.toUri())
+            val opened = mutableListOf<java.nio.file.Path>()
+            val local = LocalMissions(routedProject, opened::add)
+            val outcome = runCatching { local.replayExternal(routedSource, routedProject, "sample-project", "sample") }
+            assertTrue(outcome.isSuccess, "Authorized routed replay failed: ${outcome.exceptionOrNull()}")
+            assertEquals(genesis, outcome.getOrThrow().snapshot.state)
+            assertFailsWith<IllegalArgumentException> {
+                local.replayExternal(routedSource, routedProject, "different-project", "sample")
+            }
+            Files.createDirectories(project.resolve(".breed-operator/sample"))
+            opened.clear()
+            assertFailsWith<IllegalArgumentException> {
+                local.replayExternal(routedSource, routedProject, "sample-project", "sample")
+            }
+            assertTrue(opened.isEmpty())
+        }
+    }
+
     @Test fun listingExistingMissionDoesNotCreateLock() {
         val project = Files.createTempDirectory("breed-lab-read-only")
         val folder = Files.createDirectories(project.resolve(".breed-operator/sample"))
