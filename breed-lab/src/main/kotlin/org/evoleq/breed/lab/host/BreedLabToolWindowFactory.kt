@@ -16,6 +16,8 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerListener
@@ -24,7 +26,7 @@ import org.evoleq.breed.lab.LocalMissions
 import org.evoleq.breed.lab.ReplaySelection
 import org.evoleq.breed.lab.ReplayProjection
 import org.evoleq.breed.lab.ui.ReplayPanel
-import org.evoleq.breed.lab.ui.MissionPanel
+import org.evoleq.breed.lab.ui.MissionBrowser
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
@@ -98,9 +100,26 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
             background = { work -> application.executeOnPooledThread { work() } },
             publish = { update -> application.invokeLater { if (!project.isDisposed) update() } },
         )
+        var missionContent: Content? = null
+        val missionHost = MissionGraphHost(catalog,
+            contentIsValid = { !project.isDisposed && !contentManager.isDisposed && missionContent?.isValid == true },
+            capture = { local().replayLocal(it) },
+            background = { work ->
+                val future = application.executeOnPooledThread { work() }
+                val cancel: () -> Unit = { future.cancel(false); Unit }
+                cancel
+            },
+            publish = { update -> application.invokeLater { if (!project.isDisposed) update() } },
+        )
+        val beforeMission = contentManager.contents
         toolWindow.addComposeTab("Mission") {
-            MissionPanel(catalog.cards, catalog.message, catalog.busy, catalog::refresh, catalog.approvalAction(), stale = catalog.stale)
+            MissionBrowser(catalog, missionHost)
         }
+        missionContent = contentManager.contents.singleOrNull { candidate -> beforeMission.none { it === candidate } }
+        missionContent?.let { content ->
+            bindContentLifetime(project, toolWindow, content, missionHost::setActive,
+                missionHost::revokeDisposal, missionHost::cleanupDisposed)
+        } ?: missionHost.dispose()
         val editor = project.getService(LocalGraphEditorHost::class.java)
         toolWindow.addComposeTab("Editor") {
             Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,38 +233,62 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         if (content == null) {
             replayError = "Replay unavailable: could not identify the Replay tab."
         } else {
-            fun reconcile() {
-                requests.setActive(!contentManager.isDisposed && content.isValid &&
-                    contentManager.selectedContent === content)
+            bindContentLifetime(project, toolWindow, content, requests::setActive, requests::dispose) {
+                pending?.cancel(false)
+                pending = null
             }
-            val listener = object : ContentManagerListener {
-                override fun contentAdded(event: ContentManagerEvent) {}
-                override fun contentRemoveQuery(event: ContentManagerEvent) {
-                    if (event.content === content) requests.setActive(false)
-                }
-                override fun contentRemoved(event: ContentManagerEvent) {
-                    if (event.content === content) requests.dispose()
-                }
-                override fun selectionChanged(event: ContentManagerEvent) {
-                    if (event.content === content && event.operation == ContentManagerEvent.ContentOperation.remove)
-                        requests.setActive(false)
-                    else reconcile()
-                }
-            }
-            contentManager.addContentManagerListener(listener)
-            reconcile()
-            Disposer.register(content, Disposable {
-                requests.dispose() // Synchronous admission revocation precedes any queued EDT cleanup.
-                val clearRequest = Runnable {
-                    contentManager.removeContentManagerListener(listener)
-                    pending?.cancel(false)
-                    pending = null
-                }
-                if (application.isDispatchThread) clearRequest.run()
-                else application.invokeLater(clearRequest)
-            })
         }
         catalog.refresh()
+    }
+
+    /** Shared content listener seam. Visibility revokes input; only removal/disposal revokes ownership. */
+    private fun bindContentLifetime(
+        project: Project, toolWindow: ToolWindow, content: Content,
+        setActive: (Boolean) -> Unit, revoke: () -> Unit, cleanup: () -> Unit,
+    ) {
+        val application = ApplicationManager.getApplication()
+        val manager = toolWindow.contentManager
+        lateinit var lifetime: ContentLifetime
+        fun reconcile() {
+            setActive(!lifetime.disposed && !project.isDisposed && !manager.isDisposed && content.isValid &&
+                manager.selectedContent === content && toolWindow.isVisible)
+        }
+        val listener = object : ContentManagerListener {
+            override fun contentAdded(event: ContentManagerEvent) {}
+            override fun contentRemoveQuery(event: ContentManagerEvent) {
+                if (event.content === content) {
+                    lifetime.removalQuery(::reconcile)
+                }
+            }
+            override fun contentRemoved(event: ContentManagerEvent) {
+                if (event.content === content) lifetime.removed()
+            }
+            override fun selectionChanged(event: ContentManagerEvent) {
+                if (event.content === content && event.operation == ContentManagerEvent.ContentOperation.remove)
+                    setActive(false)
+                else reconcile()
+            }
+        }
+        manager.addContentManagerListener(listener)
+        val connection = project.messageBus.connect(content)
+        connection.subscribe(ToolWindowManagerListener.TOPIC, object : ToolWindowManagerListener {
+            override fun stateChanged(toolWindowManager: ToolWindowManager) { reconcile() }
+        })
+        lifetime = ContentLifetime(
+            owner = { clear ->
+                if (application.isDispatchThread) clear() else application.invokeLater { clear() }
+            },
+            later = { update -> application.invokeLater { update() } },
+            setActive = setActive,
+            revoke = revoke,
+            cleanup = {
+                manager.removeContentManagerListener(listener)
+                connection.disconnect()
+                cleanup()
+            },
+        )
+        reconcile()
+        Disposer.register(content, Disposable { lifetime.dispose() })
     }
 
     private data class LoadedReplay(

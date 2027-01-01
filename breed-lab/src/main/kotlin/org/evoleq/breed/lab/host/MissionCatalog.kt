@@ -25,6 +25,20 @@ internal class MissionCatalog(
     var busy by mutableStateOf(false)
         private set
 
+    class Observation internal constructor(val card: LocalMission, val generation: Long)
+    val successfulGeneration: Long get() = generation
+    private val loadListeners = mutableSetOf<() -> Unit>()
+    fun observe(card: LocalMission): Observation? =
+        if (!busy && !stale && cards.any { it === card } && card.error == null &&
+            card.id.isNotBlank() && card.revision != null && card.revision >= 0)
+            Observation(card, generation) else null
+    fun current(observation: Observation): Boolean =
+        observation.generation == generation && observe(observation.card) != null
+    fun onLoadStart(listener: () -> Unit): () -> Unit {
+        loadListeners += listener
+        return { loadListeners -= listener }
+    }
+
     fun refresh() = load()
 
     fun approvalAction(): (LocalMission) -> Unit {
@@ -45,6 +59,8 @@ internal class MissionCatalog(
             return
         }
         busy = true
+        // Busy revokes observations before listeners clear pending graph ownership.
+        loadListeners.toList().forEach { it() }
         background {
             val outcome = card?.let {
                 runCatching { approve(it) }.getOrElse { failure ->

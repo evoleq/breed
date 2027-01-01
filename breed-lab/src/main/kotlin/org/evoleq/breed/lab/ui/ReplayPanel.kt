@@ -176,17 +176,7 @@ internal fun ReplayPanel(
                         nodes.firstOrNull { it.id == selection.id }?.let { Text(it.label) }
                     }
                     val sharedRead = interaction.selected?.takeIf { interaction.publication is ReplayPublication.Fresh }?.let { target -> interaction.pair?.let { inspectReplayTarget(it, target) } }
-                    if (sharedGraph) {
-                        Text("Prefix: r${frame.revision} · Selected: ${interaction.selected ?: "none"}")
-                        interaction.selected?.let { target ->
-                            val projection = interaction.pair?.projection
-                            Text(when (target) {
-                                is GraphTarget.Edge -> projection?.edges?.firstOrNull { it.id == target.id }?.label.orEmpty()
-                                is GraphTarget.Node -> projection?.nodes?.firstOrNull { it.id == target.id }?.title.orEmpty()
-                                else -> ""
-                            })
-                        }
-                    }
+                    if (sharedGraph) ReplayTargetEvidence(interaction)
                     val sharedIds = (sharedRead as? ReplayInspection.Present)?.events?.mapNotNull { it.event?.id }?.toSet().orEmpty()
                     for (step in replay.timelineAt(frame.revision)) {
                         val event = step.event
