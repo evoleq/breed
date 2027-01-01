@@ -14,14 +14,17 @@ import java.util.concurrent.CancellationException
 internal sealed interface MissionGraphState {
     data object Cards : MissionGraphState
     data object CatalogChanged : MissionGraphState
+    data class CatalogInvalidated(val selection: MissionGraphSelection, val capturedRevision: Long?) : MissionGraphState
     data class Loading(val selection: MissionGraphSelection) : MissionGraphState
-    data class Captured(val result: MissionGraphResult) : MissionGraphState
+    data class Captured(val result: MissionGraphResult, val selection: MissionGraphSelection? = null,
+        val capturedRevision: Long? = null) : MissionGraphState
     data class Unavailable(val selection: MissionGraphSelection, val message: String) : MissionGraphState
 }
 
 private sealed interface MissionGraphEvent {
     data class Start(val selection: MissionGraphSelection) : MissionGraphEvent
-    data class Complete(val result: MissionGraphResult) : MissionGraphEvent
+    data class Complete(val result: MissionGraphResult, val selection: MissionGraphSelection,
+        val capturedRevision: Long? = null) : MissionGraphEvent
     data class Failed(val selection: MissionGraphSelection, val message: String) : MissionGraphEvent
     data class Reset(val state: MissionGraphState) : MissionGraphEvent
 }
@@ -32,7 +35,15 @@ private fun missionGraphFlow() = Flow<MissionGraphState, MissionGraphEvent, Capt
     on<MissionGraphEvent.Start> { _, event ->
         Evolve(MissionGraphState.Loading(event.selection), CaptureMissionGraph(event.selection))
     }
-    on<MissionGraphEvent.Complete> { _, event -> Evolve(MissionGraphState.Captured(event.result)) }
+    on<MissionGraphEvent.Complete> { _, event ->
+        val revision = event.capturedRevision ?: when (val result = event.result) {
+            is MissionGraphResult.Ready -> result.publication.pair.key.revision
+            is MissionGraphResult.Conflict -> result.capturedRevision
+            is MissionGraphResult.ProjectionFailed -> result.capturedRevision
+            is MissionGraphResult.Unavailable -> null
+        }
+        Evolve(MissionGraphState.Captured(event.result, event.selection, revision))
+    }
     on<MissionGraphEvent.Failed> { _, event -> Evolve(MissionGraphState.Unavailable(event.selection, event.message)) }
     on<MissionGraphEvent.Reset> { _, event -> Evolve(event.state) }
 }
@@ -55,8 +66,17 @@ internal class MissionGraphHost(
     private data class Blocked(val observation: MissionCatalog.Observation, val conflict: MissionGraphResult.Conflict)
     private val conflicts = mutableListOf<Blocked>()
     private val detach = catalog.onLoadStart {
+        val invalidated = when (val previous = state) {
+            is MissionGraphState.Loading -> MissionGraphState.CatalogInvalidated(previous.selection, null)
+            is MissionGraphState.Unavailable -> MissionGraphState.CatalogInvalidated(previous.selection, null)
+            is MissionGraphState.Captured -> previous.selection?.let {
+                MissionGraphState.CatalogInvalidated(it, previous.capturedRevision)
+            } ?: MissionGraphState.CatalogChanged
+            is MissionGraphState.CatalogInvalidated -> previous
+            else -> MissionGraphState.CatalogChanged
+        }
         clearOwnership()
-        evolve(MissionGraphEvent.Reset(MissionGraphState.CatalogChanged))
+        evolve(MissionGraphEvent.Reset(invalidated))
     }
     var state by mutableStateOf<MissionGraphState>(MissionGraphState.Cards)
         private set
@@ -101,7 +121,8 @@ internal class MissionGraphHost(
             it.observation.card === card && it.observation.generation == observation.generation
         }
         if (blocked != null) {
-            evolve(MissionGraphEvent.Complete(MissionGraphResult.Unavailable(MissionGraphFailure.CatalogRefreshRequired)))
+            evolve(MissionGraphEvent.Complete(MissionGraphResult.Unavailable(MissionGraphFailure.CatalogRefreshRequired),
+                selection, blocked.conflict.capturedRevision))
             return
         }
         val request = requests.begin("local:${selection.sourceId}:${selection.mission}")
@@ -122,7 +143,7 @@ internal class MissionGraphHost(
                             cancel = null
                             outcome.onSuccess { result ->
                                 if (result is MissionGraphResult.Conflict) conflicts += Blocked(observation, result)
-                                evolve(MissionGraphEvent.Complete(result))
+                                evolve(MissionGraphEvent.Complete(result, selection))
                             }.onFailure { failure ->
                                 evolve(MissionGraphEvent.Failed(selection,
                                     "Mission graph unavailable: ${failure.message ?: failure.javaClass.simpleName}"))

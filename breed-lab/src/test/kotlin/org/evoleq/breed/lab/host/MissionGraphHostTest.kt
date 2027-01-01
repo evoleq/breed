@@ -8,6 +8,35 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class MissionGraphHostTest {
+    @Test fun typedMissingFrameRetainsSelectedSourceAndCardRevision() {
+        val f = Fixture()
+        f.missingFrame = true
+        f.host.openAction(f.a)(); f.finish()
+        val view = missionGraphView(f.host.state)
+        assertEquals("source-a", view.selection?.sourceId)
+        assertEquals(0L, view.selection?.cardRevision)
+        assertContains(view.status, "Captured revision: unknown")
+    }
+    @Test fun catalogInvalidationRetainsSelectedOpeningAndKnownCapture() {
+        val f = Fixture()
+        f.host.openAction(f.a)(); f.finish()
+        f.catalog.refresh()
+        val view = missionGraphView(f.host.state)
+        assertEquals("source-a", view.selection?.sourceId)
+        assertEquals(0L, view.selection?.cardRevision)
+        assertContains(view.status, "Captured revision: r0")
+    }
+    @Test fun blockedConflictRetainsOpeningAndPreviouslyKnownCapture() {
+        val f = Fixture()
+        val card = f.a.copy(revision = 1)
+        f.listing = listOf(card); f.reload()
+        f.host.openAction(card)(); f.finish()
+        f.host.backAction()(); f.host.openAction(card)()
+        val view = missionGraphView(f.host.state)
+        assertEquals("source-a", view.selection?.sourceId)
+        assertEquals(1L, view.selection?.cardRevision)
+        assertContains(view.status, "Captured revision: r0")
+    }
     @Test fun matchingPublicationBackAndFreshRecoveryRejectOldCallbacks() {
         val f = Fixture()
         f.host.openAction(f.a)()
@@ -35,10 +64,10 @@ class MissionGraphHostTest {
         val oldOpen = f.host.openAction(f.a)
         oldOpen()
         f.catalog.refresh()
-        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        assertIs<MissionGraphState.CatalogInvalidated>(f.host.state)
         assertEquals(1, f.cancels)
         f.finish()
-        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        assertIs<MissionGraphState.CatalogInvalidated>(f.host.state)
         f.catalogWork.removeFirst()()
         oldOpen()
         assertTrue(f.work.isEmpty())
@@ -101,7 +130,7 @@ class MissionGraphHostTest {
         f.host.openAction(f.a)(); f.host.backAction()(); f.finish()
         assertEquals(MissionGraphState.Cards, f.host.state)
         f.host.openAction(f.a)(); f.failRead = true; f.reload(); f.finish()
-        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        assertIs<MissionGraphState.CatalogInvalidated>(f.host.state)
         f.host.openAction(f.a)(); assertTrue(f.work.isEmpty())
         f.failRead = false; f.reload(); f.host.openAction(f.a)()
         f.host.dispose(); f.finish()
@@ -129,9 +158,9 @@ class MissionGraphHostTest {
         f.listing = listOf(card); f.reload()
         f.host.openAction(card)()
         f.catalog.approvalAction()(card)
-        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        assertIs<MissionGraphState.CatalogInvalidated>(f.host.state)
         f.finish()
-        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        assertIs<MissionGraphState.CatalogInvalidated>(f.host.state)
         f.catalogWork.removeFirst()()
         assertEquals(1, f.approvals)
         f.host.openAction(card)()
@@ -156,6 +185,7 @@ class MissionGraphHostTest {
         var listing = listOf(a, b)
         var valid = true
         var cancelCapture = false
+        var missingFrame = false
         var fail = false
         var failRead = false
         var reads = 0
@@ -174,7 +204,7 @@ class MissionGraphHostTest {
             val state = Cooperation.start(card.id, listOf(Participant("owner", Role.HUMAN),
                 Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)))
             ReplayProjection(state.participants,
-                listOf(ReplayRevision(0, state.phase, null, null, emptyList(), emptyList(), null)), Snapshot(state))
+                if (missingFrame) emptyList() else listOf(ReplayRevision(0, state.phase, null, null, emptyList(), emptyList(), null)), Snapshot(state))
         }, { job -> work.addLast(job); { cancels++ } }, { ui.addLast(it) })
         init { reload(); host.setActive(true) }
         fun reload() { catalog.refresh(); catalogWork.removeFirst()() }

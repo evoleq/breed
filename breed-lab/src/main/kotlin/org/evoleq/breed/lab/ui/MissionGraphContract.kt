@@ -16,7 +16,7 @@ internal sealed interface MissionGraphResult {
     data class Ready(val selection: MissionGraphSelection, val publication: ReplayPublication.Fresh) : MissionGraphResult
     data class Conflict(val selection: MissionGraphSelection, val capturedRevision: Long) : MissionGraphResult
     data class Unavailable(val reason: MissionGraphFailure) : MissionGraphResult
-    data class ProjectionFailed(val publication: ReplayPublication) : MissionGraphResult
+    data class ProjectionFailed(val publication: ReplayPublication, val capturedRevision: Long? = null) : MissionGraphResult
 }
 
 /** Pure Mission decision only. The caller retains conflict across Back until a successful catalog reload. */
@@ -53,6 +53,6 @@ internal fun missionGraph(
     // Each call describes a new acquisition result. No preceding pair can leak into failed capture.
     return when (val publication = replayPublication(null, acquisition, latest.revision, result)) {
         is ReplayPublication.Fresh -> MissionGraphResult.Ready(selection, publication)
-        else -> MissionGraphResult.ProjectionFailed(publication)
+        else -> MissionGraphResult.ProjectionFailed(publication, latest.revision)
     }
 }

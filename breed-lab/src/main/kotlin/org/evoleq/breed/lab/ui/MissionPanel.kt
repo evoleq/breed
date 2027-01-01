@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -18,10 +19,12 @@ import org.jetbrains.jewel.ui.component.Text
 
 @Composable
 internal fun MissionPanel(missions: List<LocalMission>, message: String?, busy: Boolean,
-                          onRefresh: () -> Unit, onApprove: (LocalMission) -> Unit, stale: Boolean = false) {
+                          onRefresh: () -> Unit, onApprove: (LocalMission) -> Unit, stale: Boolean = false,
+                          scroll: ScrollState = rememberScrollState(),
+                          graphAction: ((LocalMission) -> (() -> Unit)?)? = null) {
     MissionPanelContent(
         missions, message, busy, onRefresh, onApprove,
-        stale = stale,
+        stale = stale, scroll = scroll, graphAction = graphAction,
         text = { Text(it) },
         button = { label, enabled, action ->
             DefaultButton(onClick = action, enabled = enabled) { Text(label) }
@@ -43,9 +46,11 @@ internal fun MissionPanelContent(
     showRefresh: Boolean = true,
     emptyMessage: String = "No missions found in .breed-operator/*/pilot.properties for this project.",
     stale: Boolean = false,
+    scroll: ScrollState = rememberScrollState(),
+    graphAction: ((LocalMission) -> (() -> Unit)?)? = null,
 ) {
     Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = Modifier.verticalScroll(scroll).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         text("Local missions")
@@ -69,6 +74,7 @@ internal fun MissionPanelContent(
                 mission.revision?.let { text("Revision: $it") }
                 if (mission.error == null) text("Next step: ${mission.next}")
             }
+            graphAction?.invoke(mission)?.let { open -> button("Graph", !busy && !stale, open) }
             if (mission.error == null) {
                 approvalButton(mission, busy, stale)?.let { approval ->
                     button(approval.label, approval.enabled) { if (approval.enabled) onApprove(mission) }

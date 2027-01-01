@@ -283,3 +283,10 @@ tasks.register<JavaExec>("runReplayShowcase") {
     mainClass = "org.evoleq.breed.lab.ui.ReplayShowcaseKt"
     // No bundled native path: Skiko loads the native artifact from this isolated runtime.
 }
+
+// Same isolated standalone Jewel graph as Replay; fixtures and entry remain test-only.
+tasks.register<JavaExec>("runMissionGraphShowcase") {
+    dependsOn(tasks.testClasses, reportReplayShowcaseClasspath)
+    classpath = replayShowcaseClasspath
+    mainClass = "org.evoleq.breed.lab.ui.MissionGraphShowcaseKt"
+}

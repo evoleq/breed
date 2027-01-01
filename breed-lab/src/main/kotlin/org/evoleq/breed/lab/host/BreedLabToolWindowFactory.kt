@@ -26,7 +26,7 @@ import org.evoleq.breed.lab.LocalMissions
 import org.evoleq.breed.lab.ReplaySelection
 import org.evoleq.breed.lab.ReplayProjection
 import org.evoleq.breed.lab.ui.ReplayPanel
-import org.evoleq.breed.lab.ui.MissionPanel
+import org.evoleq.breed.lab.ui.MissionBrowser
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
@@ -113,13 +113,12 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         )
         val beforeMission = contentManager.contents
         toolWindow.addComposeTab("Mission") {
-            MissionPanel(catalog.cards, catalog.message, catalog.busy, catalog::refresh, catalog.approvalAction(), stale = catalog.stale)
+            MissionBrowser(catalog, missionHost)
         }
         missionContent = contentManager.contents.singleOrNull { candidate -> beforeMission.none { it === candidate } }
         missionContent?.let { content ->
             bindContentLifetime(project, toolWindow, content, missionHost::setActive, missionHost::dispose) {}
         } ?: missionHost.dispose()
-        // Graph entry/detail presentation is deliberately deferred to the separately approved view stage.
         val editor = project.getService(LocalGraphEditorHost::class.java)
         toolWindow.addComposeTab("Editor") {
             Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
