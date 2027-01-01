@@ -47,3 +47,34 @@ No runtime write is authorized by this roadmap. Process definition editing,
 resource management and role configuration retain the separate 006–009 process
 sequence. ToolKit research, subgraph simulation, CoEvolution and general
 interaction-framework development are not UI 005 completion requirements.
+
+## Prepared baseline and first acceptance gate · 2027-01-01
+
+Preparation is based on [`64f498f`](https://github.com/evoleq/breed/commit/64f498fe8de947585f23203b20ede600a278db70).
+Its [Core CI](https://github.com/evoleq/breed/actions/runs/53126973234) passed;
+product-code verification remains the delivered `2bddb67` Lab baseline. Neither
+preparation nor earlier Replay acceptance establishes this new Mission-tab view.
+
+The first bounded stage is the selected-Mission-tab read-only graph inherited
+from UI 004.g. It keeps existing conversation cards and manual refresh. The next
+start decision would permit independent planning only; implementation needs its
+later plan gate. Reconnect, content persistence and profiles follow through
+explicit stage decisions and are not part of this first implementation budget.
+
+| First-stage contract | Acceptance observation |
+| --- | --- |
+| Source identity | Selected mission, source, acquisition and captured revision agree; mismatches are visible. |
+| Projection and inspection | Existing shared graph and paired evidence; known prefix only; inspect a node, aggregate edge or label and return to existing cards. |
+| Refresh and failure | Source/revision changes revoke stale callbacks; unavailable/stale/recovered states are explicit and a fresh positive recovery is demonstrated. |
+| Authority | Read-only graph cannot enable approvals or dispatch work; existing Mission approval behavior remains unchanged. |
+| Delivery | Announced Compose comparison, then one bounded installed-plugin check, affected regressions, exact-candidate CI/ZIP provenance and independent review. |
+
+Reuse [MissionPanel](../breed-lab/src/main/kotlin/org/evoleq/breed/lab/ui/MissionPanel.kt),
+[MissionCatalog](../breed-lab/src/main/kotlin/org/evoleq/breed/lab/host/MissionCatalog.kt),
+[ReplayGraphSlot](../breed-lab/src/main/kotlin/org/evoleq/breed/lab/ui/ReplayGraphSlot.kt),
+[ReplayRequests](../breed-lab/src/main/kotlin/org/evoleq/breed/lab/host/ReplayRequests.kt)
+and [failure publication](../breed-lab/src/main/kotlin/org/evoleq/breed/lab/ui/ReplayPublication.kt).
+Compare direct reuse with only the narrow extraction the new consumer actually
+requires. Preserve domain/geometry separation, actual ToolKit composition and
+one authority for each effect. Broader lifecycle/platform work is selected only
+when needed to satisfy this consumer's contract.
