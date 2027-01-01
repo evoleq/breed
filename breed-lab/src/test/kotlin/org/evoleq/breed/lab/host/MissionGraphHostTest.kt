@@ -1,0 +1,184 @@
+package org.evoleq.breed.lab.host
+
+import org.evoleq.breed.core.*
+import org.evoleq.breed.lab.*
+import org.evoleq.breed.lab.ui.*
+import org.evoleq.breed.runner.Snapshot
+import java.nio.file.Path
+import kotlin.test.*
+
+class MissionGraphHostTest {
+    @Test fun matchingPublicationBackAndFreshRecoveryRejectOldCallbacks() {
+        val f = Fixture()
+        f.host.openAction(f.a)()
+        assertIs<MissionGraphState.Loading>(f.host.state)
+        f.finish()
+        val ready = f.ready()
+        assertEquals("a", ready.selection.mission)
+        assertEquals(f.a.config.toString(), ready.publication.pair.key.acquisition.sourceId)
+        assertEquals(0L, ready.publication.pair.key.revision)
+        var hits = 0
+        val old = f.host.action { hits++ }
+        f.host.backAction()()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        old()
+        assertEquals(0, hits)
+        assertEquals(1, f.reads)
+        f.host.openAction(f.a)(); f.finish()
+        f.host.action { hits++ }()
+        assertEquals(1, hits)
+        assertEquals(listOf(f.a, f.a), f.captures)
+        assertEquals(0, f.approvals)
+    }
+    @Test fun equalCardReloadInvalidatesBeforeSettlementAndRejectsLateSuccess() {
+        val f = Fixture()
+        val oldOpen = f.host.openAction(f.a)
+        oldOpen()
+        f.catalog.refresh()
+        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        assertEquals(1, f.cancels)
+        f.finish()
+        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        f.catalogWork.removeFirst()()
+        oldOpen()
+        assertTrue(f.work.isEmpty())
+        f.host.openAction(f.a)(); f.finish(); f.ready()
+    }
+    @Test fun replacementRejectsQueuedSuccessAndFailureAndReadsOnlySelectedSource() {
+        val f = Fixture()
+        f.host.openAction(f.a)(); f.work.removeFirst()()
+        f.host.openAction(f.b)()
+        f.ui.removeFirst()()
+        assertIs<MissionGraphState.Loading>(f.host.state)
+        f.fail = true; f.work.removeFirst()(); f.fail = false
+        f.host.openAction(f.a)()
+        f.ui.removeFirst()()
+        assertIs<MissionGraphState.Loading>(f.host.state)
+        f.finish(); assertEquals("a", f.ready().selection.mission)
+        assertEquals(listOf(f.a, f.b, f.a), f.captures)
+        assertEquals(0, f.approvals)
+    }
+    @Test fun failedNewAcquisitionCannotShowPriorPairAndRetryIsPositive() {
+        val f = Fixture()
+        f.host.openAction(f.a)(); f.finish()
+        val first = f.ready().publication.pair.key.acquisition
+        f.host.refreshAction()()
+        assertIs<MissionGraphState.Loading>(f.host.state)
+        f.fail = true; f.finish()
+        assertContains(assertIs<MissionGraphState.Unavailable>(f.host.state).message, "capture unavailable")
+        f.fail = false; f.host.refreshAction()(); f.finish()
+        assertNotEquals(first.captureId, f.ready().publication.pair.key.acquisition.captureId)
+    }
+    @Test fun hiddenCaptureMayFinishButOldCallbacksNeverRevive() {
+        val f = Fixture()
+        f.host.openAction(f.a)()
+        val back = f.host.backAction()
+        f.host.setActive(false)
+        f.finish(); f.ready()
+        back(); f.ready()
+        f.host.setActive(true)
+        back(); f.ready()
+        f.host.backAction()()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        f.host.openAction(f.a)(); f.finish(); f.ready()
+    }
+    @Test fun conflictSurvivesBackButIsScopedToExactSourceAndCard() {
+        val f = Fixture()
+        val conflicted = f.a.copy(revision = 1)
+        f.listing = listOf(conflicted, f.b); f.reload()
+        f.host.openAction(conflicted)(); f.finish()
+        assertIs<MissionGraphResult.Conflict>(assertIs<MissionGraphState.Captured>(f.host.state).result)
+        f.host.backAction()(); f.host.openAction(conflicted)()
+        assertEquals(MissionGraphResult.Unavailable(MissionGraphFailure.CatalogRefreshRequired),
+            assertIs<MissionGraphState.Captured>(f.host.state).result)
+        assertTrue(f.work.isEmpty())
+        f.host.backAction()(); f.host.openAction(f.b)(); f.finish(); f.ready()
+        f.listing = listOf(f.a, f.b); f.reload()
+        f.host.openAction(f.a)(); f.finish(); f.ready()
+    }
+    @Test fun backDisposalAndFailedCatalogRejectLateResults() {
+        val f = Fixture()
+        f.host.openAction(f.a)(); f.host.backAction()(); f.finish()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        f.host.openAction(f.a)(); f.failRead = true; f.reload(); f.finish()
+        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        f.host.openAction(f.a)(); assertTrue(f.work.isEmpty())
+        f.failRead = false; f.reload(); f.host.openAction(f.a)()
+        f.host.dispose(); f.finish()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+        f.host.setActive(true); f.host.openAction(f.a)()
+        assertTrue(f.work.isEmpty())
+    }
+    @Test fun conflictDoesNotBlockAnotherCardOrAnotherSourceWithSameMission() {
+        val f = Fixture()
+        val conflicted = f.a.copy(revision = 1)
+        val otherSource = f.a.copy(config = Path.of("other-source"))
+        f.listing = listOf(conflicted, f.a, otherSource); f.reload()
+        f.host.openAction(conflicted)(); f.finish()
+        assertIs<MissionGraphResult.Conflict>(assertIs<MissionGraphState.Captured>(f.host.state).result)
+        f.host.backAction()(); f.host.openAction(otherSource)(); f.finish()
+        assertEquals("other-source", f.ready().selection.sourceId)
+        f.host.backAction()(); f.host.openAction(f.a)(); f.finish(); f.ready()
+        f.host.backAction()(); f.host.openAction(conflicted)()
+        assertEquals(MissionGraphResult.Unavailable(MissionGraphFailure.CatalogRefreshRequired),
+            assertIs<MissionGraphState.Captured>(f.host.state).result)
+    }
+    @Test fun approvalReloadRevokesGraphAndRemovalValidityRejectsPublication() {
+        val f = Fixture()
+        val card = f.a.copy(approvalTarget = "plan")
+        f.listing = listOf(card); f.reload()
+        f.host.openAction(card)()
+        f.catalog.approvalAction()(card)
+        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        f.finish()
+        assertEquals(MissionGraphState.CatalogChanged, f.host.state)
+        f.catalogWork.removeFirst()()
+        assertEquals(1, f.approvals)
+        f.host.openAction(card)()
+        f.valid = false
+        f.finish()
+        assertIs<MissionGraphState.Loading>(f.host.state)
+        f.host.dispose()
+        assertEquals(MissionGraphState.Cards, f.host.state)
+    }
+    @Test fun platformCancellationEscapesWithoutUnavailablePublication() {
+        val f = Fixture()
+        f.host.openAction(f.a)()
+        f.cancelCapture = true
+        assertFailsWith<java.util.concurrent.CancellationException> { f.work.removeFirst()() }
+        assertTrue(f.ui.isEmpty())
+        f.cancelCapture = false
+        f.host.refreshAction()(); f.finish(); f.ready()
+    }
+    private class Fixture {
+        val a = LocalMission("a", Path.of("source-a"), Phase.INITIAL_GATE, 0, "Owner")
+        val b = a.copy(id = "b", config = Path.of("source-b"))
+        var listing = listOf(a, b)
+        var valid = true
+        var cancelCapture = false
+        var fail = false
+        var failRead = false
+        var reads = 0
+        var approvals = 0
+        var cancels = 0
+        val captures = mutableListOf<LocalMission>()
+        val work = ArrayDeque<() -> Unit>()
+        val ui = ArrayDeque<() -> Unit>()
+        val catalogWork = ArrayDeque<() -> Unit>()
+        val catalog = MissionCatalog(true, { reads++; check(!failRead); listing },
+            { approvals++; "unexpected" }, { catalogWork.addLast(it) }, { it() })
+        val host = MissionGraphHost(catalog, { valid }, { card ->
+            captures += card
+            if (cancelCapture) throw java.util.concurrent.CancellationException("cancelled")
+            check(!fail) { "capture unavailable" }
+            val state = Cooperation.start(card.id, listOf(Participant("owner", Role.HUMAN),
+                Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)))
+            ReplayProjection(state.participants,
+                listOf(ReplayRevision(0, state.phase, null, null, emptyList(), emptyList(), null)), Snapshot(state))
+        }, { job -> work.addLast(job); { cancels++ } }, { ui.addLast(it) })
+        init { reload(); host.setActive(true) }
+        fun reload() { catalog.refresh(); catalogWork.removeFirst()() }
+        fun finish() { work.removeFirst()(); ui.removeFirst()() }
+        fun ready() = assertIs<MissionGraphResult.Ready>(assertIs<MissionGraphState.Captured>(host.state).result)
+    }
+}

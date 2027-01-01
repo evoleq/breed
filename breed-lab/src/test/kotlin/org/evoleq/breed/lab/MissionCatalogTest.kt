@@ -119,6 +119,33 @@ class MissionCatalogTest {
         }
     }
 
+    @Test fun inspectionObservationIsIndependentOfApprovalAndRevokedAtLoadStart() {
+        val lab = Fixture()
+        lab.listing = listOf(lab.card.copy(approvalTarget = null))
+        lab.refresh()
+        val card = lab.catalog.cards.single()
+        val observed = assertNotNull(lab.catalog.observe(card))
+        assertTrue(lab.catalog.current(observed))
+        assertNull(lab.catalog.observe(card.copy()))
+        val generation = lab.catalog.successfulGeneration
+        var invalidated = 0
+        lab.catalog.onLoadStart {
+            invalidated++
+            assertFalse(lab.catalog.current(observed))
+        }
+        lab.catalog.refresh()
+        assertEquals(1, invalidated)
+        assertNull(lab.catalog.observe(card))
+        lab.finish()
+        assertEquals(generation + 1, lab.catalog.successfulGeneration)
+        assertFalse(lab.catalog.current(observed))
+        assertNotNull(lab.catalog.observe(card))
+        lab.readFails = true
+        lab.refresh()
+        assertNull(lab.catalog.observe(card))
+        assertTrue(lab.approvals.isEmpty())
+    }
+
     private class Fixture {
         val card = LocalMission("sample", Path.of("sample"), Phase.INITIAL_GATE, 1L, "Owner", "plan")
         var listing = listOf(card)
