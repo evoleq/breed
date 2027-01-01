@@ -12,9 +12,11 @@ Breed Lab should let a person see how a process is composed, follow a concrete r
 [Core CI](https://github.com/evoleq/breed/actions/runs/53021157393) and
 [Lab CI](https://github.com/evoleq/breed/actions/runs/53021157327) passed on that
 candidate. The accepted implementation is in the production source set, and the
-plugin has been installed and activated in the owner's IDE. Integration into
-`main` remains pending; delivered does not mean merged or a rewritten historical
-mission outcome. See [the editor guide](local-graph-editor.md) for storage limits.
+plugin has been installed and activated in the owner's IDE. UI 004 was subsequently merged through [PR #82](https://github.com/evoleq/breed/pull/82)
+at [`e520396`](https://github.com/evoleq/breed/commit/e5203969af6b3577e6a33b096790479172401b18).
+[Core](https://github.com/evoleq/breed/actions/runs/53196427254) and
+[Lab CI](https://github.com/evoleq/breed/actions/runs/53196427220) passed on main.
+Delivery and integration do not rewrite historical mission outcomes. See [the editor guide](local-graph-editor.md) for storage limits.
 
 This status supersedes preparation-only statements in the dated UI-004 entries
 below. Those entries retain their original scope, decisions and evidence limits.
@@ -22,7 +24,7 @@ The original **Mission 004** and **UI 004** are distinct sequences.
 
 | Remaining UI milestone | Bounded outcome | Status |
 | --- | --- | --- |
-| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Bring the accepted read-only renderer to a selected Mission-tab run; complete local connection editing and persistence in independently accepted slices. | Prepared at `64f498f`; first stage inherits UI 004.g. Not started. |
+| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Bring the accepted read-only renderer to a selected Mission-tab run; complete local connection editing and persistence in independently accepted slices. | First read-only stage accepted on `7a2c746`; integration pending. Further editor capabilities remain separately scoped. |
 | [UI 006 · IDE workflow](breed-lab-ui-006.md) | Improve mission/source selection, navigation, focus and historical catalog access around the delivered graph. | Reallocated backlog only; not started. |
 
 UI 004 receives no further alphabetic delivery prerequisites. Unfinished scope
@@ -50,9 +52,9 @@ Numbers identify development missions and their original intended outcomes. The 
 | [UI 001 · Follow a mission](breed-lab-ui-001.md) | Keep the service graph visible, select a source and follow its conversation at a chosen revision. | Stable controls, accessible graph, synchronized history and authorized read-only replay on 001–004. | First slice merged via #33. |
 | [UI 002 · Component previews](breed-lab-ui-002.md) | Iterate with the owner on a real Compose component using safe example data. | Compare two small edits in a running preview and check fidelity in IDEA. | Accepted through UI 002.1 with two documented historical exceptions. |
 | [UI 003 · Visual foundations](breed-lab-ui-003.md) | Establish a first vocabulary for spacing, type, contrast, roles, status and interaction. | Try narrow and wide layouts in both themes with text cues independent of color. | DONE on 6208c69. Owner visual acceptance, independent review and CI passed. Merged through [PR #36](https://github.com/evoleq/breed/pull/36) at `87bc7e0`. Provisional until exercised in UI 004 and 005. |
-| [UI 004 · Process graph refinement](breed-lab-ui-004.md) | Design service nodes, directed edges, selection and inspection on the accepted UI 003 foundation. | Small matched Compose comparisons with human refinement gates, then isolated IDEA integration. | Delivered in normal plugin on `2bddb67`; installed and activated. Not merged to main. Historical scope correction remains preserved. |
+| [UI 004 · Process graph refinement](breed-lab-ui-004.md) | Design service nodes, directed edges, selection and inspection on the accepted UI 003 foundation. | Small matched Compose comparisons with human refinement gates, then isolated IDEA integration. | Delivered in normal plugin on `2bddb67`; merged through [PR #82](https://github.com/evoleq/breed/pull/82) at `e520396`. Historical scope correction remains preserved. |
 | [UI 004.0.c · ToolKit integration](breed-lab-ui-004-0-c.md) | Feed the existing Compose graph from published 0.8.0 snapshots and typed Breed interpretations. | Prove consumption, preserve schema 4 and compare the same scene at a human gate. | Delivered and integrated into UI 004; published ToolKit 0.8.0 is consumed. The original preparation entry is historical. |
-| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Read-only selected-mission adoption and bounded local editor completion. | Reuse current renderer; verify source/revision, persistence and connection edits separately. | Prepared from `64f498f`; selected-mission read-only stage first. Not started. |
+| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Read-only selected-mission adoption and bounded local editor completion. | Reuse current renderer; verify source/revision, persistence and connection edits separately. | First selected-mission read-only stage accepted on `7a2c746`, pending integration; endpoint editing, persistence and profiles remain follow-up slices. |
 | [UI 006 · IDE workflow](breed-lab-ui-006.md) | Mission/source selection, focus, navigation and historical catalog access. | Preserve selection, source provenance and read-only history; diagnose focus collapse before lifecycle changes. | Backlog reconciled; not started. |
 | [006 · Shared process model](https://github.com/evoleq/breed/issues/24) | Define stable identities, typed properties, connections, nesting, authority and versions. | Equivalent definitions round-trip and reproduce a run without changing its history. | Planned. |
 | [007 · Gradle Kotlin DSL](https://github.com/evoleq/breed/issues/25) | Configure several named missions and reusable defaults in one project. | Independent consumer, single-mission compatibility and deterministic export without dispatch. | Planned. |
