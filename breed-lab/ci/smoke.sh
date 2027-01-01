@@ -392,6 +392,47 @@ recorded_approval_point() {
     }' "$1"
 }
 
+# Pure decision over panel-coordinate OCR. PSM11 splits the label into blocks;
+# join only vertically aligned words, then require the entire semantic row.
+initial_approval_row() {
+  awk -F '\t' '
+    $1 == 5 && $12 != "" {
+      n++; x[n]=$7; y[n]=$8; w[n]=$9; h[n]=$10; text[n]=tolower($12)
+      if (text[n] == "approve") { approvals++; a=n }
+      if (text[n] == "history" || text[n] == "h") { histories++; history_y=$8 }
+    }
+    END {
+      if (approvals != 1 || histories != 1 || y[a]+h[a] >= history_y) exit 1
+      # Include every word on the row, including quoted/message prefixes.
+      for (i=1; i<=n; i++)
+        if (y[i]-y[a] >= -5 && y[i]-y[a] <= 5) row[++count]=i
+      for (i=1; i<=count; i++) for (j=i+1; j<=count; j++)
+        if (x[row[j]] < x[row[i]]) { t=row[i]; row[i]=row[j]; row[j]=t }
+      if (count != 3 || row[1] != a) exit 1
+      b=row[2]; c=row[3]
+      # Pinned PSM11 evidence reads initial as a 1px-wide i at +56.
+      # Accept that measured artifact only, never arbitrary missing label text.
+      initial=(text[b] == "initial" ||
+        (text[b] == "i" && w[b] == 1 && x[b]-x[a] == 56 && y[b]-y[a] == 3))
+      if (!initial || text[c] != "plan" || x[b] <= x[a]+w[a] ||
+          x[c] <= x[b]+w[b] || x[c]-x[a] < 50 || x[c]-x[a] > 140 ||
+          w[a] <= 0 || h[a] <= 0 || w[c] <= 0) exit 1
+      print x[a]+int(w[a]/2), y[a]+int(h[a]/2), x[a]-7, x[c]+w[c]+5
+    }' "$1"
+}
+
+# Effect adapter: enabled blue fill must surround the discovered label on both
+# sides in the original capture. No fixed vertical position grants a click.
+initial_approval_point() {
+  local point x y left right offset=${3:-0}
+  point=$(initial_approval_row "$1") || return 1
+  read -r x y left right <<< "$point"
+  (( left >= 0 && right > left )) || return 1
+  [[ $(convert "$2" -format "%[pixel:p{$((offset + left)),$y}] %[pixel:p{$((offset + right)),$y}]" info:) == \
+    'srgb(56,113,225) srgb(56,113,225)' ]] || return 1
+  printf '%s %s\n' "$x" "$y"
+}
+
 wait_for_lab_panel() {
   local name=$1 phase=$2 deadline=$((SECONDS + 180))
   local width height point
@@ -406,18 +447,8 @@ wait_for_lab_panel() {
       -colorspace gray -threshold 65% -negate "$evidence/$name-panel.png"
     tesseract "$evidence/$name-panel.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$name.tsv"
     if [[ $name == initial ]]; then
-      # Tesseract splits the white button label into blocks in IDEA 2026.3.
-      # Match its two visible words and the blue button separately.
-      point=$(awk -F '\t' '
-        $1 == 5 && $12 == "Approve" { ax = $7; ay = $8; aw = $9; ah = $10; approves++ }
-        $1 == 5 && $12 == "plan" && $8 >= 250 && $8 <= 272 { px = $7; py = $8; plans++ }
-        END {
-          if (approves != 1 || plans != 1 || px - ax < 50 || px - ax > 140 ||
-              py - ay < -5 || py - ay > 5) exit 1
-          print ax + int(aw/2), ay + int(ah/2)
-        }' "$evidence/$name.tsv") || point=
-      [[ $(convert "$evidence/$name.png" -format "%[pixel:p{$((panel_x + 231)),265}]" info:) == \
-        'srgb(56,113,225)' ]] || point=
+      # Recognize the full approval row and its enabled appearance together.
+      point=$(initial_approval_point "$evidence/$name.tsv" "$evidence/$name.png" "$panel_x") || point=
     else
       # The final screenshot must show the recorded approval and its history.
       point=$(recorded_approval_point "$evidence/$name.tsv") || point=
