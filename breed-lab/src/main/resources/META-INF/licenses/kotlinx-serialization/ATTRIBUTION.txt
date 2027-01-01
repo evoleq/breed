@@ -1,0 +1,4 @@
+Kotlinx Serialization Core and JSON 1.11.0
+Artifacts: org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.11.0; org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.11.0
+Project: https://github.com/Kotlin/kotlinx.serialization
+License: Apache License, Version 2.0 (see LICENSE)

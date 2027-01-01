@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-bash "$(dirname "${BASH_SOURCE[0]}")/test-recorded-approval.sh"
+for check in "$(dirname "${BASH_SOURCE[0]}")"/test-*.sh; do
+  bash "$check"
+done
+source "$(dirname "${BASH_SOURCE[0]}")/replay-navigation.sh"
 
 ide=$(realpath "$1")
 delivery=$(realpath "$2")
@@ -450,6 +453,10 @@ demo_region() {
   local inset=0
   if [[ $region == action ]]; then
     contrast=(-threshold 65%)
+  elif [[ $region == replay-menu ]]; then
+    # Native menu fills/frame edges must not become OCR glyph boxes. Preserve
+    # the light text while removing those lower-luminance surfaces.
+    contrast=(-threshold 50%)
   elif [[ $region == replay-control ]]; then
     contrast=(-threshold 65%)
     scale=3
@@ -667,8 +674,180 @@ replay_manifest() {
   find "$replay_source" -type f -print0 | sort -z | xargs -0 sha256sum
 }
 replay_manifest > "$evidence/replay-source-before.txt"
-wait_for_demo replay-tab '^replay$' '' header
-click_demo_point
+# Navigation alone differs; all catalog/history/read-only checks below remain.
+replay_capture_header() {
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+  import -window "$window" "$evidence/replay-tab.png" || return 1
+  read -r replay_width replay_height < <(identify -format '%w %h\n' "$evidence/replay-tab.png")
+  replay_words="$evidence/replay-tab-lab.tsv"
+  demo_words replay-tab header > "$replay_words"
+}
+
+# xwininfo reports the selected X client, unlike decorated window geometry.
+# Parse data only; never eval window-tool output.
+replay_client_geometry() {
+  local geometry
+  geometry=$(xwininfo -id "$window") || return 1
+  awk '
+    /Absolute upper-left X:/ { x=$NF; nx++ }
+    /Absolute upper-left Y:/ { y=$NF; ny++ }
+    /^[[:space:]]*Width:/ { w=$NF; nw++ }
+    /^[[:space:]]*Height:/ { h=$NF; nh++ }
+    END {
+      if (nx != 1 || ny != 1 || nw != 1 || nh != 1 ||
+          x !~ /^[0-9]+$/ || y !~ /^[0-9]+$/ ||
+          w !~ /^[0-9]+$/ || h !~ /^[0-9]+$/ || w < 1 || h < 1) exit 1
+      print x, y, w, h
+    }' <<< "$geometry"
+}
+
+replay_capture_menu() {
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+  # Root includes sibling Swing popups. Map its pixels back to the same X
+  # client used by header import and verified root input; no fixed y correction.
+  local geometry client_x client_y client_w client_h left top crop_height root_w root_h root_geometry
+  geometry=$(replay_client_geometry) || return 1
+  read -r client_x client_y client_w client_h <<< "$geometry"
+  [[ $client_w == "$replay_width" && $client_h == "$replay_height" ]] || return 1
+  [[ $replay_selector_x =~ ^[0-9]+$ && $replay_selector_y =~ ^[0-9]+$ ]] || return 1
+  left=$((replay_selector_x - 110))
+  top=$((replay_selector_y + 14))
+  crop_height=86
+  (( left >= 0 && left < client_w && top + crop_height <= client_h )) || return 1
+  import -window root "$evidence/replay-menu-root.png" || return 1
+  root_geometry=$(identify -format '%w %h' "$evidence/replay-menu-root.png") || return 1
+  read -r root_w root_h <<< "$root_geometry"
+  [[ $root_w =~ ^[0-9]+$ && $root_h =~ ^[0-9]+$ ]] || return 1
+  (( client_x + client_w <= root_w && client_y + client_h <= root_h )) || return 1
+  # Swing popups are root siblings and can extend beyond the client. Keep a
+  # bounded observed strip, with the same client-relative coordinate origin.
+  replay_menu_width=$((root_w - client_x))
+  (( replay_menu_width <= client_w + 256 )) || replay_menu_width=$((client_w + 256))
+  convert "$evidence/replay-menu-root.png" -crop "${replay_menu_width}x${client_h}+${client_x}+${client_y}" \
+    +repage "$evidence/replay-menu.png" || return 1
+  [[ $(identify -format '%w %h' "$evidence/replay-menu.png") == "$replay_menu_width $client_h" ]] || return 1
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+  replay_words="$evidence/replay-menu.tsv"
+  demo_region replay-menu replay-menu "$left" "$top" "$((replay_menu_width - left))" "$crop_height" 6 > "$replay_words"
+}
+
+# Root evidence includes sibling popup windows; the active client need not own
+# the window under the pointer. Diagnostics never authorize another click.
+replay_click_evidence() {
+  local prefix=$1
+  xdotool getmouselocation --shell > "$prefix-after-pointer.log" 2>&1 || true
+  xwininfo -id "$window" > "$prefix-after-client.log" 2>&1 || true
+  xwininfo -root -tree > "$prefix-after-tree.log" 2>&1 || true
+  import -window root "$prefix-after-root.png"
+}
+
+# Native row pixels are evidence of a processed visual transition, not an EDT
+# acknowledgement or proof of Replay activation. No cursor is included by import.
+replay_popup_sample() {
+  local prefix=$1 stage=$2
+  timeout 3s import -window root "$prefix-$stage-root.png" || return 1
+  timeout 3s convert "$prefix-$stage-root.png" -crop "${box_width}x${box_height}+$((client_x + left))+$((client_y + top))" \
+    +repage "$prefix-$stage-row.png" || return 1
+  timeout 3s convert "$prefix-$stage-row.png" rgba:- | sha256sum
+}
+
+replay_click() {
+  local x=$1 y=$2 geometry client_x client_y client_w client_h root_x root_y
+  local pointer observed_x observed_y screen status prefix log
+  local intent=${3:-direct} left=${4:-} top=${5:-} box_width=${6:-} box_height=${7:-}
+  local approach_x=${8:-} approach_y=${9:-} baseline sample stage target_x target_y
+  [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
+  if [[ $intent == popup ]]; then
+    local value
+    for value in "$left" "$top" "$box_width" "$box_height" "$approach_x" "$approach_y"; do
+      [[ $value =~ ^[0-9]+$ ]] || return 1
+    done
+    (( box_width >= 4 && box_height > 0 && left + box_width <= replay_width &&
+       top + box_height <= replay_height && x >= left && x < left + box_width &&
+       y >= top && y < top + box_height && approach_x >= left &&
+       approach_x < left + box_width && approach_y >= top && approach_y < top + box_height &&
+       (approach_x != x || approach_y != y) )) || return 1
+  else
+    [[ $intent == direct ]] || return 1
+  fi
+  (( x < replay_width && y < replay_height )) || return 1
+  replay_click_sequence=$((${replay_click_sequence:-0} + 1))
+  prefix="$evidence/replay-click-$replay_click_sequence"
+  log="$prefix.log"
+  geometry=$(replay_client_geometry) || return 1
+  read -r client_x client_y client_w client_h <<< "$geometry"
+  [[ $client_w == "$replay_width" && $client_h == "$replay_height" ]] || return 1
+  root_x=$((client_x + x)) root_y=$((client_y + y))
+  printf 'client_origin=%s,%s client_size=%s,%s client_target=%s,%s screen=0 root_origin=0,0 root_target=%s,%s\n' \
+    "$client_x" "$client_y" "$client_w" "$client_h" "$x" "$y" "$root_x" "$root_y" > "$log"
+  [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+  if [[ $intent == popup ]]; then
+    baseline=$(replay_popup_sample "$prefix" baseline) || return 1
+  fi
+  # Popup seed and final motion use the same verified root-frame boundary.
+  for stage in approach final; do
+    [[ $intent == popup || $stage == final ]] || continue
+    target_x=$x target_y=$y
+    if [[ $stage == approach ]]; then target_x=$approach_x target_y=$approach_y; fi
+    root_x=$((client_x + target_x)) root_y=$((client_y + target_y))
+    if [[ $intent == popup ]]; then
+      [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+      [[ $(replay_client_geometry) == "$geometry" ]] || return 1
+    fi
+    # Supersedes combined --window move/click: finish root motion, then obtain a
+    # receipt before native XTEST input. No --window click (SendEvent to main).
+    timeout 3s xdotool mousemove --sync --screen 0 "$root_x" "$root_y" >> "$log" 2>&1 || return 1
+    pointer=$(timeout 3s xdotool getmouselocation --shell) || return 1
+    printf '%s\n' "$pointer" >> "$log"
+    # Parse data without eval; require one numeric coordinate per field.
+    pointer=$(awk -F= '
+      $1 == "X" { x=$2; nx++ }
+      $1 == "Y" { y=$2; ny++ }
+      $1 == "SCREEN" { s=$2; ns++ }
+      END {
+        if (nx != 1 || ny != 1 || ns != 1 || x !~ /^[0-9]+$/ ||
+            y !~ /^[0-9]+$/ || s !~ /^[0-9]+$/) exit 1
+        print x, y, s
+      }' <<< "$pointer") || return 1
+    read -r observed_x observed_y screen <<< "$pointer"
+    [[ $observed_x == "$root_x" && $observed_y == "$root_y" && $screen == 0 ]] || return 1
+    [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+    # Reject geometry changes during motion; recognition and input share a frame.
+    [[ $(replay_client_geometry) == "$geometry" ]] || return 1
+    if [[ $intent == popup && $stage == approach ]]; then
+      sample=$(replay_popup_sample "$prefix" approach) || return 1
+    fi
+  done
+  if [[ $intent == popup ]]; then
+    # X receipt alone cannot exclude AWT coalescing. Require a native row-pixel
+    # transition before the button, bounded by samples AND elapsed time. No sleep,
+    # retries of motion, second click, or plugin/IDE-private execution capability.
+    local attempt deadline=$((SECONDS + 8)) changed=false
+    for ((attempt=0; attempt<10 && SECONDS<deadline; attempt++)); do
+      sample=$(replay_popup_sample "$prefix" "selected-$attempt") || return 1
+      [[ $(xdotool getactivewindow) == "$window" ]] || return 1
+      [[ $(replay_client_geometry) == "$geometry" ]] || return 1
+      printf 'popup_sample=%s baseline=%s observed=%s\n' "$attempt" "$baseline" "$sample" >> "$log"
+      if [[ $sample != "$baseline" ]]; then changed=true; break; fi
+    done
+    [[ $changed == true ]] || return 1
+    pointer=$(timeout 3s xdotool getmouselocation --shell) || return 1
+    printf '%s\n' "$pointer" >> "$log"
+    awk -F= -v rx="$root_x" -v ry="$root_y" '
+      $1 == "X" {nx++; x=$2} $1 == "Y" {ny++; y=$2} $1 == "SCREEN" {ns++; s=$2}
+      END {exit !(nx == 1 && ny == 1 && ns == 1 && x == rx && y == ry && s == "0")}
+    ' <<< "$pointer" || return 1
+  fi
+  status=0
+  timeout 3s xdotool click 1 >> "$log" 2>&1 || status=$?
+  printf 'native_click_status=%s\n' "$status" >> "$log"
+  replay_click_evidence "$prefix" || return 1
+  return "$status"
+}
+
+replay_poll_pause() { sleep 1; }
+
+navigate_replay
 wait_for_demo replay-catalog catalog '' replay-control
 click_demo_point
 wait_for_demo replay-latest 'revision: 2' replay-approval

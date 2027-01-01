@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.Content
+import com.intellij.ui.content.ContentManagerEvent
+import com.intellij.ui.content.ContentManagerListener
+import org.evoleq.breed.lab.ui.ReplayAcquisition
 import org.evoleq.breed.lab.LocalMissions
 import org.evoleq.breed.lab.ReplaySelection
 import org.evoleq.breed.lab.ReplayProjection
@@ -26,6 +30,7 @@ import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
 import androidx.compose.foundation.text.input.TextFieldState
 import com.intellij.ide.util.PropertiesComponent
+import org.evoleq.breed.lab.ui.DemoPreviewPanel
 import org.evoleq.breed.lab.ui.DemoPanel
 import org.jetbrains.jewel.bridge.addComposeTab
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
@@ -96,16 +101,44 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         toolWindow.addComposeTab("Mission") {
             MissionPanel(catalog.cards, catalog.message, catalog.busy, catalog::refresh, catalog.approvalAction(), stale = catalog.stale)
         }
+        val editor = project.getService(LocalGraphEditorHost::class.java)
+        toolWindow.addComposeTab("Editor") {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Lokaler Graph Editor")
+                Text("Knoten, Gruppen und Verbindungen bearbeiten. Missionsdaten bleiben schreibgeschützt.")
+                DefaultButton(onClick = editor::open, enabled = basePath != null) { Text("Editor öffnen / anzeigen") }
+                Text("Öffnet den akzeptierten Editor in einem eigenen Fenster. Layout und Gruppentitel werden lokal gespeichert.")
+                Text("Neue Verbindung und Knotentitel gelten derzeit für die geöffnete Sitzung.")
+                editor.layoutPath?.let { Text("Layout: $it") }
+                editor.error?.let { Text(it) }
+            }
+        }
         toolWindow.addComposeTab("Synthetic Demo") { DemoPanel() }
+        val demoPreview = DemoPreviewHost()
+        val beforePreview = contentManager.contents
+        toolWindow.addComposeTab("Demo Preview (read only)") {
+            val captured = demoPreview.token
+            // Selection and pan recompositions must not replace/revoke the active capability.
+            val viewport = remember(captured, demoPreview.observationGeneration) { demoPreview.viewport(captured) }
+            DemoPreviewPanel(demoPreview.publication, demoPreview.selection(captured), viewport)
+        }
+        val previewContent = contentManager.contents.singleOrNull { candidate ->
+            beforePreview.none { it === candidate }
+        }
+        if (previewContent != null) demoPreview.bind(contentManager, previewContent)
+        else demoPreview.dispose()
         val externalFolder = TextFieldState()
         val externalProject = TextFieldState()
         val externalMission = TextFieldState()
         val priorContents = contentManager.contents
         toolWindow.addComposeTab("Replay") {
+            val hostGeneration = requests.generation
+            val sourceAdmission = requests.interaction()
+            fun sourceAction(effect: () -> Unit) = requests.action(sourceAdmission, effect)
             Column(Modifier.fillMaxSize().padding(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DefaultButton(onClick = {
-                        if (!replayIsValid()) return@DefaultButton
+                    DefaultButton(onClick = sourceAction {
+                        if (!replayIsValid()) return@sourceAction
                         requests.clear()
                         pending?.cancel(false)
                         pending = null
@@ -116,15 +149,22 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                     }) { Text("Sources") }
                     val retry = reload
                     if (replay == null && retry != null) {
-                        DefaultButton(onClick = retry) { Text("Refresh") }
+                        DefaultButton(onClick = sourceAction(retry)) { Text("Refresh") }
                     }
                 }
                 replayError?.let { Text(it) }
                 val current = replay
                 if (current != null) {
-                    key(current.request.sourceKey) {
-                        ReplayPanel(current.projection, current.sourceLabel, selectedEvent, current.refresh) { event ->
-                            requests.ifCurrent(current.request) {
+                    val admission = requests.interaction(current.request)
+                    key(current.request) {
+                        ReplayPanel(current.projection, current.sourceLabel, selectedEvent, current.refresh,
+                            acquisition = ReplayAcquisition("authorized", current.request.sourceKey,
+                                current.projection.snapshot.state.mission, current.request.captureId, current.request.number, 0),
+                            hostGeneration = hostGeneration,
+                            hostEnabled = requests.isActive,
+                            admit = { effect -> requests.admitted(admission, effect) },
+                            observationChanged = { requests.nextObservation(admission) }) { event ->
+                            requests.admitted(admission) {
                                 selectedEvent = event
                                 val saved = when (event) {
                                     ReplaySelection.Latest -> null
@@ -132,19 +172,20 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                                     is ReplaySelection.AcceptedEvent -> event.id
                                 }
                                 preferences.setValue(current.request.eventPreferenceKey, saved)
+                                requests.nextObservation(admission)
                             }
                         }
                     }
                 } else {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         for (card in catalog.cards) {
-                            DefaultButton(onClick = {
+                            DefaultButton(onClick = sourceAction {
                                 inspect("local:${card.config}:${card.id}", card.config.toString()) { it.replayLocal(card) }
                             }, enabled = card.error == null) { Text(card.id) }
                             card.error?.let { Text(it) }
                         }
                         externalSource?.let { source ->
-                            DefaultButton(onClick = { inspectExternal(source) }) {
+                            DefaultButton(onClick = sourceAction { inspectExternal(source) }) {
                                 Text("${source.third} (external)")
                             }
                         }
@@ -154,7 +195,7 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                         TextField(state = externalProject)
                         Text("Expected mission identity")
                         TextField(state = externalMission)
-                        DefaultButton(onClick = {
+                        DefaultButton(onClick = sourceAction {
                             val source = Triple(externalFolder.text.toString(),
                                 externalProject.text.toString(), externalMission.text.toString())
                             externalSource = source
@@ -173,9 +214,30 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         if (content == null) {
             replayError = "Replay unavailable: could not identify the Replay tab."
         } else {
+            fun reconcile() {
+                requests.setActive(!contentManager.isDisposed && content.isValid &&
+                    contentManager.selectedContent === content)
+            }
+            val listener = object : ContentManagerListener {
+                override fun contentAdded(event: ContentManagerEvent) {}
+                override fun contentRemoveQuery(event: ContentManagerEvent) {
+                    if (event.content === content) requests.setActive(false)
+                }
+                override fun contentRemoved(event: ContentManagerEvent) {
+                    if (event.content === content) requests.dispose()
+                }
+                override fun selectionChanged(event: ContentManagerEvent) {
+                    if (event.content === content && event.operation == ContentManagerEvent.ContentOperation.remove)
+                        requests.setActive(false)
+                    else reconcile()
+                }
+            }
+            contentManager.addContentManagerListener(listener)
+            reconcile()
             Disposer.register(content, Disposable {
+                requests.dispose() // Synchronous admission revocation precedes any queued EDT cleanup.
                 val clearRequest = Runnable {
-                    requests.clear()
+                    contentManager.removeContentManagerListener(listener)
                     pending?.cancel(false)
                     pending = null
                 }
