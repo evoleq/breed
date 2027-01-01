@@ -8,6 +8,59 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class MissionGraphHostTest {
+    @Test fun terminalRemovalWithoutDisposerCleansThroughProductionLifetimeQueue() {
+        val f = Fixture()
+        var detaches = 0
+        var cleanups = 0
+        val lifetime = ContentLifetime({ f.ui.addLast(it) }, { f.ui.addLast(it) },
+            f.host::setActive, f.host::revokeDisposal) {
+            detaches++
+            cleanups++
+            f.host.cleanupDisposed()
+        }
+        f.host.openAction(f.a)()
+        f.work.removeFirst()() // capture completion is already queued before removal
+        val loading = f.host.state
+        val old = f.host.backAction()
+        lifetime.removed() // no disposer follows
+        assertFalse(f.host.isActive)
+        assertEquals(loading, f.host.state)
+        assertEquals(0, f.cancels)
+        old(); f.host.setActive(true); f.host.openAction(f.b)()
+        f.catalog.refresh() // revoked observer is inert while detach waits
+        assertEquals(loading, f.host.state)
+        while (f.ui.isNotEmpty()) f.ui.removeFirst()()
+        assertEquals(1, f.cancels, "terminal removal must cancel pending capture without disposal")
+        assertEquals(1, detaches, "terminal removal must detach listeners")
+        assertEquals(MissionGraphState.Cards, f.host.state, "cleanup releases observed selection")
+        lifetime.dispose(); lifetime.removed(); lifetime.dispose()
+        while (f.ui.isNotEmpty()) f.ui.removeFirst()()
+        assertEquals(1, cleanups, "later disposal must not duplicate owner cleanup")
+        assertEquals(1, detaches)
+        assertEquals(1, f.cancels)
+        val replacement = Fixture()
+        replacement.host.openAction(replacement.a)(); replacement.finish(); replacement.ready()
+    }
+
+    @Test fun removalQueryVetoReconcilesFreshAdmissionWithoutCleanup() {
+        val f = Fixture()
+        var cleanups = 0
+        val lifetime = ContentLifetime({ f.ui.addLast(it) }, { f.ui.addLast(it) },
+            f.host::setActive, f.host::revokeDisposal) { cleanups++; f.host.cleanupDisposed() }
+        f.host.openAction(f.a)()
+        val old = f.host.backAction()
+        lifetime.removalQuery { f.host.setActive(!lifetime.disposed) }
+        assertFalse(f.host.isActive)
+        assertFalse(lifetime.disposed)
+        assertEquals(0, f.cancels)
+        f.ui.removeFirst()() // veto leaves valid selected content
+        assertTrue(f.host.isActive)
+        old(); assertIs<MissionGraphState.Loading>(f.host.state)
+        f.finish(); f.ready()
+        f.host.backAction()(); f.host.openAction(f.a)(); f.finish(); f.ready()
+        assertEquals(0, cleanups)
+    }
+
     @Test fun startupAndCardRefreshKeepCardsWithoutBack() {
         val f = Fixture()
         assertEquals(MissionGraphState.Cards, f.host.state, "initial factory refresh must keep cards")

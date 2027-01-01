@@ -248,22 +248,20 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
     ) {
         val application = ApplicationManager.getApplication()
         val manager = toolWindow.contentManager
-        var disposed = false
+        lateinit var lifetime: ContentLifetime
         fun reconcile() {
-            setActive(!disposed && !project.isDisposed && !manager.isDisposed && content.isValid &&
+            setActive(!lifetime.disposed && !project.isDisposed && !manager.isDisposed && content.isValid &&
                 manager.selectedContent === content && toolWindow.isVisible)
         }
         val listener = object : ContentManagerListener {
             override fun contentAdded(event: ContentManagerEvent) {}
             override fun contentRemoveQuery(event: ContentManagerEvent) {
                 if (event.content === content) {
-                    setActive(false)
-                    // A vetoed removal keeps content valid; restore with fresh admission after the query.
-                    application.invokeLater { reconcile() }
+                    lifetime.removalQuery(::reconcile)
                 }
             }
             override fun contentRemoved(event: ContentManagerEvent) {
-                if (event.content === content) { disposed = true; revoke() }
+                if (event.content === content) lifetime.removed()
             }
             override fun selectionChanged(event: ContentManagerEvent) {
                 if (event.content === content && event.operation == ContentManagerEvent.ContentOperation.remove)
@@ -276,16 +274,21 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
         connection.subscribe(ToolWindowManagerListener.TOPIC, object : ToolWindowManagerListener {
             override fun stateChanged(toolWindowManager: ToolWindowManager) { reconcile() }
         })
-        reconcile()
-        Disposer.register(content, Disposable {
-            disposed = true
-            revoke() // Synchronous admission revocation precedes queued owner-thread cleanup.
-            val clear = Runnable {
+        lifetime = ContentLifetime(
+            owner = { clear ->
+                if (application.isDispatchThread) clear() else application.invokeLater { clear() }
+            },
+            later = { update -> application.invokeLater { update() } },
+            setActive = setActive,
+            revoke = revoke,
+            cleanup = {
                 manager.removeContentManagerListener(listener)
+                connection.disconnect()
                 cleanup()
-            }
-            if (application.isDispatchThread) clear.run() else application.invokeLater(clear)
-        })
+            },
+        )
+        reconcile()
+        Disposer.register(content, Disposable { lifetime.dispose() })
     }
 
     private data class LoadedReplay(
