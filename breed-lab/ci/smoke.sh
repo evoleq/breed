@@ -435,7 +435,8 @@ initial_approval_point() {
 
 wait_for_lab_panel() {
   local name=$1 phase=$2 deadline=$((SECONDS + 180))
-  local width height point
+  local width height point scale
+  local -a preprocess
   until (( SECONDS >= deadline )); do
     [[ $(xdotool getactivewindow) == "$window" ]] || return 1
     import -window "$window" "$evidence/$name.png"
@@ -443,9 +444,23 @@ wait_for_lab_panel() {
     # The fresh profile opens Breed Lab on the right. Keep the full client
     # height so History below approval remains observable; exclude the project tree.
     panel_x=$((width / 2))
+    # Enlarge antialiased glyphs before binarizing; thresholding native pixels
+    # first erases parts of initial/History. Final receipt capture stays unchanged.
+    scale=1
+    preprocess=()
+    if [[ $name == initial ]]; then
+      scale=3
+      preprocess=(-resize 300%)
+    fi
     convert "$evidence/$name.png" -crop "$((width - panel_x))x${height}+$panel_x+0" +repage \
-      -colorspace gray -threshold 65% -negate "$evidence/$name-panel.png"
-    tesseract "$evidence/$name-panel.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$name.tsv"
+      "${preprocess[@]}" -colorspace gray -threshold 65% -negate "$evidence/$name-panel.png"
+    # All validators and click bounds consume native panel pixels. Normalize
+    # every TSV box (including non-word rows), preserving text and row identities.
+    tesseract "$evidence/$name-panel.png" stdout --psm 11 tsv 2>/dev/null |
+      awk -F '\t' -v OFS='\t' -v scale="$scale" '
+        NR > 1 { for (i=7; i<=10; i++) $i=int($i/scale) }
+        { print }
+      ' > "$evidence/$name.tsv"
     if [[ $name == initial ]]; then
       # Recognize the full approval row and its enabled appearance together.
       point=$(initial_approval_point "$evidence/$name.tsv" "$evidence/$name.png" "$panel_x") || point=
