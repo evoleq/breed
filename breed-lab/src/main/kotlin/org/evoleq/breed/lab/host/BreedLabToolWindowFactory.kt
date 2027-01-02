@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
@@ -79,7 +80,12 @@ class BreedLabToolWindowFactory : ToolWindowFactory {
                             }
                             replay = LoadedReplay(request, sourceLabel, it, refresh)
                             replayError = null
-                        }.onFailure { replayError = "Replay unavailable: ${it.message}" }
+                        }.onFailure {
+                            replayError = reportReplayFailure(it) { failure ->
+                                Logger.getInstance(BreedLabToolWindowFactory::class.java)
+                                    .warn("Replay acquisition failed", failure)
+                            }
+                        }
                     }
                 }
             }
