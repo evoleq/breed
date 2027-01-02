@@ -440,10 +440,10 @@ wait_for_lab_panel() {
     [[ $(xdotool getactivewindow) == "$window" ]] || return 1
     import -window "$window" "$evidence/$name.png"
     read -r width height < <(identify -format '%w %h\n' "$evidence/$name.png")
-    # The fresh profile opens Breed Lab on the right. Crop to the upper
-    # right of the client and increase text contrast, including on the blue button.
+    # The fresh profile opens Breed Lab on the right. Keep the full client
+    # height so History below approval remains observable; exclude the project tree.
     panel_x=$((width / 2))
-    convert "$evidence/$name.png" -crop "$((width - panel_x))x$((height / 2))+$panel_x+0" +repage \
+    convert "$evidence/$name.png" -crop "$((width - panel_x))x${height}+$panel_x+0" +repage \
       -colorspace gray -threshold 65% -negate "$evidence/$name-panel.png"
     tesseract "$evidence/$name-panel.png" stdout --psm 11 tsv 2>/dev/null > "$evidence/$name.tsv"
     if [[ $name == initial ]]; then
@@ -456,7 +456,7 @@ wait_for_lab_panel() {
     if has_unique_phase "$evidence/$name.tsv" "$phase" && [[ -n $point ]]; then
       read -r panel_click_x panel_click_y <<< "$point"
       if (( panel_click_x >= 0 && panel_click_x < width - panel_x &&
-            panel_click_y >= 0 && panel_click_y < height / 2 )); then
+            panel_click_y >= 0 && panel_click_y < height )); then
         return 0
       fi
     fi

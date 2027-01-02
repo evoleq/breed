@@ -21,12 +21,32 @@ internal fun renderedMissionApproval(catalog: MissionCatalog, host: MissionGraph
 internal fun MissionBrowser(catalog: MissionCatalog, host: MissionGraphHost) {
     // Kept above the detail branch: Back restores the same card/history scroll context.
     val cardsScroll = rememberScrollState()
+    val contextOwner = rememberMissionCatalogBrowserState(catalog, host)
+    var context by contextOwner
+    val currentContext = context.current(catalog)
     val generation = host.interactionGeneration
     val state = host.state
     if (state == MissionGraphState.Cards) {
-        MissionPanel(catalog.cards, catalog.message, catalog.busy, host.action(catalog::refresh),
-            renderedMissionApproval(catalog, host), catalog.stale, cardsScroll) { card ->
-            if (catalog.observe(card) != null) host.openAction(card) else null
+        val displayMessage = listOfNotNull(
+            catalog.message,
+            currentContext.removed.takeIf { it.isNotEmpty() }?.let {
+                "Previous mission context is no longer listed: " + it.joinToString { key -> "${key.missionId} (${key.config})" }
+            },
+            currentContext.ambiguous.takeIf { it.isNotEmpty() }?.let {
+                "Ambiguous mission sources; refresh before acting: " + it.joinToString { key -> "${key.missionId} (${key.config})" }
+            },
+        ).joinToString("\n").ifEmpty { null }
+        MissionPanel(catalog.cards, displayMessage, catalog.busy, host.action(catalog::refresh),
+            currentContext.approvalAction(catalog, host), catalog.stale, cardsScroll,
+            display = currentContext.display,
+            disclosureAction = { card ->
+                currentContext.disclosureAction(catalog, host, card) { intent ->
+                    context = context.current(catalog).apply(intent)
+                }
+            }) { card ->
+            currentContext.openAction(catalog, host, card) { intent ->
+                context = context.current(catalog).apply(intent)
+            }
         }
         return
     }

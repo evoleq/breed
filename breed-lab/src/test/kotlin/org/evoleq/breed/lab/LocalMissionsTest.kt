@@ -50,6 +50,69 @@ class LocalMissionsTest {
         }
     }
 
+    @Test fun repeatedListingsKeepExactDistinctValidAndRejectedSourceKeysReadOnly() {
+        val project = Files.createTempDirectory("breed-lab-list-keys").toRealPath()
+        val catalog = Files.createDirectories(project.resolve(".breed-operator"))
+        fun createMission(folderName: String, configuredId: String = folderName): java.nio.file.Path {
+            val folder = Files.createDirectory(catalog.resolve(folderName))
+            Files.writeString(folder.resolve("pilot.properties"), """
+                mission=$configuredId
+                project=sample-project
+                repository=../..
+                runtimeDirectory=runtime
+                verificationContract=sample-contract
+            """.trimIndent())
+            val genesis = Cooperation.start(configuredId, listOf(Participant("owner", Role.HUMAN),
+                Participant("reviewer", Role.REVIEWER), Participant("implementor", Role.IMPLEMENTOR)),
+                verificationContract = VerificationContract("sample-project", "sample-contract", "verifier", true))
+            val runtime = folder.resolve("runtime")
+            FileMissionStore(runtime, genesis).transact { Update(it, Unit) }
+            Files.delete(runtime.resolve("mission.lock"))
+            return folder
+        }
+        val first = createMission("first")
+        val second = createMission("second")
+        // A second directory declaring first's identity is rejected, not a second valid first.
+        val mismatch = createMission("mismatch", "first")
+        val missing = Files.createDirectory(catalog.resolve("missing"))
+        val linkedConfig = Files.createDirectory(catalog.resolve("linked-config"))
+        Files.createSymbolicLink(linkedConfig.resolve("pilot.properties"), first.resolve("pilot.properties"))
+        Files.createSymbolicLink(catalog.resolve("linked-folder"), first)
+        Files.writeString(catalog.resolve("ordinary-file"), "not a mission directory")
+        val folders = listOf(first, second, mismatch, missing, linkedConfig)
+        val journals = listOf(first, second, mismatch).associate {
+            it.resolve("runtime/mission.bin").let { journal -> journal to Files.readAllBytes(journal) }
+        }
+        fun tree() = Files.walk(project).use { it.toList().toSet() }
+        val before = tree()
+        val local = LocalMissions(project)
+        val initial = local.list()
+        repeat(2) {
+            val cards = local.list()
+            assertEquals(initial, cards)
+            val keys = cards.map { it.config to it.id }
+            assertEquals(folders.map { it.resolve("pilot.properties") to it.fileName.toString() }.toSet(), keys.toSet())
+            assertEquals(keys.size, keys.toSet().size, "Every actual exact Path+id key is distinct")
+            assertEquals(cards.size, cards.map { it.config }.toSet().size)
+            for (folder in listOf(first, second)) {
+                val card = cards.single { it.config == folder.resolve("pilot.properties") }
+                assertEquals(folder.fileName.toString(), card.id)
+                assertNull(card.error)
+                assertEquals(0L, card.revision)
+            }
+            for (folder in listOf(mismatch, missing, linkedConfig)) {
+                val card = cards.single { it.config == folder.resolve("pilot.properties") }
+                assertEquals(folder.fileName.toString(), card.id)
+                assertNotNull(card.error)
+                assertNull(card.revision)
+                assertNull(card.approvalTarget)
+            }
+            assertEquals(before, tree(), "Listing creates no files or directories")
+            journals.forEach { (journal, bytes) -> assertContentEquals(bytes, Files.readAllBytes(journal)) }
+            folders.forEach { assertFalse(Files.exists(it.resolve("runtime/mission.lock"))) }
+        }
+    }
+
     @Test fun listingExistingMissionDoesNotCreateLock() {
         val project = Files.createTempDirectory("breed-lab-read-only")
         val folder = Files.createDirectories(project.resolve(".breed-operator/sample"))

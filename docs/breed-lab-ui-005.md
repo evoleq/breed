@@ -102,3 +102,17 @@ UI 005 publication and current-main integration verification are the next delive
 steps. Local endpoint reconnect/persistence, appearance profiles and execution
 through the graph remain separately authorized follow-up work. This update does
 not imply that those later capabilities have been implemented.
+
+
+## Delivery update · 2027-01-02
+
+The first read-only selected-mission stage is integrated through
+[PR #83](https://github.com/evoleq/breed/pull/83). Subsequent bounded Replay
+diagnostics are integrated through [PR #84](https://github.com/evoleq/breed/pull/84)
+at [1337b67](https://github.com/evoleq/breed/commit/1337b67d289fb66a9f7f267f6c8b41b1b5f50255).
+Exact-main [Core](https://github.com/evoleq/breed/actions/runs/53256929419) and
+[Lab](https://github.com/evoleq/breed/actions/runs/53256929396) passed, including
+471 tests, packaging, Plugin Verifier and installed-IDE smoke. Earlier
+preparation/integration-pending statements above are historical snapshots.
+Local reconnect/persistence, profiles and runtime actions are still separately
+authorized work; [UI 006](breed-lab-ui-006.md) owns the prepared catalog/IDE workflow.
