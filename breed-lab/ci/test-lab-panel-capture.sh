@@ -21,8 +21,10 @@ import() { :; }
 identify() { printf '1398 935\n'; }
 convert() {
   local previous= argument
+  printf '1\n' > "$evidence/scale"
   for argument in "$@"; do
     if [[ $previous == -crop ]]; then printf '%s\n' "$argument" > "$evidence/crop"; fi
+    if [[ $previous == -resize && $argument == 300% ]]; then printf '3\n' > "$evidence/scale"; fi
     previous=$argument
   done
   if [[ $* == *pixel:p* ]]; then
@@ -35,8 +37,12 @@ tesseract() {
   crop_width=${geometry%%x*}
   crop_height=${geometry#*x}; crop_height=${crop_height%%+*}
   # OCR boxes are panel-relative, clipped by the actual requested acquisition.
-  awk -F '\t' -v w="$crop_width" -v h="$crop_height" \
-    '$7 >= 0 && $8 >= 0 && $7+$9 <= w && $8+$10 <= h' "$evidence/observation.tsv"
+  printf 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+  awk -F '\t' -v OFS='\t' -v w="$crop_width" -v h="$crop_height" -v scale="$(cat "$evidence/scale")" \
+    '$7 >= 0 && $8 >= 0 && $7+$9 <= w && $8+$10 <= h {
+      for (i=7; i<=10; i++) $i *= scale
+      print
+    }' "$evidence/observation.tsv"
 }
 # One deterministic failed observation exhausts the real retry loop.
 sleep() { SECONDS=$((SECONDS + 181)); }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ci=$(dirname "${BASH_SOURCE[0]}")
-source <(sed -n '/^initial_approval_row() {$/,/^}$/p; /^initial_approval_point() {$/,/^}$/p' "$ci/smoke.sh")
+source <(sed -n '/^has_unique_phase() {$/,/^}$/p; /^wait_for_lab_panel() {$/,/^}$/p; /^initial_approval_row() {$/,/^}$/p; /^initial_approval_point() {$/,/^}$/p' "$ci/smoke.sh")
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 # Synthetic enabled button with the observed current word boxes, Graph above.
@@ -52,3 +52,37 @@ awk -F '\t' -v OFS='\t' '$12=="i" {$9=8} {print}' "$words" | reject 'unrecognize
 convert -size 1398x467 canvas:black "$fixture/current.png" -geometry +699+0 -composite "$fixture/client.png"
 [[ $(initial_approval_point "$words" "$fixture/client.png" 699) == '263 298' ]]
 echo 'Initial approval placement, semantic row and appearance checks passed'
+
+# Real captured synthetic CI panels: production acquisition, OCR, normalization
+# and validators together. Only window acquisition and retry time are replaced.
+# Each fixture is the full-height right half of a 1398x935 client (x offset 699).
+command -v tesseract >/dev/null
+window=42
+evidence="$fixture"
+xdotool() { printf '42\n'; }
+import() { cp "$fixture/client-native.png" "${@: -1}"; }
+sleep() { SECONDS=$((SECONDS + 181)); }
+failures=0
+for sample in a b c; do
+  convert -size 1398x935 canvas:black "$ci/fixtures/initial-panel-$sample.png" \
+    -geometry +699+0 -composite "$fixture/client-native.png"
+  if wait_for_lab_panel initial initial_gate; then
+    [[ $panel_x == 699 && $panel_click_x == 263 && $panel_click_y == 401 ]]
+    # Require full recovered words, not the legacy one-pixel partial exception.
+    awk -F '\t' '$1==5 && $12=="initial" {initial++}
+      $1==5 && $12=="History" {history++}
+      END {exit !(initial==1 && history==1)}' "$evidence/initial.tsv"
+    if has_unique_phase "$evidence/initial.tsv" implementor_plan; then
+      echo 'ASSERTION FAILED: real OCR accepted wrong phase' >&2; exit 1
+    fi
+    convert "$fixture/client-native.png" -fill black -opaque 'srgb(56,113,225)' "$fixture/native-disabled.png"
+    if initial_approval_point "$evidence/initial.tsv" "$fixture/native-disabled.png" 699; then
+      echo 'ASSERTION FAILED: real OCR label accepted without enabled blue fill' >&2; exit 1
+    fi
+    echo "Real OCR initial panel $sample accepted at client 962 401; full words and negative guards passed"
+  else
+    echo "ASSERTION FAILED: real OCR initial panel $sample rejected" >&2
+    failures=$((failures + 1))
+  fi
+done
+(( failures == 0 ))
