@@ -21,14 +21,9 @@ internal fun renderedMissionApproval(catalog: MissionCatalog, host: MissionGraph
 internal fun MissionBrowser(catalog: MissionCatalog, host: MissionGraphHost) {
     // Kept above the detail branch: Back restores the same card/history scroll context.
     val cardsScroll = rememberScrollState()
-    var context by remember(catalog, host) { mutableStateOf(MissionCatalogBrowserState()) }
-    val previousContext = context
-    // Render the reconciled view immediately; persist only after successful composition.
-    val currentContext = previousContext.current(catalog)
-    SideEffect {
-        // A guarded event may already have advanced the owner value. Never roll it back.
-        if (context === previousContext && currentContext !== previousContext) context = currentContext
-    }
+    val contextOwner = rememberMissionCatalogBrowserState(catalog, host)
+    var context by contextOwner
+    val currentContext = context.current(catalog)
     val generation = host.interactionGeneration
     val state = host.state
     if (state == MissionGraphState.Cards) {
@@ -42,7 +37,13 @@ internal fun MissionBrowser(catalog: MissionCatalog, host: MissionGraphHost) {
             },
         ).joinToString("\n").ifEmpty { null }
         MissionPanel(catalog.cards, displayMessage, catalog.busy, host.action(catalog::refresh),
-            currentContext.approvalAction(catalog, host), catalog.stale, cardsScroll) { card ->
+            currentContext.approvalAction(catalog, host), catalog.stale, cardsScroll,
+            display = currentContext.display,
+            disclosureAction = { card ->
+                currentContext.disclosureAction(catalog, host, card) { intent ->
+                    context = context.current(catalog).apply(intent)
+                }
+            }) { card ->
             currentContext.openAction(catalog, host, card) { intent ->
                 context = context.current(catalog).apply(intent)
             }

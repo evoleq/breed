@@ -1,5 +1,6 @@
 package org.evoleq.breed.lab.ui
 
+import androidx.compose.runtime.*
 import org.evoleq.breed.lab.LocalMission
 import org.evoleq.breed.lab.host.MissionCatalog
 import org.evoleq.breed.lab.host.MissionGraphHost
@@ -35,10 +36,33 @@ internal data class MissionCatalogBrowserState(
         return { admitted(card) }
     }
 
+    fun disclosureAction(catalog: MissionCatalog, host: MissionGraphHost, card: LocalMission,
+                         update: (MissionDisplayIntent) -> Unit): (() -> Unit)? {
+        val observation = catalog.observe(card) ?: return null
+        val key = MissionDisplayKey(card.config, card.id)
+        if (key !in display.keys) return null
+        val admitted = host.cardAction {
+            if (catalog.current(observation)) update(MissionDisplayIntent.ToggleDisclosure(key))
+        }
+        return { admitted(card) }
+    }
+
     fun approvalAction(catalog: MissionCatalog, host: MissionGraphHost): (LocalMission) -> Unit {
         val approve = renderedMissionApproval(catalog, host)
         return { card ->
             if (MissionDisplayKey(card.config, card.id) in display.keys) approve(card)
         }
     }
+}
+
+/** Compose display lifetime only; IDE/host lifetime and admission remain with the host. */
+@Composable
+internal fun rememberMissionCatalogBrowserState(catalog: MissionCatalog, host: MissionGraphHost): MutableState<MissionCatalogBrowserState> {
+    val owner = remember(catalog, host) { mutableStateOf(MissionCatalogBrowserState()) }
+    val previous = owner.value
+    val current = previous.current(catalog)
+    SideEffect {
+        if (owner.value === previous && current !== previous) owner.value = current
+    }
+    return owner
 }
