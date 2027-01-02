@@ -102,6 +102,49 @@ class MissionCatalogDisplayStateTest {
         assertEquals(MissionDisclosure.Collapsed, result.state.list(a, b).state.disclosure(a))
     }
 
+    @Test fun presentedDuplicatesKeepTheUniqueNeighborCompactThroughFailureAndReorder() {
+        val result = initial(a, b).list(a, a, b)
+        assertEquals(setOf(a), result.ambiguous)
+        assertEquals(setOf(b), result.state.keys)
+        assertEquals(MissionDisclosure.Collapsed, result.state.disclosure(b))
+        val failed = result.state.reconcile(MissionDisplayListing.Failed)
+        assertSame(result.state, failed.state)
+        assertTrue(failed.ambiguous.isEmpty())
+        assertTrue(failed.removed.isEmpty())
+        assertEquals(MissionDisclosure.Collapsed, failed.state.disclosure(b))
+        assertEquals(result.state, result.state.list(b, a, a).state)
+        assertEquals(MissionDisclosure.Expanded, result.state.list(b).state.disclosure(b))
+        assertNotEquals(initial(b), result.state, "Default cardinality is part of immutable state")
+    }
+
+    @Test fun explicitDisclosureOverridesDuplicateCardinalityAndSurvivesRealSingleton() {
+        val duplicate = initial(a, a, b).apply(MissionDisplayIntent.Select(b))
+        val expanded = duplicate.apply(MissionDisplayIntent.ToggleDisclosure(b))
+        assertEquals(MissionDisclosure.Expanded, expanded.disclosure(b))
+        assertEquals(b, expanded.selected)
+        assertEquals(MissionDisclosure.Expanded,
+            expanded.reconcile(MissionDisplayListing.Failed).state.disclosure(b))
+        assertEquals(MissionDisclosure.Expanded, expanded.list(b).state.disclosure(b))
+        val collapsed = expanded.apply(MissionDisplayIntent.ToggleDisclosure(b))
+        assertEquals(MissionDisclosure.Collapsed, collapsed.list(b).state.disclosure(b))
+        assertEquals(MissionDisclosure.Collapsed, collapsed.list(a, a, b).state.disclosure(b))
+    }
+
+    @Test fun erroredCardsCountAsPresentedEntriesWithoutChangingExactIdentity() {
+        val valid = LocalMission(b.missionId, b.config, null, 0L, "decision")
+        val error = LocalMission(a.missionId, a.config, null, null, "", error = "unreadable")
+        fun listing(vararg cards: LocalMission) = MissionDisplayListing.Success(
+            cards.map { MissionDisplayKey(it.config, it.id) })
+        val pair = MissionCatalogDisplayState().reconcile(listing(error, valid)).state
+        assertEquals(MissionDisclosure.Collapsed, pair.disclosure(b))
+        val duplicatedErrors = pair.reconcile(listing(error, error, valid))
+        assertEquals(setOf(a), duplicatedErrors.ambiguous)
+        assertNull(duplicatedErrors.state.disclosure(a))
+        assertEquals(MissionDisclosure.Collapsed, duplicatedErrors.state.disclosure(b))
+        assertEquals(MissionDisclosure.Expanded,
+            duplicatedErrors.state.reconcile(listing(valid)).state.disclosure(b))
+    }
+
     @Test fun failedRefreshCannotPrunePreviousDisplayContext() {
         val state = initial(a, b).apply(MissionDisplayIntent.Select(a))
             .apply(MissionDisplayIntent.ToggleDisclosure(b))
