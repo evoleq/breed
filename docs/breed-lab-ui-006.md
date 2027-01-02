@@ -1,6 +1,26 @@
 # Breed Lab UI 006 · IDE workflow
 
-**PREPARED / HOLD · 2027-01-02.** Product baseline:
+## Delivered catalog increment
+
+The compact project-local catalog is integrated through
+[PR #85](https://github.com/evoleq/breed/pull/85); its native OCR correction is
+integrated through [PR #86](https://github.com/evoleq/breed/pull/86) at
+[01933fe](https://github.com/evoleq/breed/commit/01933fe9782ff2e82af9f702afe8ce6db3b47c5c).
+[Core](https://github.com/evoleq/breed/actions/runs/53298121829) and
+[Lab](https://github.com/evoleq/breed/actions/runs/53298121698) passed: 496 tests,
+plugin verification, packaging/provenance and installed-IDE checks.
+
+Delivered: compact summaries, independent chevron details, readable decisions
+and history, exact source/mission identity and context-preserving Graph/Back/
+refresh. This does not claim delivery of all proposals below: manual Replay
+input feedback, focus diagnosis, historical filters and broader hierarchy remain
+separate. [UI 007](breed-lab-ui-007.md) prepares endpoint editing in the local
+editor. The original preparation below is historical; its hold does not override
+this integrated delivery, nor grant authority for future work.
+
+## Original preparation
+
+**Historical preparation · 2027-01-02.** Product baseline:
 [1337b67](https://github.com/evoleq/breed/commit/1337b67d289fb66a9f7f267f6c8b41b1b5f50255).
 Preparation grants no start, implementation, installation or merge authority.
 This is the UI-prefixed milestone, distinct from process mission 006.

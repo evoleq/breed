@@ -4,7 +4,7 @@ Planning baseline, 2026-12-21 · Status updated 2027-01-02 · [Product goal #14]
 
 Breed Lab should let a person see how a process is composed, follow a concrete run and act at a permitted point. Gradle supplies the initial configuration under version control. Lab will also let people edit that configuration visually. Both authoring paths should produce the same validated definition. Breed remains responsible for execution.
 
-## UI delivery status · 2027-01-01
+## UI delivery status · 2027-01-02
 
 **UI 004 is delivered as the local graph editor in the normal plugin.** Open
 **Breed Lab → Editor → Editor öffnen / anzeigen**. Delivery baseline is
@@ -25,11 +25,12 @@ The original **Mission 004** and **UI 004** are distinct sequences.
 | Remaining UI milestone | Bounded outcome | Status |
 | --- | --- | --- |
 | [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Bring the accepted read-only renderer to a selected Mission-tab run; complete local connection editing and persistence in independently accepted slices. | First read-only stage integrated through PR #83; replay diagnostics integrated through PR #84 at 1337b67. Further editor capabilities remain separately scoped. |
-| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Improve mission/source selection, navigation, focus and historical catalog access around the delivered graph. | Prepared on 1337b67; first proposed slice is compact mission/source selection and context-preserving return. Not started. |
+| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Improve mission/source selection, navigation, focus and historical catalog access around the delivered graph. | Compact catalog increment delivered through PR #85; OCR correction through PR #86 at 01933fe. Manual source feedback, focus and historical filters remain follow-ups. |
+| [UI 007 · Edit arrow endpoints](breed-lab-ui-007.md) | Change source/target of an existing editable local-editor arrow without replacing its identity or weakening read-only evidence. | Preparation only on 01933fe; no start or implementation. |
 
 UI 004 receives no further alphabetic delivery prerequisites. Unfinished scope
 formerly prepared as UI 004.g is transferred to UI 005's read-only Mission-tab
-slice. UI 005 and UI 006 are two bounded milestones, not a promise to implement
+slice. UI 005 and UI 006 delivered bounded slices; UI 007 now prepares endpoint editing. They are not a promise to implement
 every research idea or every process feature before they can finish.
 
 ## Earlier integration baseline · 2026-12-23
@@ -54,8 +55,9 @@ Numbers identify development missions and their original intended outcomes. The 
 | [UI 003 · Visual foundations](breed-lab-ui-003.md) | Establish a first vocabulary for spacing, type, contrast, roles, status and interaction. | Try narrow and wide layouts in both themes with text cues independent of color. | DONE on 6208c69. Owner visual acceptance, independent review and CI passed. Merged through [PR #36](https://github.com/evoleq/breed/pull/36) at `87bc7e0`. Provisional until exercised in UI 004 and 005. |
 | [UI 004 · Process graph refinement](breed-lab-ui-004.md) | Design service nodes, directed edges, selection and inspection on the accepted UI 003 foundation. | Small matched Compose comparisons with human refinement gates, then isolated IDEA integration. | Delivered in normal plugin on `2bddb67`; merged through [PR #82](https://github.com/evoleq/breed/pull/82) at `e520396`. Historical scope correction remains preserved. |
 | [UI 004.0.c · ToolKit integration](breed-lab-ui-004-0-c.md) | Feed the existing Compose graph from published 0.8.0 snapshots and typed Breed interpretations. | Prove consumption, preserve schema 4 and compare the same scene at a human gate. | Delivered and integrated into UI 004; published ToolKit 0.8.0 is consumed. The original preparation entry is historical. |
-| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Read-only selected-mission adoption and bounded local editor completion. | Reuse current renderer; verify source/revision, persistence and connection edits separately. | First selected-mission read-only stage integrated through PR #83; diagnostics integrated through PR #84 at 1337b67; endpoint editing, persistence and profiles remain follow-up slices. |
-| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Mission/source selection, focus, navigation and historical catalog access. | Preserve selection, source provenance and read-only history; diagnose focus collapse before lifecycle changes. | Prepared on 1337b67, with bounded catalog/source-selection proposal and visual gates; not started. |
+| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Read-only selected-mission adoption and bounded local editor completion. | Reuse current renderer; verify source/revision, persistence and connection edits separately. | First selected-mission read-only stage integrated through PR #83; diagnostics integrated through PR #84 at 1337b67; endpoint editing is prepared separately as UI 007; connection persistence and profiles remain follow-up slices. |
+| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Mission/source selection, focus, navigation and historical catalog access. | Preserve selection, source provenance and read-only history; diagnose focus collapse before lifecycle changes. | Compact catalog increment delivered through [PR #85](https://github.com/evoleq/breed/pull/85) and [PR #86](https://github.com/evoleq/breed/pull/86) at 01933fe. Remaining IDE-workflow proposals stay separately scoped. |
+| [UI 007 · Edit arrow endpoints](breed-lab-ui-007.md) | Reconnect an existing editable local arrow through the accepted interaction vocabulary. | Typed atomic edit, stable edge/label identity, cancellation/stale guards and matched Compose showcase; explicit persistence boundary. | Prepared on 01933fe only; not started. |
 | [006 · Shared process model](https://github.com/evoleq/breed/issues/24) | Define stable identities, typed properties, connections, nesting, authority and versions. | Equivalent definitions round-trip and reproduce a run without changing its history. | Planned. |
 | [007 · Gradle Kotlin DSL](https://github.com/evoleq/breed/issues/25) | Configure several named missions and reusable defaults in one project. | Independent consumer, single-mission compatibility and deterministic export without dispatch. | Planned. |
 | [008 · Visual editing](https://github.com/evoleq/breed/issues/26) | Configure components in the inspector, add roles, bind agents and compose subgraphs. | A reviewed edit validates and reloads through the same model. | Planned. |
@@ -69,7 +71,7 @@ Use the accepted UI 003 conversation cards for actor, addressee, time, content a
 
 ### Graph refinements within the existing sequence
 
-The UI 004 interaction rounds below are delivered history. Remaining rounds are proposals for separate human decisions within UI 005/006 or the separate process missions. They preserve previous gates, budgets and evidence. No round starts by being listed here.
+The UI 004 interaction rounds below are delivered history. Remaining rounds are proposals for separate human decisions within UI 005/006/007 or the separate process missions. They preserve previous gates, budgets and evidence. No round starts by being listed here.
 
 | Parent and proposed round | Smallest comparison or check |
 | --- | --- |
@@ -80,7 +82,7 @@ The UI 004 interaction rounds below are delivered history. Remaining rounds are 
 | 008.a · Manifest-aware editing | Apply the same validated rules to a visual draft and its 007 Gradle counterpart. Explain one violation at the affected element and show the change before saving. |
 | 008.b · Bulk editing and exchange | Compare multi-edit, copy/paste and selection export/import on a draft. Preview identity conflicts, external links and the scope of undo before applying changes. |
 
-UI 006 retains mission selection and IDE focus work. Process missions 006–009 retain their own sequence. The [recursive graph contract](breed-lab-ui-004.md#recursive-graph-and-independent-layout) separates persisted geometry from content. Graphs can contain graphs directly. Each edge owns its labels. Groups are special nodes with explicit membership and their own incident edges. Membership implies neither routing nor execution. An encapsulated subgraph behind a node is a separate SystemTools idea. No group gesture creates one.
+UI 006 delivered compact catalog selection; its remaining source/focus/history work stays separate. UI 007 owns the proposed endpoint reconnect increment formerly listed under UI 005. Process missions 006–009 retain their own sequence. The [recursive graph contract](breed-lab-ui-004.md#recursive-graph-and-independent-layout) separates persisted geometry from content. Graphs can contain graphs directly. Each edge owns its labels. Groups are special nodes with explicit membership and their own incident edges. Membership implies neither routing nor execution. An encapsulated subgraph behind a node is a separate SystemTools idea. No group gesture creates one.
 
 ## Historical starting point for 004
 

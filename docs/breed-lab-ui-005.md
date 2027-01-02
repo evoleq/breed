@@ -116,3 +116,11 @@ Exact-main [Core](https://github.com/evoleq/breed/actions/runs/53256929419) and
 preparation/integration-pending statements above are historical snapshots.
 Local reconnect/persistence, profiles and runtime actions are still separately
 authorized work; [UI 006](breed-lab-ui-006.md) owns the prepared catalog/IDE workflow.
+
+## Successor allocation · 2027-01-02
+
+[UI 007](breed-lab-ui-007.md) now prepares the existing-arrow source/target edit
+that was previously listed here. This transfers planning ownership only; it is
+not an implementation or start. Connection persistence, appearance profiles and
+other editor proposals remain independently scoped. The original requirements
+above retain their historical status.

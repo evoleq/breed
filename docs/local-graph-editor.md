@@ -41,7 +41,7 @@ provide the following boundary:
 | Add, edit or hide an inline label | Context menu on a session draft; label text is bordered on the arrow. |
 | Inspect an observed edge | Read-only inspection/fit; its recorded evidence is not editable. |
 | Move connected nodes/groups | Geometry follows the endpoints; this does not change endpoint identity. |
-| Reconnect an existing arrow to different endpoints | Not implemented. Assigned to UI 005. |
+| Reconnect an existing arrow to different endpoints | Not implemented. Prepared separately as [UI 007](breed-lab-ui-007.md). |
 | Change arrowhead mode or edit endpoint tangents/anchors | No editor action is implemented. Direction rendering is not a direction-editing control. |
 | Preserve new connections after reopening | Not implemented; current drafts remain session-only. Assigned to UI 005. |
 
