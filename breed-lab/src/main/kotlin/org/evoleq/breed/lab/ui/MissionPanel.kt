@@ -75,7 +75,8 @@ internal fun MissionPanelContent(
         )
         else message?.let { text(it) }
         if (missions.isEmpty() && !busy) text(emptyMessage)
-        missions.forEach { mission ->
+        val sourceLabels = missionSourceLabels(missions)
+        missions.forEachIndexed { index, mission ->
             val key = MissionDisplayKey(mission.config, mission.id)
             val ambiguous = key !in shown.keys
             val expanded = shown.disclosure(key) == MissionDisclosure.Expanded
@@ -88,7 +89,7 @@ internal fun MissionPanelContent(
                     mission.revision?.let { "Revision: $it" }).joinToString(" · ")
                 if (metadata.isNotEmpty()) text(metadata)
                 val source = mission.config.toString()
-                text("Project-local source: ${missionSourceSummary(source)}")
+                text("Project-local source: ${sourceLabels[index]}")
                 mission.error?.let { text("Could not load mission: $it") }
                 if (ambiguous) text("Ambiguous exact source and mission identity; refresh before acting.")
                 if (mission.approvalTarget != null && mission.error == null) {
@@ -210,3 +211,15 @@ internal fun missionSourceSummary(source: String): String =
 
 /** Plain text paragraphs only; no Markdown interpretation or invented history metadata. */
 internal fun missionTextParagraphs(value: String): List<String> = value.split("\n\n")
+
+/** Listing presentation only; exact paths remain identity. */
+internal fun missionSourceLabels(missions: List<LocalMission>): List<String> {
+    val sources = missions.map { it.config.toString() }
+    val labels = sources.map(::missionSourceSummary)
+    val collisions = sources.indices.groupBy { labels[it] }.filterValues { indices ->
+        indices.map { sources[it] }.distinct().size > 1
+    }.keys
+    return missions.indices.map { index ->
+        if (missions[index].error != null || labels[index] in collisions) sources[index] else labels[index]
+    }
+}

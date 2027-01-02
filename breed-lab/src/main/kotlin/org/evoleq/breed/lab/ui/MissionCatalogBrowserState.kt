@@ -14,9 +14,14 @@ internal data class MissionCatalogBrowserState(
 ) {
     fun current(catalog: MissionCatalog): MissionCatalogBrowserState {
         if (catalog.busy || catalog.stale || generation == catalog.successfulGeneration) return this
+        return reconcile(catalog.successfulGeneration, catalog.cards)
+    }
+
+    fun reconcile(successfulGeneration: Long, cards: List<LocalMission>): MissionCatalogBrowserState {
+        if (generation == successfulGeneration) return this
         val result = display.reconcile(MissionDisplayListing.Success(
-            catalog.cards.map { MissionDisplayKey(it.config, it.id) }))
-        return MissionCatalogBrowserState(catalog.successfulGeneration, result.state, result.removed, result.ambiguous)
+            cards.map { MissionDisplayKey(it.config, it.id) }))
+        return MissionCatalogBrowserState(successfulGeneration, result.state, result.removed, result.ambiguous)
     }
 
     fun apply(intent: MissionDisplayIntent): MissionCatalogBrowserState = copy(display = display.apply(intent))
@@ -59,10 +64,15 @@ internal data class MissionCatalogBrowserState(
 @Composable
 internal fun rememberMissionCatalogBrowserState(catalog: MissionCatalog, host: MissionGraphHost): MutableState<MissionCatalogBrowserState> {
     val owner = remember(catalog, host) { mutableStateOf(MissionCatalogBrowserState()) }
-    val previous = owner.value
-    val current = previous.current(catalog)
-    SideEffect {
-        if (owner.value === previous && current !== previous) owner.value = current
+    DisposableEffect(catalog, host, owner) {
+        var active = true
+        val unsubscribe = catalog.onSuccessfulListing { generation, cards ->
+            if (active) owner.value = owner.value.reconcile(generation, cards)
+        }
+        onDispose {
+            active = false
+            unsubscribe()
+        }
     }
     return owner
 }

@@ -39,6 +39,16 @@ internal class MissionCatalog(
         return { loadListeners -= listener }
     }
 
+    private val successListeners = mutableSetOf<(Long, List<LocalMission>) -> Unit>()
+
+    /** Owner-thread delivery of each success, plus the latest success on subscription.
+     * Failed reads publish no event. The subscriber owns the returned cleanup. */
+    fun onSuccessfulListing(listener: (Long, List<LocalMission>) -> Unit): () -> Unit {
+        successListeners += listener
+        if (generation > 0) listener(generation, cards)
+        return { successListeners -= listener }
+    }
+
     fun refresh() = load()
 
     fun approvalAction(): (LocalMission) -> Unit {
@@ -74,6 +84,7 @@ internal class MissionCatalog(
                     cards = it
                     generation++
                     readError = null
+                    successListeners.toList().forEach { listener -> listener(generation, cards) }
                 }.onFailure {
                     readError = "Could not read local missions: ${it.message ?: it.javaClass.simpleName}"
                 }
