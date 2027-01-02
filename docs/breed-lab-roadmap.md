@@ -1,6 +1,6 @@
 # Breed Lab roadmap
 
-Planning baseline, 2026-12-21 · Status updated 2027-01-01 · [Product goal #14](https://github.com/evoleq/breed/issues/14) · [Lab bootstrap #16](https://github.com/evoleq/breed/issues/16) · [Merged PR #15](https://github.com/evoleq/breed/pull/15)
+Planning baseline, 2026-12-21 · Status updated 2027-01-02 · [Product goal #14](https://github.com/evoleq/breed/issues/14) · [Lab bootstrap #16](https://github.com/evoleq/breed/issues/16) · [Merged PR #15](https://github.com/evoleq/breed/pull/15)
 
 Breed Lab should let a person see how a process is composed, follow a concrete run and act at a permitted point. Gradle supplies the initial configuration under version control. Lab will also let people edit that configuration visually. Both authoring paths should produce the same validated definition. Breed remains responsible for execution.
 
@@ -24,8 +24,8 @@ The original **Mission 004** and **UI 004** are distinct sequences.
 
 | Remaining UI milestone | Bounded outcome | Status |
 | --- | --- | --- |
-| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Bring the accepted read-only renderer to a selected Mission-tab run; complete local connection editing and persistence in independently accepted slices. | First read-only stage accepted on `7a2c746`; integration pending. Further editor capabilities remain separately scoped. |
-| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Improve mission/source selection, navigation, focus and historical catalog access around the delivered graph. | Reallocated backlog only; not started. |
+| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Bring the accepted read-only renderer to a selected Mission-tab run; complete local connection editing and persistence in independently accepted slices. | First read-only stage integrated through PR #83; replay diagnostics integrated through PR #84 at 1337b67. Further editor capabilities remain separately scoped. |
+| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Improve mission/source selection, navigation, focus and historical catalog access around the delivered graph. | Prepared on 1337b67; first proposed slice is compact mission/source selection and context-preserving return. Not started. |
 
 UI 004 receives no further alphabetic delivery prerequisites. Unfinished scope
 formerly prepared as UI 004.g is transferred to UI 005's read-only Mission-tab
@@ -54,8 +54,8 @@ Numbers identify development missions and their original intended outcomes. The 
 | [UI 003 · Visual foundations](breed-lab-ui-003.md) | Establish a first vocabulary for spacing, type, contrast, roles, status and interaction. | Try narrow and wide layouts in both themes with text cues independent of color. | DONE on 6208c69. Owner visual acceptance, independent review and CI passed. Merged through [PR #36](https://github.com/evoleq/breed/pull/36) at `87bc7e0`. Provisional until exercised in UI 004 and 005. |
 | [UI 004 · Process graph refinement](breed-lab-ui-004.md) | Design service nodes, directed edges, selection and inspection on the accepted UI 003 foundation. | Small matched Compose comparisons with human refinement gates, then isolated IDEA integration. | Delivered in normal plugin on `2bddb67`; merged through [PR #82](https://github.com/evoleq/breed/pull/82) at `e520396`. Historical scope correction remains preserved. |
 | [UI 004.0.c · ToolKit integration](breed-lab-ui-004-0-c.md) | Feed the existing Compose graph from published 0.8.0 snapshots and typed Breed interpretations. | Prove consumption, preserve schema 4 and compare the same scene at a human gate. | Delivered and integrated into UI 004; published ToolKit 0.8.0 is consumed. The original preparation entry is historical. |
-| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Read-only selected-mission adoption and bounded local editor completion. | Reuse current renderer; verify source/revision, persistence and connection edits separately. | First selected-mission read-only stage accepted on `7a2c746`, pending integration; endpoint editing, persistence and profiles remain follow-up slices. |
-| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Mission/source selection, focus, navigation and historical catalog access. | Preserve selection, source provenance and read-only history; diagnose focus collapse before lifecycle changes. | Backlog reconciled; not started. |
+| [UI 005 · Mission graph and editor completion](breed-lab-ui-005.md) | Read-only selected-mission adoption and bounded local editor completion. | Reuse current renderer; verify source/revision, persistence and connection edits separately. | First selected-mission read-only stage integrated through PR #83; diagnostics integrated through PR #84 at 1337b67; endpoint editing, persistence and profiles remain follow-up slices. |
+| [UI 006 · IDE workflow](breed-lab-ui-006.md) | Mission/source selection, focus, navigation and historical catalog access. | Preserve selection, source provenance and read-only history; diagnose focus collapse before lifecycle changes. | Prepared on 1337b67, with bounded catalog/source-selection proposal and visual gates; not started. |
 | [006 · Shared process model](https://github.com/evoleq/breed/issues/24) | Define stable identities, typed properties, connections, nesting, authority and versions. | Equivalent definitions round-trip and reproduce a run without changing its history. | Planned. |
 | [007 · Gradle Kotlin DSL](https://github.com/evoleq/breed/issues/25) | Configure several named missions and reusable defaults in one project. | Independent consumer, single-mission compatibility and deterministic export without dispatch. | Planned. |
 | [008 · Visual editing](https://github.com/evoleq/breed/issues/26) | Configure components in the inspector, add roles, bind agents and compose subgraphs. | A reviewed edit validates and reloads through the same model. | Planned. |
@@ -219,3 +219,25 @@ Carry forward ordinary Reload failure presentation, receipt/context noise, nulla
 UI004.e is DONE on `1b5a03c`. Parent `4887a5e` integrates it with the Reload-feedback fix `c1bdfcb`, preserving both histories. Exact parent [Core](https://github.com/evoleq/breed/actions/runs/52699129778) and [Lab](https://github.com/evoleq/breed/actions/runs/52699129938) CI passed, with 382 Lab tests, packaging, Plugin Verifier, ZIP provenance and installed IDEA smoke. Its shared renderer and opt-in independent synthetic Demo Preview are production code; real Replay graph adoption remains separate. Current Replay still uses ComponentGraph.
 
 [UI004.f — Read-only Replay graph adoption](breed-lab-ui-004-f.md) is prepared only on `4887a5e`. The proposed next slice uses the existing authoritative replay prefix and shared renderer, preserves old/new comparison and existing navigation/inspection, and plans private missions001–004 acceptance. Exact boundary, lifecycle/revision admission and economical visual gates require independent planning and human approval. No runtime, dispatch or implementation has started. Preserve UI 003, Demo Preview and the Reload-feedback fix; no main merge or installation is implied.
+
+
+## UI 005 delivered; UI 006 prepared · 2027-01-02
+
+UI 005's first selected-mission read-only stage was integrated through
+[PR #83](https://github.com/evoleq/breed/pull/83). The bounded Replay diagnostic
+correction was integrated through [PR #84](https://github.com/evoleq/breed/pull/84)
+at [1337b67](https://github.com/evoleq/breed/commit/1337b67d289fb66a9f7f267f6c8b41b1b5f50255).
+Exact-main [Core](https://github.com/evoleq/breed/actions/runs/53256929419) and
+[Lab](https://github.com/evoleq/breed/actions/runs/53256929396) CI passed, including
+471 Lab tests and installed-IDE smoke. Historical acceptance and known API
+warnings retain their original scope.
+
+[UI 006](breed-lab-ui-006.md) is prepared only on that baseline. Its first proposal
+makes multiple missions discoverable through compact expandable entries, known
+and manual source selection, and return without losing source/mission context.
+Independent planning must select the smallest coherent slice. Focus diagnosis,
+historical catalog filters and broader hierarchy are separately chosen work.
+No runtime or role dispatch has started; implementation and visual decisions
+still require their human gates. Retain the delivered graph/editor/conversation,
+ToolKit ownership and Breed's sole execution authority. No indefinite series of
+delivery prerequisites is introduced.
